@@ -9,7 +9,7 @@
 - caller-owned workspaces,
 - pluggable SIMD FFT backends,
 - multi-stage non-uniform partitioning (NUPC),
-- a Q1.15 / block-floating-point (BFP) fixed-point stack for chips without an FPU,
+- Q1.31 and Q1.15 block-floating-point (BFP) fixed-point stacks for chips without an FPU,
 - an `auto` layer that loads FIR artifacts (WAV, raw `.bin` or text, as written by rePhase and similar tools) and configures itself.
 
 ---
@@ -17,9 +17,9 @@
 ## Why RTConv SIMD?
 
 - **No configuration**: `AutoConvolver::from_bytes(include_bytes!("filter.wav"), 0, ws)` parses the artifact and chooses everything else:
-  - the numeric domain, at compile time: `f32` where the target has a hardware FPU, Q1.15/BFP where it does not;
+  - the numeric domain, at compile time: `f32` where the target has a hardware FPU, Q1.31/BFP where it does not (Q1.15 in the compact `native-q15` profile);
   - the engine and partition size, from an operation-count cost model;
-  - Q1.15 gain headroom, applied automatically.
+  - fixed-point gain headroom, applied automatically.
 - **Strict real-time core**: `#![no_std]`, `#![forbid(unsafe_code)]`, no heap at all.
   - Every buffer is a caller slice, sized by checked arithmetic (or by a `const fn` usable in `static`s).
   - A standalone `GlobalAlloc` harness checks for **0 allocations** in artifact parsing, `prepare()`, `process_*()` and `reset()`.
@@ -51,17 +51,18 @@ assert!((output[1] - 0.25).abs() < 1e-3);
 println!("{:?}", conv.info()); // domain, engine, taps, latency = 0, gain shift, sample rate
 ```
 
-Stereo artifacts use `AutoStereoConvolver` (planar `process_f32` / `process_i16`, or `process_interleaved_i16` for I2S DMA buffers). A mono artifact is applied to both channels. See [`examples/auto_from_artifact.rs`](./examples/auto_from_artifact.rs).
+Stereo artifacts use `AutoStereoConvolver` (planar `process_f32` / `process_i16` / `process_i32`, or `process_interleaved_i16` / `process_interleaved_i32` for I2S DMA buffers). A mono artifact is applied to both channels. See [`examples/auto_from_artifact.rs`](./examples/auto_from_artifact.rs).
 
 | Target | Example chips | Native domain | Engines selected |
 | :--- | :--- | :--- | :--- |
-| `riscv32imac-unknown-none-elf` | **ESP32-C6**, ESP32-H2 | Q1.15 / BFP (no FPU) | `FixedQ15Direct` (≤ 128 taps) or cost-optimized `FixedQ15NonUniform` (`B ≤ 1024`) |
+| `riscv32imac-unknown-none-elf` | **ESP32-C6**, ESP32-H2 | Q1.31 / BFP (no FPU) | `FixedQ31Direct` (≤ 256 taps, Type I folding) or cost-optimized `FixedQ31NonUniform` (`B ≤ 1024`) |
 | `riscv32imafc-unknown-none-elf` | **ESP32-P4** | `f32` (hardware FPU, scalar) | `Direct`, `Hybrid` (`B` = 32..=8192), or cost-optimized `NonUniform` |
-| `thumbv6m-none-eabi`, `thumbv7m-none-eabi` | Cortex-M0/M3 | Q1.15 / BFP | as ESP32-C6 |
+| `thumbv6m-none-eabi`, `thumbv7m-none-eabi` | Cortex-M0/M3 | Q1.31 / BFP | as ESP32-C6 |
+| any target with `native-q15` | compact profile | Q1.15 / BFP | `FixedQ15Direct` (≤ 128 taps) or cost-optimized `FixedQ15NonUniform` (`B ≤ 1024`) |
 | `thumbv7em-none-eabihf` | Cortex-M4F/M7 | `f32` | as ESP32-P4 |
 | x86-64 / AArch64 / WASM | desktop, mobile, web | `f32` + SIMD | as ESP32-P4 |
 
-The FPU is detected by `build.rs` from the target ISA string. Stable Rust does not expose the RISC-V `F` extension as a `cfg`. The `native-q15` feature forces the fixed-point domain on any target.
+The FPU is detected by `build.rs` from the target ISA string. Stable Rust does not expose the RISC-V `F` extension as a `cfg`. Without an FPU the native domain is Q1.31 (`NativeElem = i32`): 24/32-bit audio, 150–191 dB against an `f64` oracle. The `native-q15` feature selects the compact Q1.15 profile instead (`NativeElem = i16`, about half the workspace bytes, but 16-bit dynamic range, about 98 dB at best: not for professional audio); `native-q31` forces Q1.31 on any target. FPU-less builds link no `f32` engine, no soft-float routine and no decimal-to-float table in the automatic layer (CI-guarded on the ESP32-C6 harness, both profiles).
 
 ---
 
@@ -105,11 +106,13 @@ Typed errors (`ArtifactError`) cover truncation, unsupported formats, non-finite
 | Feature | Enables | Adds `std`? |
 | :--- | :--- | :---: |
 | `auto` *(default)* | `AutoConvolver`, `AutoStereoConvolver`, `AutoWorkspace`; implies `fixed-nonuniform` | No |
-| `native-q15` | Forces the Q1.15 auto domain on FPU targets (RAM savings, host testing) | No |
+| `native-q15` | Compact Q1.15 profile: forces the Q1.15 auto domain on any target, including FPU-less ones (half the RAM, 16-bit dynamic range; no Q1.31 engine compiled unless `fixed-q31`) | No |
+| `native-q31` | Forces the Q1.31 auto domain on any target (already the FPU-less default; takes precedence over `native-q15`) | No |
 | `nonuniform` | `NonUniformConvolver`, `NonUniformPlan`, `NonUniformBudget`, `NonUniformScheduler` | No |
 | `fixed-q15` | `FixedQ15DirectConvolver` and Q1.15 helpers | No |
 | `fixed-fft` | BFP `rfft_q15_bfp_with_scratch` / `irfft_q15_bfp_with_scratch` (`N64..=N2048`, `1,026 B` ROM) and `FixedQ15PartitionedConvolver` | No |
 | `fixed-nonuniform` | `FixedQ15NonUniformConvolver` | No |
+| `fixed-q31` | `FixedQ31DirectConvolver` (FIR Type I folding), `FixedQ31PartitionedConvolver`, `FixedQ31NonUniformConvolver` on the 32-bit-mantissa BFP FFT core; `AutoElem for i32`, `AutoConvolver::process_i32` | No |
 | `std` | Runtime CPU detection (`SimdBackend::detect()`) | Yes |
 | `phastft` | Optional desktop `PhastFftBackend` (`phastft 0.4.1`, `N64..=N16384`) | Yes |
 
@@ -198,7 +201,7 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 - **`f32` engines** (all backends, IR lengths `1..=131,072`, random host fragmentation `1..3·B`): SNR **`> 100 dB`** against an independent `f64` oracle (`131.77 dB` on 131,072-tap NUPC up to `N16384`).
 - **AES17 (`997 Hz` @ `48 kHz`)**:
   - `f32` (`N512..=N16384`): SNR/THD+N **`127.9–135.9 dB`** across `−60 / −1 / 0 dBFS`, DR **`193.4–201.8 dB`** at `−60 dBFS`, zero overshoot.
-  - `Q1.15` (`N64..=N2048`): at `−60 dBFS`, input-block BFP preserves **`97.87–98.65 dB` DR** (`0.00 dB` loss vs Q1.15 ceiling); at `−1 dBFS`, 16-bit BFP radix-2 stages lose `~2.7 dB/stage` on unity impulse (`76.72 dB` at `N=64` → `63.21 dB` at `N=2048`; `81.56 dB` on Q1.15 NUPC up to `N2048`).
+  - `Q1.15` (`N64..=N2048`): at `−60 dBFS`, input-block BFP preserves **`97.87–98.65 dB` DR** (`0.00 dB` loss vs Q1.15 ceiling). Since issue #23 the engines transform with 32-bit mantissas (`fft_q31` core, ≥ `155 dB` oracle SNR); at `−1 dBFS` a pure tone is now limited by the 16-bit BFP storage of the partition spectra (`81.89 dB` unity impulse at `N=64`, previously `76.72 dB`), and a 4,096-tap rePhase-style FIR on noise reaches `82.36 dB` against an `85.18 dB` output-rounding ceiling (previously `72.00 dB`).
 - **`FixedQ15Partitioned` / `FixedQ15NonUniform`** (decaying 1,500-tap IR):
 
   | Input level | Partitioned | NonUniform | Q1.15 output-rounding ceiling |
