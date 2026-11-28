@@ -138,9 +138,32 @@ fn const_sizing_matches_engine_requirements_exactly() {
     // slices across engine transitions including `AutoEngine::NonUniform` and `FixedNonUniform`.
     for taps in [1usize, 64, 128, 129, 300, 700, 2048, 5121, 8192, 16384] {
         let ir_f = vec![0.001f32; taps];
-        let mut ws_f = vec![0.0f32; engine_len_f32(taps)];
-        let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
-        assert_eq!(conv_f.info().engine, select_f32(taps));
+        // Hardware FPU: f32 engines in an f32 workspace.
+        #[cfg(not(rtconv_no_fpu))]
+        {
+            let mut ws_f = vec![0.0f32; engine_len_f32(taps)];
+            let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
+            assert_eq!(conv_f.info().engine, select_f32(taps));
+        }
+        // Compact Q1.15 profile (`native-q15`): f32 taps are quantized from their bits into the
+        // Q1.15 engines, which need exactly `engine_len_q15` i16 words.
+        #[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
+        {
+            let mut ws_f = vec![0i16; engine_len_q15(taps)];
+            let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
+            assert_eq!(conv_f.info().engine, select_q15(taps));
+            assert_eq!(conv_f.info().domain, NumericDomain::FixedQ15);
+        }
+        // FPU-less default and `native-q31`: the Q1.31 engines in exactly `engine_len_q31` i32
+        // words.
+        #[cfg(rtconv_native_q31)]
+        {
+            use rtconv_simd::auto::{engine_len_q31, select_q31};
+            let mut ws_f = vec![0i32; engine_len_q31(taps)];
+            let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
+            assert_eq!(conv_f.info().engine, select_q31(taps));
+            assert_eq!(conv_f.info().domain, NumericDomain::FixedQ31);
+        }
 
         let ir_q = vec![16i16; taps];
         let mut ws_q = vec![0i16; engine_len_q15(taps)];
@@ -268,6 +291,8 @@ fn fir(len: usize, seed: u64, peak: f64) -> Vec<f64> {
         .collect()
 }
 
+/// `f32` auto engines exist only with a hardware FPU (not under `native-q15`).
+#[cfg(not(rtconv_no_fpu))]
 #[test]
 fn f32_domain_stereo_wav_end_to_end_with_fragmented_blocks() {
     for taps in [48usize, 700, 3000] {
@@ -363,6 +388,7 @@ fn q15_domain_end_to_end_with_gain_above_unity() {
     }
 }
 
+#[cfg(not(rtconv_no_fpu))]
 #[test]
 fn i16_io_on_f32_engine_and_interleaved_stereo() {
     let taps = 400;
@@ -385,8 +411,12 @@ fn i16_io_on_f32_engine_and_interleaved_stereo() {
 
 #[test]
 fn mono_artifact_feeds_both_stereo_channels_and_errors_are_typed() {
+    // Native domain of the build: f32 with an FPU, Q1.31 without one (and under `native-q31`),
+    // Q1.15 in the compact `native-q15` profile (0.5 / 0.25 and their products are exact in
+    // all three).
+    use rtconv_simd::auto::{NativeElem, workspace_len};
     let text = b"0.5\n0.25\n";
-    let mut ws = vec![0.0f32; 2 * workspace_len_f32(2)];
+    let mut ws = vec![NativeElem::default(); 2 * workspace_len(2)];
     let mut st = AutoStereoConvolver::from_bytes(text, &mut ws).unwrap();
     let (mut a, mut b) = ([0.0f32; 3], [0.0f32; 3]);
     st.process_f32(&[1.0, 0.0, 0.0], &[0.0, 1.0, 0.0], &mut a, &mut b)
@@ -394,12 +424,12 @@ fn mono_artifact_feeds_both_stereo_channels_and_errors_are_typed() {
     assert_eq!(a, [0.5, 0.25, 0.0]);
     assert_eq!(b, [0.0, 0.5, 0.25]);
 
-    let mut tiny = [0.0f32; 3];
+    let mut tiny = [NativeElem::default(); 3];
     assert!(matches!(
         AutoConvolver::from_bytes(text, 0, &mut tiny),
         Err(rtconv_simd::ConvError::WorkspaceTooSmall { .. })
     ));
-    let mut ws = vec![0.0f32; 64];
+    let mut ws = vec![NativeElem::default(); 64];
     assert!(matches!(
         AutoConvolver::from_bytes(text, 1, &mut ws),
         Err(rtconv_simd::ConvError::Artifact(_))
@@ -413,8 +443,9 @@ fn native_elem_matches_native_domain() {
     assert_eq!(HAS_HARDWARE_FPU, NATIVE_DOMAIN == NumericDomain::Float32);
 }
 
-/// Host mirror of the `hardware/esp32c6` harness scenario: 300-tap raw `f32` `.bin` artifact
-/// loaded in the Q1.15 domain (what an FPU-less ESP32-C6 build selects).
+/// Host mirror of the `hardware/esp32c6` harness `compact-q15` scenario: 300-tap raw `f32`
+/// `.bin` artifact loaded in the Q1.15 domain (the compact profile). The default harness
+/// scenario (Q1.31) is mirrored in `q31_domain::esp32c6_default_harness_scenario_on_host`.
 #[test]
 fn esp32c6_harness_scenario_on_host() {
     let mut bin = Vec::new();
@@ -444,6 +475,7 @@ fn esp32c6_harness_scenario_on_host() {
     }
 }
 
+#[cfg(not(rtconv_no_fpu))]
 #[test]
 fn f32_auto_selects_optimized_nonuniform_on_long_ir_oracle_snr() {
     let taps = 16_384usize;
@@ -512,4 +544,320 @@ fn q15_auto_optimized_nonuniform_long_ir() {
         s > 60.0,
         "AutoConvolver Q1.15 optimized NUPC 4k oracle SNR = {s:.2} dB"
     );
+}
+
+/// Raw little-endian `f32` mono artifact (rePhase `.bin`).
+#[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
+fn raw_f32(h: &[f64]) -> Vec<u8> {
+    h.iter().flat_map(|&v| (v as f32).to_le_bytes()).collect()
+}
+
+/// Compact Q1.15 profile: `prepare_f32` (taps quantized from their IEEE bits, integer-only)
+/// prepares exactly the same engine as loading the same taps from a raw `f32` artifact, and
+/// both produce bit-identical output, including filters above 0 dBFS (headroom shift).
+#[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
+#[test]
+fn no_fpu_prepare_f32_matches_from_artifact_bit_exactly() {
+    for (taps, peak) in [
+        (1usize, 0.5),
+        (64, 0.8),
+        (128, 1.6),
+        (129, 0.7),
+        (300, 3.3),
+        (2048, 0.9),
+        (4096, 0.75),
+    ] {
+        let h = fir(taps, 31 + taps as u64, peak);
+        let hf: Vec<f32> = h.iter().map(|&v| v as f32).collect();
+        let bytes = raw_f32(&h);
+
+        let mut ws_a = vec![0i16; engine_len_q15(taps)];
+        let mut a = AutoConvolver::prepare_f32(&hf, &mut ws_a).unwrap();
+        let mut ws_b = vec![0i16; workspace_len_q15(taps)];
+        let mut b = AutoConvolver::from_bytes(&bytes, 0, &mut ws_b).unwrap();
+        let (ia, ib) = (a.info(), b.info());
+        assert_eq!(
+            (
+                ia.domain,
+                ia.engine,
+                ia.taps,
+                ia.gain_shift,
+                ia.latency_samples
+            ),
+            (
+                ib.domain,
+                ib.engine,
+                ib.taps,
+                ib.gain_shift,
+                ib.latency_samples
+            ),
+            "taps={taps}"
+        );
+        assert_eq!(ia.domain, NumericDomain::FixedQ15);
+        let l2 = h.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let x = signal(3000, 5, 0.2 / l2.max(1.0));
+        let xq: Vec<i16> = x.iter().map(|&v| (v * 32768.0).round() as i16).collect();
+        let (mut ya, mut yb) = (vec![0i16; x.len()], vec![0i16; x.len()]);
+        let mut pos = 0usize;
+        for &n in [1usize, 64, 37, 200].iter().cycle() {
+            if pos >= x.len() {
+                break;
+            }
+            let end = (pos + n).min(x.len());
+            a.process_i16(&xq[pos..end], &mut ya[pos..end]).unwrap();
+            b.process_i16(&xq[pos..end], &mut yb[pos..end]).unwrap();
+            pos = end;
+        }
+        assert_eq!(ya, yb, "taps={taps}");
+        assert_eq!(a.saturation_count(), b.saturation_count());
+    }
+}
+
+#[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
+#[test]
+fn no_fpu_prepare_f32_rejects_non_finite_and_empty() {
+    let mut ws = vec![0i16; engine_len_q15(4)];
+    assert!(matches!(
+        AutoConvolver::prepare_f32(&[0.5, f32::NAN, 0.0, 0.0], &mut ws),
+        Err(rtconv_simd::ConvError::NonFiniteCoefficient { index: 1 })
+    ));
+    assert!(matches!(
+        AutoConvolver::prepare_f32(&[0.5, 0.1, f32::NEG_INFINITY, 0.0], &mut ws),
+        Err(rtconv_simd::ConvError::NonFiniteCoefficient { index: 2 })
+    ));
+    assert!(matches!(
+        AutoConvolver::prepare_f32(&[], &mut ws),
+        Err(rtconv_simd::ConvError::EmptyIr)
+    ));
+}
+
+// ------------------------------------------------------------------------------------------
+// Q1.31 domain (native on FPU-less targets and with `native-q31`; `fixed-q31` elsewhere)
+// ------------------------------------------------------------------------------------------
+
+#[cfg(rtconv_q31)]
+mod q31_domain {
+    use super::*;
+    use rtconv_simd::auto::{engine_len_q31, select_q31, workspace_len_q31};
+    use rtconv_simd::{FixedQ31NonUniformConvolver, NonUniformPlan};
+
+    /// Stereo 48 kHz 32-bit PCM WAV with different pseudo-random IRs per channel.
+    fn stereo_pcm32_wav(taps: usize) -> Vec<u8> {
+        let mut data = Vec::new();
+        for k in 0..taps as i32 {
+            let l = ((k * 7919) % 2001 - 1000) << 18;
+            let r = if k == 3 {
+                1 << 30
+            } else {
+                ((k * 104_729) % 1001 - 500) << 17
+            };
+            data.extend_from_slice(&l.to_le_bytes());
+            data.extend_from_slice(&r.to_le_bytes());
+        }
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&(48_000u32 * 8).to_le_bytes());
+        wav.extend_from_slice(&8u16.to_le_bytes());
+        wav.extend_from_slice(&32u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&data);
+        wav
+    }
+
+    /// `process_interleaved_i32` (in place, one channel at a time through short buffers) is
+    /// bit-identical to planar `process_i32` for direct and non-uniform engines, block lengths
+    /// that are not multiples of its internal chunk, and distinct per-channel IRs; odd frame
+    /// buffers are rejected.
+    #[test]
+    fn stereo_interleaved_i32_matches_planar() {
+        for taps in [100usize, 600] {
+            let wav = stereo_pcm32_wav(taps);
+            let mut ws_a = vec![0i32; 2 * workspace_len_q31(taps)];
+            let mut ws_b = vec![0i32; 2 * workspace_len_q31(taps)];
+            let mut inter = AutoStereoConvolver::from_bytes(&wav, &mut ws_a).unwrap();
+            let mut planar = AutoStereoConvolver::from_bytes(&wav, &mut ws_b).unwrap();
+            assert_eq!(inter.left().info().domain, NumericDomain::FixedQ31);
+            let mut seed = 0x2545_f491u32;
+            for frames in [37usize, 1, 64, 9, 200] {
+                let mut l = vec![0i32; frames];
+                let mut r = vec![0i32; frames];
+                for v in l.iter_mut().chain(r.iter_mut()) {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    *v = (seed as i32) >> 2;
+                }
+                let mut buf: Vec<i32> = l.iter().zip(&r).flat_map(|(&a, &b)| [a, b]).collect();
+                inter.process_interleaved_i32(&mut buf).unwrap();
+                let (mut ol, mut or) = (vec![0i32; frames], vec![0i32; frames]);
+                planar.process_i32(&l, &r, &mut ol, &mut or).unwrap();
+                let want: Vec<i32> = ol.iter().zip(&or).flat_map(|(&a, &b)| [a, b]).collect();
+                assert_eq!(buf, want, "taps={taps} frames={frames}");
+            }
+            assert!(matches!(
+                inter.process_interleaved_i32(&mut [0i32; 3]),
+                Err(rtconv_simd::ConvError::MismatchedBufferLength { .. })
+            ));
+        }
+    }
+
+    /// Host mirror of the default `hardware/esp32c6` harness scenario (Q1.31 auto path, the
+    /// FPU-less default): 300-tap raw `f32` `.bin` artifact, `process_i32` in 32-sample blocks,
+    /// `+0.25` at `n = 0` and `-0.125` at `n = 200` within 1 LSB, silence elsewhere.
+    #[test]
+    fn esp32c6_default_harness_scenario_on_host() {
+        let mut bin = Vec::new();
+        for k in 0..300 {
+            let v: f32 = match k {
+                0 => 0.5,
+                200 => -0.25,
+                _ => 0.0,
+            };
+            bin.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut ws = vec![0i32; workspace_len_q31(300)];
+        let mut conv = AutoConvolver::from_bytes(&bin, 0, &mut ws).unwrap();
+        assert_eq!(conv.info().engine, AutoEngine::FixedQ31NonUniform);
+        let mut x = [0i32; 32];
+        let mut y = [0i32; 32];
+        x[0] = 1 << 30;
+        for block in 0..8 {
+            conv.process_i32(&x, &mut y).unwrap();
+            x[0] = 0;
+            for (i, &v) in y.iter().enumerate() {
+                let expected = match block * 32 + i {
+                    0 => 1 << 29,
+                    200 => -(1 << 28),
+                    _ => 0,
+                };
+                assert!(v.abs_diff(expected) <= 1, "n={} y={v}", block * 32 + i);
+            }
+        }
+    }
+
+    const Q31: f64 = 2_147_483_648.0;
+
+    #[test]
+    fn q31_const_sizing_covers_engines_and_shorter_irs() {
+        for taps in (1..=700).chain([1024, 2048, 4096, 9000, 16384]) {
+            let len = engine_len_q31(taps);
+            match select_q31(taps) {
+                AutoEngine::FixedQ31Direct => assert_eq!(len, 3 * taps, "taps={taps}"),
+                _ => {
+                    let max_b = auto_max_block_test(taps, 1024);
+                    let mut sc =
+                        vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(taps, max_b)];
+                    let (plan, _) = NonUniformPlan::optimize_with_max_block_size(
+                        taps,
+                        64,
+                        max_b,
+                        &CostModel::esp32_c6_q15_estimate(),
+                        ClearancePolicy::Strategy2,
+                        &mut sc,
+                    )
+                    .unwrap();
+                    let actual = FixedQ31NonUniformConvolver::memory_requirements(&plan)
+                        .unwrap()
+                        .total_i32;
+                    assert!(len >= actual, "taps={taps}: bound {len} < actual {actual}");
+                }
+            }
+        }
+        for max in [1usize, 255, 256, 257, 900, 5000] {
+            let w = workspace_len_q31(max);
+            for taps in 1..=max {
+                assert!(engine_len_q31(taps) + taps <= w, "max={max} taps={taps}");
+            }
+        }
+        assert_eq!(select_q31(255), AutoEngine::FixedQ31Direct);
+        assert_eq!(select_q31(256), AutoEngine::FixedQ31Direct);
+        assert_eq!(select_q31(257), AutoEngine::FixedQ31NonUniform);
+    }
+
+    /// 24-bit-class end-to-end: f32 stereo WAV (gain above unity) loaded into an `i32`
+    /// workspace, `process_i32` with fragmented host blocks, against the exact oracle.
+    #[test]
+    fn q31_domain_artifact_end_to_end_with_gain_above_unity() {
+        for taps in [255usize, 2000] {
+            let h = fir(taps, 77 + taps as u64, 1.6);
+            let bytes = wav_f32_stereo(&h, &h);
+            let mut ws = vec![0i32; workspace_len_q31(taps)];
+            let mut conv = AutoConvolver::from_bytes(&bytes, 1, &mut ws).unwrap();
+            let info = conv.info();
+            assert_eq!(info.domain, NumericDomain::FixedQ31);
+            assert_eq!(info.engine, select_q31(taps));
+            assert_eq!((info.gain_shift, info.latency_samples), (1, 0));
+            let l1: f64 = h.iter().map(|v| v.abs()).sum();
+            let x = signal(5000, 3, 0.9 / l1);
+            let xq: Vec<i32> = x.iter().map(|&v| (v * Q31).round() as i32).collect();
+            let mut y = vec![0i32; x.len()];
+            let mut pos = 0;
+            for &n in [1usize, 31, 64, 100, 7, 256].iter().cycle() {
+                if pos >= x.len() {
+                    break;
+                }
+                let end = (pos + n).min(x.len());
+                conv.process_i32(&xq[pos..end], &mut y[pos..end]).unwrap();
+                pos = end;
+            }
+            let xr: Vec<f64> = xq.iter().map(|&v| v as f64 / Q31).collect();
+            let reference = oracle(&h, &xr);
+            let s = snr(&reference, y.iter().map(|&v| v as f64 / Q31));
+            println!(
+                "q31 auto taps={taps} engine={:?} snr={s:.2} dB",
+                info.engine
+            );
+            assert!(s > 120.0, "taps={taps} snr={s:.2}");
+            assert_eq!(conv.saturation_count(), 0);
+
+            // i16 and f32 I/O on the Q1.31 engine.
+            conv.reset();
+            let x16: Vec<i16> = xq.iter().map(|&v| (v >> 16) as i16).collect();
+            let mut y16 = vec![0i16; x16.len()];
+            conv.process_i16(&x16, &mut y16).unwrap();
+            conv.reset();
+            let xf: Vec<f32> = x16.iter().map(|&v| v as f32 / 32768.0).collect();
+            let mut yf = vec![0.0f32; xf.len()];
+            conv.process_f32(&xf, &mut yf).unwrap();
+            for (a, b) in y16.iter().zip(&yf) {
+                assert!((*a as f32 / 32768.0 - b).abs() <= 1.0 / 32768.0);
+            }
+        }
+    }
+
+    /// FPU-less default (`native-q31` on the host): `prepare_f32` (taps from their IEEE bits,
+    /// integer-only) prepares the same Q1.31 engine as a raw `f32` artifact and both are
+    /// bit-identical.
+    #[cfg(rtconv_native_q31)]
+    #[test]
+    fn native_q31_prepare_f32_matches_from_artifact_bit_exactly() {
+        use rtconv_simd::auto::{NATIVE_DOMAIN, workspace_len};
+        assert_eq!(NATIVE_DOMAIN, NumericDomain::FixedQ31);
+        for (taps, peak) in [(3usize, 0.5), (255, 0.9), (256, 2.2), (1500, 0.8)] {
+            let h = fir(taps, 9 + taps as u64, peak);
+            let hf: Vec<f32> = h.iter().map(|&v| v as f32).collect();
+            let bytes: Vec<u8> = hf.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let mut wa = vec![0i32; engine_len_q31(taps)];
+            let mut a = AutoConvolver::prepare_f32(&hf, &mut wa).unwrap();
+            let mut wb = vec![0i32; workspace_len(taps)];
+            let mut b = AutoConvolver::from_bytes(&bytes, 0, &mut wb).unwrap();
+            assert_eq!(a.info().engine, b.info().engine);
+            assert_eq!(a.info().gain_shift, b.info().gain_shift);
+            let x = signal(2000, 4, 0.3);
+            let xq: Vec<i32> = x.iter().map(|&v| (v * Q31) as i32).collect();
+            let (mut ya, mut yb) = (vec![0i32; x.len()], vec![0i32; x.len()]);
+            for (xi, (p, q)) in xq.chunks(37).zip(ya.chunks_mut(37).zip(yb.chunks_mut(37))) {
+                a.process_i32(xi, p).unwrap();
+                b.process_i32(xi, q).unwrap();
+            }
+            assert_eq!(ya, yb, "taps={taps}");
+        }
+    }
 }

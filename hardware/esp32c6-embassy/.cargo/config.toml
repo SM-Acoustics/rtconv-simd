@@ -1,0 +1,10 @@
+[build]
+target = "riscv32imac-unknown-none-elf"
+
+[target.riscv32imac-unknown-none-elf]
+runner = "espflash flash --chip esp32c6 --monitor"
+
+[env]
+ESP_LOG = "info"
+# The stack-measurement paint region (8 KiB) must lie well inside the main stack.
+ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = "32768"
