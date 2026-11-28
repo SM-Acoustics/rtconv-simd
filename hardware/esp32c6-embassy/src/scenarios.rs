@@ -146,8 +146,8 @@ pub fn write_rephase_wav(taps: usize, out: &mut [u8]) {
     h[36..40].copy_from_slice(b"data");
     h[40..44].copy_from_slice(&data.to_le_bytes());
     out[..44].copy_from_slice(&h);
-    for (k, chunk) in out[44..].chunks_exact_mut(4).enumerate() {
-        chunk.copy_from_slice(&rephase_tap(taps, k).to_le_bytes());
+    for (k, sample) in out[44..].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        *sample = rephase_tap(taps, k).to_le_bytes();
     }
 }
 

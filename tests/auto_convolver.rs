@@ -641,6 +641,73 @@ mod q31_domain {
     use rtconv_simd::auto::{engine_len_q31, select_q31, workspace_len_q31};
     use rtconv_simd::{FixedQ31NonUniformConvolver, NonUniformPlan};
 
+    /// Stereo 48 kHz 32-bit PCM WAV with different pseudo-random IRs per channel.
+    fn stereo_pcm32_wav(taps: usize) -> Vec<u8> {
+        let mut data = Vec::new();
+        for k in 0..taps as i32 {
+            let l = ((k * 7919) % 2001 - 1000) << 18;
+            let r = if k == 3 {
+                1 << 30
+            } else {
+                ((k * 104_729) % 1001 - 500) << 17
+            };
+            data.extend_from_slice(&l.to_le_bytes());
+            data.extend_from_slice(&r.to_le_bytes());
+        }
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&(48_000u32 * 8).to_le_bytes());
+        wav.extend_from_slice(&8u16.to_le_bytes());
+        wav.extend_from_slice(&32u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&data);
+        wav
+    }
+
+    /// `process_interleaved_i32` (in place, one channel at a time through short buffers) is
+    /// bit-identical to planar `process_i32` for direct and non-uniform engines, block lengths
+    /// that are not multiples of its internal chunk, and distinct per-channel IRs; odd frame
+    /// buffers are rejected.
+    #[test]
+    fn stereo_interleaved_i32_matches_planar() {
+        for taps in [100usize, 600] {
+            let wav = stereo_pcm32_wav(taps);
+            let mut ws_a = vec![0i32; 2 * workspace_len_q31(taps)];
+            let mut ws_b = vec![0i32; 2 * workspace_len_q31(taps)];
+            let mut inter = AutoStereoConvolver::from_bytes(&wav, &mut ws_a).unwrap();
+            let mut planar = AutoStereoConvolver::from_bytes(&wav, &mut ws_b).unwrap();
+            assert_eq!(inter.left().info().domain, NumericDomain::FixedQ31);
+            let mut seed = 0x2545_f491u32;
+            for frames in [37usize, 1, 64, 9, 200] {
+                let mut l = vec![0i32; frames];
+                let mut r = vec![0i32; frames];
+                for v in l.iter_mut().chain(r.iter_mut()) {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    *v = (seed as i32) >> 2;
+                }
+                let mut buf: Vec<i32> = l.iter().zip(&r).flat_map(|(&a, &b)| [a, b]).collect();
+                inter.process_interleaved_i32(&mut buf).unwrap();
+                let (mut ol, mut or) = (vec![0i32; frames], vec![0i32; frames]);
+                planar.process_i32(&l, &r, &mut ol, &mut or).unwrap();
+                let want: Vec<i32> = ol.iter().zip(&or).flat_map(|(&a, &b)| [a, b]).collect();
+                assert_eq!(buf, want, "taps={taps} frames={frames}");
+            }
+            assert!(matches!(
+                inter.process_interleaved_i32(&mut [0i32; 3]),
+                Err(rtconv_simd::ConvError::MismatchedBufferLength { .. })
+            ));
+        }
+    }
+
     /// Host mirror of the default `hardware/esp32c6` harness scenario (Q1.31 auto path, the
     /// FPU-less default): 300-tap raw `f32` `.bin` artifact, `process_i32` in 32-sample blocks,
     /// `+0.25` at `n = 0` and `-0.125` at `n = 200` within 1 LSB, silence elsewhere.
