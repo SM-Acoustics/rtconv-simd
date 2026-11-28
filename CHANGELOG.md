@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+### Q1.31 Is the FPU-less Default; Q1.15 Becomes the Compact Profile (**breaking**)
+
+Maintainer decision (PR #34 review): Q1.15 cannot reach professional-audio dynamic range (16-bit samples, about 98 dB at best; 82.4 dB measured on a 4,096-tap rePhase correction), so FPU-less targets now run Q1.31 by default.
+
+- **`auto::NativeElem = i32` without an FPU** (ESP32-C6 `riscv32imac`, Cortex-M0/M3, …): `AutoWorkspace`, `workspace_len`, `prepare_f32` and `NATIVE_DOMAIN` follow (`NumericDomain::FixedQ31`). The build script emits `cfg(rtconv_native_q31)` and compiles the Q1.31 engines for `auto` on those targets (`cfg(rtconv_q31)`), so no feature is needed. Targets with an FPU are unchanged (`f32`, no Q1.31 code unless `fixed-q31`).
+- **`native-q15` = compact Q1.15 profile** for extremely limited targets: `NativeElem = i16` on any target, about half the workspace bytes (1.86× less from 1,024 taps), and no Q1.31 engine is compiled unless `fixed-q31` is also enabled. `native-q31` still wins when both are on. An explicit `i16` workspace keeps selecting Q1.15 on every target.
+- **Stack of the native paths kept under 512 B**: the conversion paths of `AutoConvolver` (`f32`/`i16` I/O on the Q1.31 engines, `i32`/`f32` I/O on the Q1.15 engines) moved out of line, so `process_i32` on the Q1.31 engines no longer carries their stack buffers (static RV32 bound 448 B, was about 800 B through the converting frame); Q1.31 conversion chunks are 8 samples. Conversion paths: 560–624 B static on the device build (to be measured on silicon).
+- **`AutoStereoConvolver::process_i32` and `process_interleaved_i32`** (32-bit I2S slots, e.g. 24-bit codecs MSB-aligned): native for the Q1.31 engines; the interleaved form processes one channel at a time through two 32-byte buffers.
+- **On-device verification firmware `hardware/esp32c6-embassy`** (esp-hal 1.2 + esp-rtos/embassy, pure Rust, compile-checked in CI): bit-exactness of eight scenarios against hashes pinned by `tests/esp32c6_device_scenarios.rs`, block timing from the system timer and the real stack high-water mark of each processing call; `device-run.sh` backs up and verifies the whole flash (MD5 computed by the chip) before flashing. `DEVICE_VERIFIED = NO` until it runs on a board.
+- `hardware/esp32c6` harness: the default build runs the Q1.31 auto path (68,236 B `.text + .rodata`, budget 81,196 B; native domain asserted at compile time); `--features compact-q15` builds the Q1.15 profile (53,472 B) and CI checks that it links no Q1.31 engine (`EXTRA_FORBIDDEN` in `scripts/check-no-fpu-binary.sh`).
+- Migration: code that sized `&mut [i16]` workspaces with `workspace_len` on FPU-less targets must switch to `AutoWorkspace`/`NativeElem` (now `i32`) or enable `native-q15`.
+
 ### Q1.31 Engine Family for 24/32-bit Audio on FPU-less MCUs (PR 3)
 
 #### Added
