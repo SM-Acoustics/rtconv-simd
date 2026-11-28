@@ -274,3 +274,52 @@ fn nonuniform_oracle_default_and_optimized_plans_fragmented() {
         }
     }
 }
+
+/// The folded path splits each 33-bit pair sum as `2·floor((a+b)/2) + parity`; with
+/// full-scale, odd and sign-mixed inputs it must still equal the unfolded sum bit for bit,
+/// including taps near the `‖h‖₁ < 2` folding limit.
+#[test]
+fn type1_folding_is_exact_at_extremes() {
+    // Σ|h| = 6·big + big/2 − 22 ≈ 4.225e9 < 2^32 (‖h‖₁ just below 2): folding stays enabled.
+    let big = 650_000_000i64;
+    let h = vec![
+        big as i32 - 7,
+        -(big as i32) + 3,
+        big as i32 - 1,
+        (big / 2) as i32,
+        big as i32 - 1,
+        -(big as i32) + 3,
+        big as i32 - 7,
+    ];
+    let cfg = FixedQ31DirectConfig { max_ir_len: 7 };
+    let (mut wa, mut wb) = (vec![0i32; 21], vec![0i32; 21]);
+    let mut folded = FixedQ31DirectConvolver::prepare(&h, cfg, &mut wa).unwrap();
+    let mut plain = FixedQ31DirectConvolver::prepare_unfolded(&h, cfg, &mut wb).unwrap();
+    assert_eq!(folded.capabilities().symmetry, FixedQ31Symmetry::TypeIEven);
+    let mut rng = Rng(0xE77E);
+    let pool = [
+        i32::MIN,
+        i32::MAX,
+        -1,
+        1,
+        0,
+        i32::MIN + 1,
+        i32::MAX - 1,
+        3,
+        -3,
+    ];
+    let x: Vec<i32> = (0..20_000)
+        .map(|i| {
+            if i % 3 == 0 {
+                rng.next() as i32
+            } else {
+                pool[rng.below(pool.len())]
+            }
+        })
+        .collect();
+    let (mut ya, mut yb) = (vec![0i32; x.len()], vec![0i32; x.len()]);
+    folded.process_block(&x, &mut ya).unwrap();
+    plain.process_block(&x, &mut yb).unwrap();
+    assert_eq!(ya, yb);
+    assert_eq!(folded.saturation_count(), plain.saturation_count());
+}

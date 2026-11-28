@@ -16,9 +16,11 @@
 //!
 //! ## Type I linear-phase folding
 //! When the IR has odd length `L` and even symmetry `h[k] = h[L−1−k]` (FIR Type I, e.g. a
-//! linear-phase crossover), and `‖h‖₁ < 2`, the pairs `x[n−k] + x[n−L+1+k]` are added in
-//! `i64` before the multiplication, so a 255-tap filter costs 128 MACs per sample instead of
-//! 255. The integer result is identical to the unfolded sum (bit-exact, not just `<= 1 LSB`).
+//! linear-phase crossover), and `‖h‖₁ < 2`, the pairs `x[n−k] + x[n−L+1+k]` share one
+//! coefficient, so a 255-tap filter costs 128 multiplies per sample instead of 255. The 33-bit
+//! pair sum is split exactly into a 32-bit floor average and a parity bit (`a + b = 2h + r`), so
+//! each pair is one `i32 × i32` product (`mul` + `mulh` on RV32IM) plus a masked add, and the
+//! integer result is identical to the unfolded sum (bit-exact, not just `<= 1 LSB`).
 //!
 //! ## Memory and inner loop
 //! The history is a linear double buffer (`2·L` words: each sample is written at `pos` and
@@ -234,12 +236,24 @@ impl<'a> FixedQ31DirectConvolver<'a> {
             FixedQ31Symmetry::TypeIEven => {
                 let m = l / 2;
                 let h = &self.coeffs[..m];
-                let mut acc = self.coeffs[m] as i64 * w[m] as i64;
-                // Pairs x[n−k] + x[n−L+1+k]: forward head and reversed tail, both contiguous.
+                // Pairs x[n−k] + x[n−L+1+k] (forward head, reversed tail, both contiguous).
+                // The pair sum needs 33 bits, and `i32 × i33` costs four multiply instructions
+                // on RV32IM. It is split exactly as `a + b = 2h + r` with the overflow-free
+                // floor average `h = (a & b) + ((a ^ b) >> 1)` (32 bits, one `mul` + `mulh`)
+                // and the parity `r = (a ^ b) & 1`, whose term `c·r` is a masked add.
+                let mut acc_h = 0i64;
+                let mut acc_r = 0i64;
                 for ((&c, &a), &b) in h.iter().zip(&w[..m]).zip(w[m + 1..].iter().rev()) {
-                    acc += c as i64 * (a as i64 + b as i64);
+                    let half = (a & b) + ((a ^ b) >> 1);
+                    acc_h += c as i64 * half as i64;
+                    acc_r += (c & -((a ^ b) & 1)) as i64;
                 }
-                acc
+                // Σ c(a+b) = 2·Σ c·h + Σ c·r. The true total fits i64 (`‖h‖₁ < 2`); the
+                // wrapping combine is exact modulo 2^64, hence exact.
+                acc_h
+                    .wrapping_mul(2)
+                    .wrapping_add(acc_r)
+                    .wrapping_add(self.coeffs[m] as i64 * w[m] as i64)
             }
             FixedQ31Symmetry::None => {
                 let h = &self.coeffs[..l];
