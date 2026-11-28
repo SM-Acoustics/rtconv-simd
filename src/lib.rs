@@ -1,5 +1,5 @@
 //! `rtconv_simd`: zero-latency, allocation-free, `#![no_std]` FIR convolution with
-//! `fearless_simd` acceleration, a Q1.15 / block-floating-point stack for FPU-less MCUs, FIR
+//! `fearless_simd` acceleration, Q1.31 and Q1.15 block-floating-point stacks for FPU-less MCUs, FIR
 //! artifact decoding, and a zero-configuration automatic layer.
 //!
 //! ## Core Guarantees
@@ -80,7 +80,7 @@ pub use fixed::{
     FixedQ15PartitionedCapabilities, FixedQ15PartitionedConfig, FixedQ15PartitionedConvolver,
     FixedQ15PartitionedMemoryRequirements,
 };
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 pub use fixed::{
     FixedQ31DirectCapabilities, FixedQ31DirectConfig, FixedQ31DirectConvolver,
     FixedQ31DirectMemoryRequirements, FixedQ31NonUniformCapabilities, FixedQ31NonUniformConvolver,

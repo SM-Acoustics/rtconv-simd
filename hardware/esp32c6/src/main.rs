@@ -1,10 +1,12 @@
 //! Standalone `#![no_std]` ESP32-C6 (`riscv32imac-unknown-none-elf`) synthetic DSP harness.
 //!
 //! Exercises `FixedQ15DirectConvolver`, `FixedQ15PartitionedConvolver`, and the
-//! zero-configuration `AutoConvolver` (which selects `FixedQ15NonUniformConvolver` on this
-//! FPU-less target) loading a raw `f32` `.bin` FIR artifact, using caller-supplied buffers with
-//! zero heap allocation and zero I2S dependency. The default build links no soft-float routine
-//! (guarded in CI); the `soft-float-baseline` feature adds the deliberate `f32`
+//! zero-configuration `AutoConvolver` loading a raw `f32` `.bin` FIR artifact, using
+//! caller-supplied buffers with zero heap allocation and zero I2S dependency. On this FPU-less
+//! target `AutoConvolver` runs in its native Q1.31 domain (`FixedQ31NonUniformConvolver`,
+//! `process_i32`); the `compact-q15` feature selects the compact Q1.15 profile
+//! (`FixedQ15NonUniformConvolver`, `process_i16`) instead. Both builds link no soft-float
+//! routine (guarded in CI); the `soft-float-baseline` feature adds the deliberate `f32`
 //! `DirectConvolver` comparison workload.
 //!
 //! The `q31-bench` feature adds the `bench` module with the Q1.31 `mcycle` cases (255-tap
@@ -20,7 +22,9 @@
 pub mod bench;
 
 use core::panic::PanicInfo;
-use rtconv_simd::auto::{AutoConvolver, AutoEngine, AutoWorkspace, workspace_len};
+use rtconv_simd::auto::{
+    AutoConvolver, AutoEngine, AutoWorkspace, NATIVE_DOMAIN, NumericDomain, workspace_len,
+};
 #[cfg(feature = "soft-float-baseline")]
 use rtconv_simd::{DirectConfig, DirectConvolver, SimdBackend};
 use rtconv_simd::{
@@ -28,8 +32,32 @@ use rtconv_simd::{
     FixedQ15PartitionedConvolver, HAS_HARDWARE_FPU,
 };
 
-/// Taps of the embedded synthetic FIR artifact (`> Q15_DIRECT_MAX_TAPS`, so NUPC is selected).
+/// Taps of the embedded synthetic FIR artifact (`> Q31_DIRECT_MAX_TAPS` and
+/// `> Q15_DIRECT_MAX_TAPS`, so the non-uniform engine is selected in either domain).
 const FIR_TAPS: usize = 300;
+
+// The default build must measure the Q1.31 auto path (the FPU-less default) and `compact-q15`
+// the Q1.15 one; a wrong domain fails the build instead of silently measuring the other path.
+#[cfg(not(feature = "compact-q15"))]
+const _: () = assert!(matches!(NATIVE_DOMAIN, NumericDomain::FixedQ31));
+#[cfg(feature = "compact-q15")]
+const _: () = assert!(matches!(NATIVE_DOMAIN, NumericDomain::FixedQ15));
+
+/// Engine `AutoConvolver` must select for the embedded artifact in the native domain.
+#[cfg(not(feature = "compact-q15"))]
+const AUTO_ENGINE: AutoEngine = AutoEngine::FixedQ31NonUniform;
+#[cfg(feature = "compact-q15")]
+const AUTO_ENGINE: AutoEngine = AutoEngine::FixedNonUniform;
+
+/// Native-domain I/O sample of `AutoConvolver` and the values `+0.5`, `+0.25`, `-0.125`.
+#[cfg(not(feature = "compact-q15"))]
+type AutoSample = i32;
+#[cfg(not(feature = "compact-q15"))]
+const HALF_HALF_EIGHTH: [AutoSample; 3] = [1 << 30, 1 << 29, -(1 << 28)];
+#[cfg(feature = "compact-q15")]
+type AutoSample = i16;
+#[cfg(feature = "compact-q15")]
+const HALF_HALF_EIGHTH: [AutoSample; 3] = [1 << 14, 1 << 13, -(1 << 12)];
 
 /// Raw little-endian `f32` mono FIR (rePhase `.bin` layout) built at compile time:
 /// `h[0] = 0.5`, `h[200] = -0.25`, zeros elsewhere.
@@ -65,8 +93,8 @@ pub struct HarnessReport {
     pub q15_fdl_sats: u64,
     /// Total samples processed per engine.
     pub samples_processed: usize,
-    /// `true` if `AutoConvolver` chose the FPU-less Q1.15 non-uniform engine and reproduced
-    /// the embedded artifact's impulse response.
+    /// `true` if `AutoConvolver` chose the native-domain non-uniform engine (Q1.31 by default,
+    /// Q1.15 with `compact-q15`) and reproduced the embedded artifact's impulse response.
     pub auto_ok: bool,
 }
 
@@ -125,25 +153,30 @@ pub fn run_synthetic_suite() -> HarnessReport {
         impulse_ok = false;
     }
 
-    // 4. Zero-configuration AutoConvolver from the embedded raw f32 artifact.
+    // 4. Zero-configuration AutoConvolver from the embedded raw f32 artifact, native domain.
     let mut auto_ok = !HAS_HARDWARE_FPU;
     let mut ws = AutoWorkspace::<{ workspace_len(FIR_TAPS) }>::new();
     match AutoConvolver::from_bytes(&FIR_BIN, 0, ws.as_mut_slice()) {
         Ok(mut conv) => {
-            auto_ok &= conv.info().engine == AutoEngine::FixedNonUniform;
-            let mut x = [0i16; 32];
-            let mut y = [0i16; 32];
-            x[0] = 16384; // +0.5
+            auto_ok &= conv.info().engine == AUTO_ENGINE;
+            let [half, quarter, minus_eighth] = HALF_HALF_EIGHTH;
+            let mut x: [AutoSample; 32] = [0; 32];
+            let mut y: [AutoSample; 32] = [0; 32];
+            x[0] = half;
             for block in 0..8 {
-                if conv.process_i16(&x, &mut y).is_err() {
+                #[cfg(not(feature = "compact-q15"))]
+                let res = conv.process_i32(&x, &mut y);
+                #[cfg(feature = "compact-q15")]
+                let res = conv.process_i16(&x, &mut y);
+                if res.is_err() {
                     auto_ok = false;
                 }
                 x[0] = 0;
-                // Expected: y[0] = 0.25 (8192) and y[200] = -0.125 (-4096).
-                if block == 0 && (y[0] - 8192).abs() > 1 {
+                // Expected: y[0] = +0.25 and y[200] = -0.125 (within 1 LSB of the domain).
+                if block == 0 && y[0].abs_diff(quarter) > 1 {
                     auto_ok = false;
                 }
-                if block == 6 && (y[200 - 192] + 4096).abs() > 1 {
+                if block == 6 && y[200 - 192].abs_diff(minus_eighth) > 1 {
                     auto_ok = false;
                 }
             }
