@@ -1503,14 +1503,16 @@ impl<'a> AutoStereoConvolver<'a> {
         }
         let mut x = [0i32; IO_CHUNK_Q31];
         let mut y = [0i32; IO_CHUNK_Q31];
-        for chunk in frames.chunks_mut(2 * IO_CHUNK_Q31) {
-            let n = chunk.len() / 2;
+        // `[L, R]` frames; the remainder is empty because the length was checked to be even.
+        let (pairs, _) = frames.as_chunks_mut::<2>();
+        for chunk in pairs.chunks_mut(IO_CHUNK_Q31) {
+            let n = chunk.len();
             for (offset, conv) in [(0, &mut self.left), (1, &mut self.right)] {
-                for (d, frame) in x[..n].iter_mut().zip(chunk.chunks_exact(2)) {
+                for (d, frame) in x[..n].iter_mut().zip(chunk.iter()) {
                     *d = frame[offset];
                 }
                 conv.process_i32(&x[..n], &mut y[..n])?;
-                for (frame, &v) in chunk.chunks_exact_mut(2).zip(&y[..n]) {
+                for (frame, &v) in chunk.iter_mut().zip(&y[..n]) {
                     frame[offset] = v;
                 }
             }
