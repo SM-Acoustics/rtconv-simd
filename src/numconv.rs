@@ -253,10 +253,7 @@ pub(crate) const fn q15_to_f32_exact(q: i16) -> f32 {
 /// `RNE(q / 2^31)` as `f32` (24-bit significand), assembled from IEEE 754 single fields
 /// without an FPU; bit-identical to `q as f32 / 2^31` (whose `as` conversion rounds to nearest
 /// even).
-#[cfg(any(
-    test,
-    all(feature = "auto", any(not(rtconv_no_fpu), feature = "fixed-q31"))
-))]
+#[cfg(any(test, all(feature = "auto", any(not(rtconv_no_fpu), rtconv_q31))))]
 #[inline]
 pub(crate) const fn q31_to_f32_rne(q: i32) -> f32 {
     if q == 0 {

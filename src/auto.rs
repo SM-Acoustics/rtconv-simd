@@ -4,11 +4,13 @@
 //!
 //! 1. **Numeric domain** from the workspace element type. [`NativeElem`] resolves at compile
 //!    time to `f32` on targets with a hardware FPU (x86/x86-64, AArch64, WASM, ARM `eabihf`,
-//!    RISC-V with the `F` extension such as ESP32-P4 `riscv32imafc`) and to `i16` (Q1.15 with
-//!    block-floating-point FFTs) on FPU-less targets (RISC-V without `F` such as ESP32-C6
-//!    `riscv32imac`, soft-float ARM such as Cortex-M0/M3, AVR, MSP430); see
-//!    [`HAS_HARDWARE_FPU`]. Passing an explicit `&mut [f32]` or `&mut [i16]` workspace
-//!    overrides the choice.
+//!    RISC-V with the `F` extension such as ESP32-P4 `riscv32imafc`) and to `i32` (Q1.31 with
+//!    32-bit-mantissa block-floating-point FFTs) on FPU-less targets (RISC-V without `F` such
+//!    as ESP32-C6 `riscv32imac`, soft-float ARM such as Cortex-M0/M3, AVR, MSP430); see
+//!    [`HAS_HARDWARE_FPU`]. The `native-q15` feature selects the compact Q1.15 profile instead
+//!    (`i16`, about half the workspace bytes, 16-bit dynamic range: for extremely limited
+//!    targets, not for professional audio). Passing an explicit `&mut [f32]`, `&mut [i32]` or
+//!    `&mut [i16]` workspace overrides the choice where that domain is compiled.
 //! 2. **Engine and partition size** from the IR length with [`CostModel`] (Wefers 2015 / García
 //!    2002 separable cost model):
 //!    - `f32`: chooses the cheapest of [`DirectConvolver`](crate::DirectConvolver), zero-latency
@@ -23,22 +25,31 @@
 //!    on load and the output is scaled back by `2^s` with saturation (telemetry in
 //!    [`AutoConvolver::saturation_count`]).
 //!
-//! ## Q1.31 domain (feature `fixed-q31`; native with `native-q31`)
-//! An `i32` workspace (or `NativeElem = i32` under `native-q31`) selects the Q1.31 engines for
-//! 24/32-bit audio: `FixedQ31DirectConvolver` up to [`Q31_DIRECT_MAX_TAPS`] taps (FIR Type I
-//! folding for symmetric linear-phase filters), otherwise `FixedQ31NonUniformConvolver`
-//! planned by the same integer planner. Same zero latency, gain headroom and single-workspace
-//! model; [`AutoConvolver::process_i32`] is the native I/O. A Q1.31 workspace needs about twice
-//! the bytes of a Q1.15 one ([`workspace_len_q31`]), so RAM-constrained Cortex-M0 targets keep
-//! Q1.15 unless they opt in.
+//! ## Q1.31 domain (native without an FPU; feature `fixed-q31` or `native-q31` elsewhere)
+//! An `i32` workspace (`NativeElem = i32` on FPU-less targets and under `native-q31`) selects
+//! the Q1.31 engines for 24/32-bit audio: `FixedQ31DirectConvolver` up to
+//! [`Q31_DIRECT_MAX_TAPS`] taps (FIR Type I folding for symmetric linear-phase filters),
+//! otherwise `FixedQ31NonUniformConvolver` planned by the same integer planner. Same zero
+//! latency, gain headroom and single-workspace model; [`AutoConvolver::process_i32`] is the
+//! native I/O. A Q1.31 workspace needs about twice the bytes of a Q1.15 one
+//! ([`workspace_len_q31`]); targets that cannot afford it opt into the compact Q1.15 profile
+//! with `native-q15`, which then compiles no Q1.31 engine unless `fixed-q31` is enabled.
 //!
-//! ## FPU-less builds (`cfg(rtconv_no_fpu)`, or the `native-q15` feature)
+//! ## Compact Q1.15 profile (`native-q15`)
+//! `NativeElem = i16` with the Q1.15 engines: direct FIR up to [`Q15_DIRECT_MAX_TAPS`] taps,
+//! otherwise [`FixedQ15NonUniformConvolver`] with 16-bit block-floating-point spectra. The
+//! format bounds the dynamic range to about 98 dB (16-bit samples) and long IRs to the
+//! spectrum-storage limit (about 82 dB measured on a 4,096-tap rePhase correction), so it is
+//! meant for extremely RAM-limited targets, voice and monitoring paths, not for professional
+//! audio. An `i16` workspace selects it explicitly on any target.
+//!
+//! ## FPU-less builds (`cfg(rtconv_no_fpu)`, or the `native-q15` / `native-q31` features)
 //! The `f32` engines are **not part of** [`AutoConvolver`] there: the engine enum only holds
-//! the Q1.15 family, `f32` workspaces are not accepted ([`AutoElem`] is implemented for `i16`
-//! only), and [`AutoConvolver::prepare_f32`] quantizes the taps to Q1.31 from their IEEE bit
-//! patterns (round to nearest even, exact headroom shift) and prepares the Q1.15 engines in an
-//! `i16` workspace. `f32` I/O ([`AutoConvolver::process_f32`]) is converted with integer
-//! arithmetic. Nothing in the automatic layer then executes a floating-point operation, so no
+//! the fixed-point families, `f32` workspaces are not accepted ([`AutoElem`] is implemented for
+//! `i32` and `i16` only), and [`AutoConvolver::prepare_f32`] quantizes the taps to Q1.31 from
+//! their IEEE bit patterns (round to nearest even, exact headroom shift) and prepares the
+//! native fixed-point engines. `f32` I/O ([`AutoConvolver::process_f32`]) is converted with
+//! integer arithmetic. Nothing in the automatic layer then executes a floating-point operation, so no
 //! soft-float routine, `f32` FFT or twiddle ROM is linked. The explicit `f32` engines
 //! ([`DirectConvolver`](crate::DirectConvolver), [`HybridConvolver`](crate::HybridConvolver),
 //! [`NonUniformConvolver`](crate::NonUniformConvolver)) stay public for deliberate soft-float
@@ -73,7 +84,7 @@ use crate::nonuniform::optimizer::{
     optimizer_scratch_len_i16,
 };
 use crate::nonuniform::{ClearancePolicy, CostModel, OPTIMIZER_BLOCK_SIZES};
-#[cfg(any(not(rtconv_no_fpu), feature = "fixed-q31"))]
+#[cfg(any(not(rtconv_no_fpu), rtconv_q31))]
 use crate::numconv::q31_to_f32_rne;
 use crate::numconv::{
     Ieee, f32_to_q15_rne_sat, f32_to_q31_rne, ieee_exceeds_q15_headroom, q15_to_f32_exact,
@@ -96,22 +107,22 @@ use crate::{
 /// and MSP430; hardware FPU otherwise (x86/x86-64, AArch64, WASM, `eabihf` ARM such as
 /// Cortex-M4F/M7, RISC-V `imafc`/`gc` such as ESP32-P4). Stable Rust does not expose the RISC-V
 /// `F` extension as `cfg(target_feature)`, which is why a build script is used. The
-/// `native-q15` feature forces the fixed-point domain on any target.
+/// `native-q15` and `native-q31` features force the fixed-point domain on any target.
 pub const HAS_HARDWARE_FPU: bool = !cfg!(rtconv_no_fpu);
 
-/// Workspace element of the native numeric domain: `f32` with a hardware FPU, `i16` (Q1.15)
-/// without one. See [`HAS_HARDWARE_FPU`].
+/// Workspace element of the native numeric domain: `f32` with a hardware FPU, `i32` (Q1.31)
+/// without one, `i16` (Q1.15) in the compact `native-q15` profile. See [`HAS_HARDWARE_FPU`].
 #[cfg(not(rtconv_no_fpu))]
 pub type NativeElem = f32;
 
-/// Workspace element of the native numeric domain: `f32` with a hardware FPU, `i16` (Q1.15)
-/// without one. See [`HAS_HARDWARE_FPU`].
-#[cfg(all(rtconv_no_fpu, not(feature = "native-q31")))]
+/// Workspace element of the native numeric domain: `i16` (Q1.15) in the compact `native-q15`
+/// profile (without `native-q31`), on any target. See [`HAS_HARDWARE_FPU`].
+#[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
 pub type NativeElem = i16;
 
-/// Workspace element of the native numeric domain: `i32` (Q1.31) with the `native-q31`
-/// feature, on any target.
-#[cfg(feature = "native-q31")]
+/// Workspace element of the native numeric domain: `i32` (Q1.31) on FPU-less targets (unless
+/// `native-q15` selects the compact profile) and with the `native-q31` feature on any target.
+#[cfg(rtconv_native_q31)]
 pub type NativeElem = i32;
 
 /// Numeric domain an [`AutoConvolver`] runs in.
@@ -119,15 +130,16 @@ pub type NativeElem = i32;
 pub enum NumericDomain {
     /// IEEE `f32` engines (direct / hybrid / non-uniform, `fearless_simd` where available).
     Float32,
-    /// Q1.15 fixed-point engines with block-floating-point FFTs (no FPU required).
+    /// Q1.15 fixed-point engines with block-floating-point FFTs (no FPU required): the compact
+    /// profile, native with `native-q15`.
     FixedQ15,
-    /// Q1.31 fixed-point engines for 24/32-bit audio (feature `fixed-q31`; native with
-    /// `native-q31`).
+    /// Q1.31 fixed-point engines for 24/32-bit audio: native on FPU-less targets and with
+    /// `native-q31`, available elsewhere with `fixed-q31`.
     FixedQ31,
 }
 
 /// Native numeric domain for the compilation target.
-pub const NATIVE_DOMAIN: NumericDomain = if cfg!(feature = "native-q31") {
+pub const NATIVE_DOMAIN: NumericDomain = if cfg!(rtconv_native_q31) {
     NumericDomain::FixedQ31
 } else if HAS_HARDWARE_FPU {
     NumericDomain::Float32
@@ -473,8 +485,9 @@ pub const fn engine_len_q31(taps: usize) -> usize {
 
 /// Total `i32` workspace for any IR of up to `max_taps` taps in the Q1.31 domain (worst engine
 /// choice + `max_taps` words of Q1.31 IR decode scratch). Memory criterion: a Q1.31 workspace
-/// has about as many words as the Q1.15 one but twice the bytes, so Cortex-M0-class parts with
-/// little RAM keep the Q1.15 default and opt into Q1.31 with `native-q31` or an `i32` workspace.
+/// has about as many words as the Q1.15 one but twice the bytes (1.86x at 1,024..4,096 taps;
+/// smaller up to [`Q31_DIRECT_MAX_TAPS`], where the direct engine is chosen), so targets that
+/// cannot afford it select the compact Q1.15 profile with `native-q15` or an `i16` workspace.
 pub const fn workspace_len_q31(max_taps: usize) -> usize {
     let direct = if max_taps < Q31_DIRECT_MAX_TAPS {
         max_taps
@@ -487,7 +500,7 @@ pub const fn workspace_len_q31(max_taps: usize) -> usize {
 /// Workspace elements ([`NativeElem`]) for one channel of up to `max_taps` taps on the
 /// compilation target.
 pub const fn workspace_len(max_taps: usize) -> usize {
-    if cfg!(feature = "native-q31") {
+    if cfg!(rtconv_native_q31) {
         workspace_len_q31(max_taps)
     } else if HAS_HARDWARE_FPU {
         workspace_len_f32(max_taps)
@@ -533,15 +546,16 @@ mod sealed {
     #[cfg(not(rtconv_no_fpu))]
     impl Sealed for f32 {}
     impl Sealed for i16 {}
-    #[cfg(feature = "fixed-q31")]
+    #[cfg(rtconv_q31)]
     impl Sealed for i32 {}
 }
 
-/// Workspace element type selecting the numeric domain (`f32`, `i16` = Q1.15 or, with
-/// `fixed-q31`, `i32` = Q1.31). Sealed.
+/// Workspace element type selecting the numeric domain (`f32`, `i16` = Q1.15 or `i32` =
+/// Q1.31). Sealed.
 ///
-/// Implemented for `f32` only on targets with a hardware FPU; FPU-less builds accept `i16`
-/// (and `i32`) workspaces only (see the module documentation).
+/// Implemented for `f32` only on targets with a hardware FPU, and for `i32` wherever the Q1.31
+/// engines are compiled (FPU-less targets outside the compact profile, `fixed-q31`,
+/// `native-q31`); `i16` is always accepted (see the module documentation).
 pub trait AutoElem: sealed::Sealed + Copy + 'static {
     /// Domain selected by this element type.
     const DOMAIN: NumericDomain;
@@ -654,7 +668,7 @@ impl AutoElem for i16 {
     }
 }
 
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 impl AutoElem for i32 {
     const DOMAIN: NumericDomain = NumericDomain::FixedQ31;
 
@@ -716,8 +730,8 @@ pub struct AutoInfo {
     pub sample_rate: Option<u32>,
 }
 
-/// Engines reachable from the automatic layer. On FPU-less builds only the Q1.15 family
-/// exists, so the `f32` engines, the `f32` FFT and its twiddle ROM are never linked.
+/// Engines reachable from the automatic layer. On FPU-less builds only the fixed-point
+/// families exist, so the `f32` engines, the `f32` FFT and its twiddle ROM are never linked.
 #[allow(clippy::large_enum_variant)]
 enum Engine<'a> {
     #[cfg(not(rtconv_no_fpu))]
@@ -728,9 +742,9 @@ enum Engine<'a> {
     NonUniform(NonUniformConvolver<'a, SimdFixedFftBackend>),
     FixedDirect(FixedQ15DirectConvolver<'a>),
     FixedNonUniform(FixedQ15NonUniformConvolver<'a>),
-    #[cfg(feature = "fixed-q31")]
+    #[cfg(rtconv_q31)]
     Q31Direct(crate::fixed::FixedQ31DirectConvolver<'a>),
-    #[cfg(feature = "fixed-q31")]
+    #[cfg(rtconv_q31)]
     Q31NonUniform(crate::fixed::FixedQ31NonUniformConvolver<'a>),
 }
 
@@ -746,9 +760,15 @@ pub struct AutoConvolver<'a> {
 }
 
 const IO_CHUNK: usize = 64;
-/// Conversion chunk of the `i32`/`f32` paths (two 128-byte stack buffers).
-#[cfg(any(not(rtconv_no_fpu), feature = "fixed-q31"))]
-const IO_CHUNK_Q31: usize = 32;
+/// Conversion chunk for non-native I/O on the Q1.31 engines and for interleaved Q1.31 stereo
+/// (two 32-byte stack buffers): small enough that the converting wrapper plus the deepest
+/// Q1.31 engine chain stays under 512 B of stack on RV32 (the non-uniform engine processes
+/// sample by sample, so short chunks cost only a call per chunk).
+#[cfg(rtconv_q31)]
+const IO_CHUNK_Q31: usize = 8;
+/// Conversion chunk of `i32` I/O on the `f32` engines (two 128-byte stack buffers).
+#[cfg(not(rtconv_no_fpu))]
+const IO_CHUNK_F32: usize = 32;
 
 impl<'a> AutoConvolver<'a> {
     /// Parses `bytes` with [`FirArtifact::parse`] and prepares `channel` (see
@@ -764,8 +784,8 @@ impl<'a> AutoConvolver<'a> {
 
     /// Prepares `channel` of `artifact` in the numeric domain of `E` (use [`NativeElem`] /
     /// [`AutoWorkspace`] for the target's natural domain). The workspace must hold at least
-    /// [`workspace_len_f32`] / [`workspace_len_q15`] of the IR length; its tail is used as IR
-    /// decode scratch during preparation.
+    /// [`workspace_len_f32`] / [`workspace_len_q31`] / [`workspace_len_q15`] of the IR length;
+    /// its tail is used as IR decode scratch during preparation.
     pub fn from_artifact<E: AutoElem>(
         artifact: &FirArtifact<'_>,
         channel: usize,
@@ -777,8 +797,10 @@ impl<'a> AutoConvolver<'a> {
     /// Prepares the native domain ([`NativeElem`]) from `f32` taps.
     ///
     /// - Hardware FPU: the `f32` engines (`workspace.len() >= engine_len_f32(ir.len())`).
-    /// - FPU-less build (`i16`): the **Q1.15** engines (`>= engine_len_q15(ir.len())` words).
-    /// - `native-q31` (`i32`): the **Q1.31** engines (`>= engine_len_q31(ir.len())` words).
+    /// - FPU-less build or `native-q31` (`i32`): the **Q1.31** engines
+    ///   (`>= engine_len_q31(ir.len())` words).
+    /// - Compact profile `native-q15` (`i16`): the **Q1.15** engines
+    ///   (`>= engine_len_q15(ir.len())` words).
     ///
     /// In the fixed-point domains no floating-point operation is executed: each tap is
     /// decomposed from [`f32::to_bits`] (sign, exponent, significand per IEEE Std 754-1985
@@ -944,7 +966,7 @@ impl<'a> AutoConvolver<'a> {
     /// Direct FIR (with FIR Type I folding when symmetric) up to [`Q31_DIRECT_MAX_TAPS`],
     /// otherwise the integer-planned `FixedQ31NonUniformConvolver`
     /// (`workspace.len() >= engine_len_q31(taps)`).
-    #[cfg(feature = "fixed-q31")]
+    #[cfg(rtconv_q31)]
     pub fn prepare_q31_domain<F: Fn(usize) -> i32>(
         taps: usize,
         tap: F,
@@ -1031,9 +1053,9 @@ impl<'a> AutoConvolver<'a> {
         let engine = match &self.engine {
             Engine::FixedDirect(c) => c.saturation_count(),
             Engine::FixedNonUniform(c) => c.saturation_count(),
-            #[cfg(feature = "fixed-q31")]
+            #[cfg(rtconv_q31)]
             Engine::Q31Direct(c) => c.saturation_count(),
-            #[cfg(feature = "fixed-q31")]
+            #[cfg(rtconv_q31)]
             Engine::Q31NonUniform(c) => c.saturation_count(),
             #[cfg(not(rtconv_no_fpu))]
             _ => 0,
@@ -1052,9 +1074,9 @@ impl<'a> AutoConvolver<'a> {
             Engine::NonUniform(c) => c.reset(),
             Engine::FixedDirect(c) => c.reset(),
             Engine::FixedNonUniform(c) => c.reset(),
-            #[cfg(feature = "fixed-q31")]
+            #[cfg(rtconv_q31)]
             Engine::Q31Direct(c) => c.reset(),
-            #[cfg(feature = "fixed-q31")]
+            #[cfg(rtconv_q31)]
             Engine::Q31NonUniform(c) => c.reset(),
         }
         self.conversion_saturations = 0;
@@ -1094,7 +1116,7 @@ impl<'a> AutoConvolver<'a> {
     }
 
     /// `true` when the prepared engine is a Q1.31 engine.
-    #[cfg(feature = "fixed-q31")]
+    #[cfg(rtconv_q31)]
     #[inline]
     fn is_q31(&self) -> bool {
         matches!(self.engine, Engine::Q31Direct(_) | Engine::Q31NonUniform(_))
@@ -1115,27 +1137,41 @@ impl<'a> AutoConvolver<'a> {
             Engine::NonUniform(c) => return c.process_block(input, output),
             _ => {}
         }
-        #[cfg(feature = "fixed-q31")]
+        #[cfg(rtconv_q31)]
         if self.is_q31() {
-            let mut qi = [0i32; IO_CHUNK_Q31];
-            let mut qo = [0i32; IO_CHUNK_Q31];
-            for (xi, yo) in input
-                .chunks(IO_CHUNK_Q31)
-                .zip(output.chunks_mut(IO_CHUNK_Q31))
-            {
-                let n = xi.len();
-                for (d, &x) in qi[..n].iter_mut().zip(xi) {
-                    let (q, sat) = f32_to_q31_rne(x, 0).unwrap_or((0, false));
-                    self.count_conversion(sat);
-                    *d = q;
-                }
-                self.process_q31_engine(&qi[..n], &mut qo[..n])?;
-                for (d, &q) in yo.iter_mut().zip(&qo[..n]) {
-                    *d = q31_to_f32_rne(q);
-                }
-            }
-            return Ok(());
+            return self.process_f32_on_q31(input, output);
         }
+        self.process_f32_on_q15(input, output)
+    }
+
+    /// `f32` I/O on the Q1.31 engines. Out of line so that the native paths do not carry its
+    /// conversion buffers in their stack frame.
+    #[cfg(rtconv_q31)]
+    #[inline(never)]
+    fn process_f32_on_q31(&mut self, input: &[f32], output: &mut [f32]) -> Result<(), ConvError> {
+        let mut qi = [0i32; IO_CHUNK_Q31];
+        let mut qo = [0i32; IO_CHUNK_Q31];
+        for (xi, yo) in input
+            .chunks(IO_CHUNK_Q31)
+            .zip(output.chunks_mut(IO_CHUNK_Q31))
+        {
+            let n = xi.len();
+            for (d, &x) in qi[..n].iter_mut().zip(xi) {
+                let (q, sat) = f32_to_q31_rne(x, 0).unwrap_or((0, false));
+                self.count_conversion(sat);
+                *d = q;
+            }
+            self.process_q31_engine(&qi[..n], &mut qo[..n])?;
+            for (d, &q) in yo.iter_mut().zip(&qo[..n]) {
+                *d = q31_to_f32_rne(q);
+            }
+        }
+        Ok(())
+    }
+
+    /// `f32` I/O on the Q1.15 engines (out of line, see [`Self::process_f32_on_q31`]).
+    #[inline(never)]
+    fn process_f32_on_q15(&mut self, input: &[f32], output: &mut [f32]) -> Result<(), ConvError> {
         let mut qi = [0i16; IO_CHUNK];
         let mut qo = [0i16; IO_CHUNK];
         for (xi, yo) in input.chunks(IO_CHUNK).zip(output.chunks_mut(IO_CHUNK)) {
@@ -1160,26 +1196,9 @@ impl<'a> AutoConvolver<'a> {
     /// (`x << 16`) and the output rounded to nearest even with saturation.
     pub fn process_i16(&mut self, input: &[i16], output: &mut [i16]) -> Result<(), ConvError> {
         Self::check_len(input.len(), output.len())?;
-        #[cfg(feature = "fixed-q31")]
+        #[cfg(rtconv_q31)]
         if self.is_q31() {
-            let mut qi = [0i32; IO_CHUNK_Q31];
-            let mut qo = [0i32; IO_CHUNK_Q31];
-            for (xi, yo) in input
-                .chunks(IO_CHUNK_Q31)
-                .zip(output.chunks_mut(IO_CHUNK_Q31))
-            {
-                let n = xi.len();
-                for (d, &x) in qi[..n].iter_mut().zip(xi) {
-                    *d = (x as i32) << 16;
-                }
-                self.process_q31_engine(&qi[..n], &mut qo[..n])?;
-                for (d, &q) in yo.iter_mut().zip(&qo[..n]) {
-                    let (v, sat) = q31_to_q15_rne_sat(q);
-                    self.count_conversion(sat);
-                    *d = v;
-                }
-            }
-            return Ok(());
+            return self.process_i16_on_q31(input, output);
         }
         #[cfg(rtconv_no_fpu)]
         {
@@ -1191,6 +1210,30 @@ impl<'a> AutoConvolver<'a> {
         }
     }
 
+    /// `i16` I/O on the Q1.31 engines (out of line, see [`Self::process_f32_on_q31`]).
+    #[cfg(rtconv_q31)]
+    #[inline(never)]
+    fn process_i16_on_q31(&mut self, input: &[i16], output: &mut [i16]) -> Result<(), ConvError> {
+        let mut qi = [0i32; IO_CHUNK_Q31];
+        let mut qo = [0i32; IO_CHUNK_Q31];
+        for (xi, yo) in input
+            .chunks(IO_CHUNK_Q31)
+            .zip(output.chunks_mut(IO_CHUNK_Q31))
+        {
+            let n = xi.len();
+            for (d, &x) in qi[..n].iter_mut().zip(xi) {
+                *d = (x as i32) << 16;
+            }
+            self.process_q31_engine(&qi[..n], &mut qo[..n])?;
+            for (d, &q) in yo.iter_mut().zip(&qo[..n]) {
+                let (v, sat) = q31_to_q15_rne_sat(q);
+                self.count_conversion(sat);
+                *d = v;
+            }
+        }
+        Ok(())
+    }
+
     /// Processes Q1.31 / 24- or 32-bit PCM samples (e.g. a 24-bit ADC MSB-aligned in a 32-bit
     /// I2S slot), any block length.
     ///
@@ -1199,20 +1242,31 @@ impl<'a> AutoConvolver<'a> {
     /// the integer ones of [`Self::process_f32`].
     pub fn process_i32(&mut self, input: &[i32], output: &mut [i32]) -> Result<(), ConvError> {
         Self::check_len(input.len(), output.len())?;
-        #[cfg(feature = "fixed-q31")]
+        #[cfg(rtconv_q31)]
         if self.is_q31() {
             return self.process_q31_engine(input, output);
         }
+        self.process_i32_converted(input, output)
+    }
+
+    /// `i32` I/O on the `f32` or Q1.15 engines (out of line, see
+    /// [`Self::process_f32_on_q31`]).
+    #[inline(never)]
+    fn process_i32_converted(
+        &mut self,
+        input: &[i32],
+        output: &mut [i32],
+    ) -> Result<(), ConvError> {
         #[cfg(not(rtconv_no_fpu))]
         if !matches!(
             self.engine,
             Engine::FixedDirect(_) | Engine::FixedNonUniform(_)
         ) {
-            let mut fi = [0.0f32; IO_CHUNK_Q31];
-            let mut fo = [0.0f32; IO_CHUNK_Q31];
+            let mut fi = [0.0f32; IO_CHUNK_F32];
+            let mut fo = [0.0f32; IO_CHUNK_F32];
             for (xi, yo) in input
-                .chunks(IO_CHUNK_Q31)
-                .zip(output.chunks_mut(IO_CHUNK_Q31))
+                .chunks(IO_CHUNK_F32)
+                .zip(output.chunks_mut(IO_CHUNK_F32))
             {
                 let n = xi.len();
                 for (d, &x) in fi[..n].iter_mut().zip(xi) {
@@ -1278,14 +1332,14 @@ impl<'a> AutoConvolver<'a> {
         match &mut self.engine {
             Engine::FixedDirect(c) => c.process_block(input, output)?,
             Engine::FixedNonUniform(c) => c.process_block(input, output)?,
-            #[cfg(any(not(rtconv_no_fpu), feature = "fixed-q31"))]
+            #[cfg(any(not(rtconv_no_fpu), rtconv_q31))]
             _ => return Err(ConvError::InvalidStateTransition),
         }
         self.apply_gain_q15(output);
         Ok(())
     }
 
-    #[cfg(feature = "fixed-q31")]
+    #[cfg(rtconv_q31)]
     fn process_q31_engine(&mut self, input: &[i32], output: &mut [i32]) -> Result<(), ConvError> {
         match &mut self.engine {
             Engine::Q31Direct(c) => c.process_block(input, output)?,
@@ -1417,6 +1471,51 @@ impl<'a> AutoStereoConvolver<'a> {
     ) -> Result<(), ConvError> {
         self.left.process_i16(in_l, out_l)?;
         self.right.process_i16(in_r, out_r)
+    }
+
+    /// Processes planar Q1.31 / 24- or 32-bit stereo blocks (native for the Q1.31 engines, see
+    /// [`AutoConvolver::process_i32`]).
+    pub fn process_i32(
+        &mut self,
+        in_l: &[i32],
+        in_r: &[i32],
+        out_l: &mut [i32],
+        out_r: &mut [i32],
+    ) -> Result<(), ConvError> {
+        self.left.process_i32(in_l, out_l)?;
+        self.right.process_i32(in_r, out_r)
+    }
+
+    /// Processes interleaved `L R L R ...` Q1.31 frames in place (32-bit I2S slots, e.g. a
+    /// 24-bit codec MSB-aligned). Native for the Q1.31 engines, converted as
+    /// [`AutoConvolver::process_i32`] elsewhere.
+    ///
+    /// Each chunk is processed one channel at a time through two short stack buffers: the left
+    /// outputs are written back before the right inputs are read, which only touches the
+    /// right slots afterwards.
+    #[cfg(rtconv_q31)]
+    pub fn process_interleaved_i32(&mut self, frames: &mut [i32]) -> Result<(), ConvError> {
+        if !frames.len().is_multiple_of(2) {
+            return Err(ConvError::MismatchedBufferLength {
+                expected: frames.len() + 1,
+                actual: frames.len(),
+            });
+        }
+        let mut x = [0i32; IO_CHUNK_Q31];
+        let mut y = [0i32; IO_CHUNK_Q31];
+        for chunk in frames.chunks_mut(2 * IO_CHUNK_Q31) {
+            let n = chunk.len() / 2;
+            for (offset, conv) in [(0, &mut self.left), (1, &mut self.right)] {
+                for (d, frame) in x[..n].iter_mut().zip(chunk.chunks_exact(2)) {
+                    *d = frame[offset];
+                }
+                conv.process_i32(&x[..n], &mut y[..n])?;
+                for (frame, &v) in chunk.chunks_exact_mut(2).zip(&y[..n]) {
+                    frame[offset] = v;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Processes interleaved `L R L R ...` Q1.15 frames (typical I2S DMA layout) in place.

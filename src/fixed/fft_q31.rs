@@ -619,7 +619,7 @@ pub(crate) fn acc_i64_to_q31_spectrum_in_place<B: Words64 + ?Sized>(
 /// Quantizes a finished forward spectrum (`X(k) = mant·2^e`) to `i32` block-floating-point
 /// storage with `|out| <= 2^bits` (one round-to-nearest-even shift, `bits <= 30`). Returns `s`
 /// with `X(k) ≈ out·2^s`, or `ZERO_SPECTRUM_EXP` for an all-zero spectrum.
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 #[inline(never)]
 pub(crate) fn q31_spectrum_to_i32<B: Words32 + ?Sized>(
     buf: &B,

@@ -450,8 +450,9 @@ fn verify_auto() {
     wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
     wav.extend_from_slice(&data);
 
-    // Native domain of the build: f32-domain stereo pair with an FPU, Q1.15 under `native-q15`,
-    // Q1.31 under `native-q31` (FPU-less builds have no f32 auto engines).
+    // Native domain of the build: f32-domain stereo pair with an FPU, Q1.31 without one (and
+    // under `native-q31`), Q1.15 in the compact `native-q15` profile (FPU-less builds have no
+    // f32 auto engines).
     let mut wss = vec![NativeElem::default(); 2 * workspace_len(taps)];
     let mut wsq = vec![0i16; workspace_len_q15(taps)];
     let in_f = [0.25f32; 37];
@@ -492,7 +493,7 @@ fn verify_auto() {
     assert_zero_alloc("auto::q15::reset", || q.reset());
 }
 
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 fn verify_fixed_q31() {
     use rtconv_simd::{
         FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31NonUniformConvolver,
@@ -966,10 +967,7 @@ fn verify_nupc_optimizer(backend: SimdBackend) {
     assert_zero_alloc("nupc_optimizer::convolver_reset", || nu.reset());
 
     // AutoConvolver selecting cost-optimized AutoEngine::NonUniform (16,384 taps, in-place DP)
-    #[cfg(all(
-        feature = "auto",
-        not(any(feature = "native-q15", feature = "native-q31"))
-    ))]
+    #[cfg(all(feature = "auto", not(rtconv_no_fpu)))]
     {
         use rtconv_simd::auto::{AutoConvolver, AutoEngine, engine_len_f32};
         let mut auto_ws = vec![0.0f32; engine_len_f32(ir_len)];
@@ -987,9 +985,9 @@ fn verify_nupc_optimizer(backend: SimdBackend) {
         assert_zero_alloc("auto::nonuniform_16k::reset", || aconv.reset());
     }
 
-    // FPU-less builds: `prepare_f32` quantizes from the IEEE bits (integer-only) and runs the
-    // integer Viterbi planner in the caller's i16 workspace -> FixedNonUniform, zero-alloc.
-    #[cfg(all(feature = "native-q15", not(feature = "native-q31")))]
+    // Compact Q1.15 profile: `prepare_f32` quantizes from the IEEE bits (integer-only) and runs
+    // the integer Viterbi planner in the caller's i16 workspace -> FixedNonUniform, zero-alloc.
+    #[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
     {
         use rtconv_simd::auto::{AutoConvolver, AutoEngine, engine_len_q15};
         let mut auto_ws = vec![0i16; engine_len_q15(ir_len)];
@@ -1036,7 +1034,7 @@ fn main() {
     verify_fixed_q15_nonuniform();
     #[cfg(feature = "auto")]
     verify_auto();
-    #[cfg(feature = "fixed-q31")]
+    #[cfg(rtconv_q31)]
     verify_fixed_q31();
 
     println!("no_alloc_rt: ALL ZERO-ALLOCATION AND POSITIVE-CONTROL CHECKS PASSED");

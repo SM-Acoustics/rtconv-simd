@@ -6,6 +6,8 @@
 #     (TW_COS_Q, SimdFixedFftBackend, POWER_OF_FIVE_128),
 #   - any RISC-V soft-float routine (__mulsf3, __muldf3 and the rest of the
 #     libgcc/compiler-builtins float ABI: add/sub/mul/div, comparisons, conversions),
+#   - any symbol containing one of the space-separated substrings in $EXTRA_FORBIDDEN
+#     (e.g. `FixedQ31` for the compact Q1.15 profile, which must compile no Q1.31 engine),
 #   - or more than BUDGET bytes of .text + .rodata (default 81,196 B = rtconv-simd 0.2.0;
 #     `none` reports the sizes without a budget, e.g. for the opt-in benchmark build).
 # Writes the section sizes (llvm-size -A) to $GITHUB_STEP_SUMMARY when set.
@@ -23,7 +25,10 @@ size="${LLVM_SIZE:-llvm-size}"
 symbols="$("$nm" -C "$elf")"
 fail=0
 
-for sym in TW_COS_Q SimdFixedFftBackend POWER_OF_FIVE_128 __mulsf3 __muldf3; do
+forbidden=(TW_COS_Q SimdFixedFftBackend POWER_OF_FIVE_128 __mulsf3 __muldf3)
+read -r -a extra <<<"${EXTRA_FORBIDDEN:-}"
+forbidden+=("${extra[@]}")
+for sym in "${forbidden[@]}"; do
   if hits="$(grep -F -- "$sym" <<<"$symbols")"; then
     echo "::error::forbidden symbol '$sym' linked into $elf:"
     echo "$hits"
@@ -61,7 +66,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "| total (\`size -A\`) | $total |"
     echo
     if [[ $fail -eq 0 ]]; then
-      echo "Forbidden-symbol guard: none of \`TW_COS_Q\`, \`SimdFixedFftBackend\`, \`POWER_OF_FIVE_128\`, \`__mulsf3\`, \`__muldf3\` or any other soft-float routine is linked."
+      echo "Forbidden-symbol guard: none of \`TW_COS_Q\`, \`SimdFixedFftBackend\`, \`POWER_OF_FIVE_128\`, \`__mulsf3\`, \`__muldf3\`${EXTRA_FORBIDDEN:+, \`${EXTRA_FORBIDDEN}\`} or any other soft-float routine is linked."
     else
       echo "Forbidden-symbol guard: **FAILED** (see job log)."
     fi

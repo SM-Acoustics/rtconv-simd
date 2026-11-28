@@ -431,7 +431,7 @@ fn aes17_q15_nonuniform_with_n512_n1024_n2048_stages() {
 
 /// AES17-style 997 Hz @ 48 kHz stimuli at −60 / −1 / 0 dBFS through every Q1.31 engine
 /// (`fixed-q31`): oracle-null DR and THD+N must be compatible with 24-bit audio (> 115 dB).
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 #[test]
 fn aes17_q31_engines_dr_and_thdn_above_115_db() {
     use rtconv_simd::{
