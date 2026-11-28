@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 readme = "README.md"
 repository = "https://github.com/SM-Acoustics/rtconv-simd"
 documentation = "https://docs.rs/rtconv-simd"
-description = "Zero-latency, allocation-free no_std FIR convolution: SIMD FFT, Q1.15 block-floating-point engines for FPU-less MCUs, and automatic setup from WAV/raw/text FIR files."
+description = "Zero-latency, allocation-free no_std FIR convolution: SIMD FFT, Q1.31 and Q1.15 block-floating-point engines for FPU-less MCUs, and automatic setup from WAV/raw/text FIR files."
 keywords = ["dsp", "convolution", "fir", "audio", "no-std"]
 categories = ["multimedia::audio", "no-std", "algorithms"]
 exclude = [
@@ -16,6 +16,8 @@ exclude = [
     ".gitattributes",
     "rustfmt.toml",
     "hardware/*",
+    # Host half of the on-device check; includes its scenarios from `hardware/`.
+    "tests/esp32c6_device_scenarios.rs",
     "scripts/*",
     "AGENTS.md",
     "VALIDATION.md",
@@ -33,11 +35,15 @@ path = "src/lib.rs"
 # `auto` is `no_std` and allocation-free like the rest of the crate; it only adds code.
 default = ["auto"]
 # Zero-configuration `AutoConvolver` / `AutoStereoConvolver`: FIR artifact in, engine chosen
-# from the IR length and the target's FPU (f32 on ESP32-P4/Cortex-M4F/desktop, Q1.15/BFP on
-# ESP32-C6/Cortex-M0). Pulls in the fixed-point and non-uniform engines.
+# from the IR length and the target's FPU (f32 on ESP32-P4/Cortex-M4F/desktop, Q1.31/BFP on
+# ESP32-C6/Cortex-M0 and other FPU-less targets). Pulls in the fixed-point and non-uniform
+# engines; on FPU-less targets the build script also compiles the Q1.31 engines (as
+# `fixed-q31` would) unless `native-q15` selects the compact profile.
 auto = ["fixed-nonuniform"]
-# Force the Q1.15 domain as `auto::NativeElem` even on targets with an FPU (RAM savings,
-# bit-exact cross-target behaviour, or host testing of the FPU-less path).
+# Compact Q1.15 profile for extremely limited targets: forces `auto::NativeElem = i16` on any
+# target, including FPU-less ones where Q1.31 is the default. About half the workspace bytes,
+# but 16-bit dynamic range (about 98 dB at best): not for professional audio. Without
+# `fixed-q31`, no Q1.31 engine is compiled. `native-q31` wins when both are enabled.
 native-q15 = ["auto"]
 # Enables runtime CPU feature detection (`Level::new()`) via `fearless_simd/std`.
 # Core DSP processing never uses `std` or `alloc`.
@@ -54,10 +60,12 @@ fixed-fft = ["fixed-q15"]
 fixed-nonuniform = ["nonuniform", "fixed-fft"]
 # Q1.31 engines for 24/32-bit audio without an FPU (`FixedQ31DirectConvolver`,
 # `FixedQ31PartitionedConvolver`, `FixedQ31NonUniformConvolver`) on the 32-bit-mantissa BFP
-# FFT core. `no_std`, zero-alloc, no `std`.
+# FFT core. `no_std`, zero-alloc, no `std`. Already compiled by `auto` on FPU-less targets;
+# enable it to use them on FPU targets or next to the compact `native-q15` profile.
 fixed-q31 = ["fixed-nonuniform"]
-# Force the Q1.31 domain as `auto::NativeElem` on any target (analogous to `native-q15`; takes
-# precedence over `native-q15` when both are enabled, e.g. with `--all-features`).
+# Force the Q1.31 domain as `auto::NativeElem` on any target (the default on FPU-less targets;
+# use it on FPU targets for bit-exact cross-target behaviour or host testing of the FPU-less
+# path). Takes precedence over `native-q15` when both are enabled, e.g. `--all-features`.
 native-q31 = ["auto", "fixed-q31"]
 
 [dependencies]

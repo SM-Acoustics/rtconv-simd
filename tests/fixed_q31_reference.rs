@@ -4,7 +4,7 @@
 //! output clipping), with random host-block fragmentation where the API allows it, and must
 //! reach SNR >= 120 dB (0 dBFS) and >= 95 dB (−40 dBFS). The direct engine's FIR Type I folding
 //! must be bit-exact with the unfolded sum.
-#![cfg(feature = "fixed-q31")]
+#![cfg(rtconv_q31)]
 
 use rtconv_simd::{
     ClearancePolicy, CostModel, FixedQ31DirectConfig, FixedQ31DirectConvolver,

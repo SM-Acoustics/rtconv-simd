@@ -139,23 +139,24 @@ fn const_sizing_matches_engine_requirements_exactly() {
     for taps in [1usize, 64, 128, 129, 300, 700, 2048, 5121, 8192, 16384] {
         let ir_f = vec![0.001f32; taps];
         // Hardware FPU: f32 engines in an f32 workspace.
-        #[cfg(not(any(feature = "native-q15", feature = "native-q31")))]
+        #[cfg(not(rtconv_no_fpu))]
         {
             let mut ws_f = vec![0.0f32; engine_len_f32(taps)];
             let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
             assert_eq!(conv_f.info().engine, select_f32(taps));
         }
-        // FPU-less build: f32 taps are quantized from their bits into the Q1.15 engines,
-        // which need exactly `engine_len_q15` i16 words.
-        #[cfg(all(feature = "native-q15", not(feature = "native-q31")))]
+        // Compact Q1.15 profile (`native-q15`): f32 taps are quantized from their bits into the
+        // Q1.15 engines, which need exactly `engine_len_q15` i16 words.
+        #[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
         {
             let mut ws_f = vec![0i16; engine_len_q15(taps)];
             let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
             assert_eq!(conv_f.info().engine, select_q15(taps));
             assert_eq!(conv_f.info().domain, NumericDomain::FixedQ15);
         }
-        // native-q31: the Q1.31 engines in exactly `engine_len_q31` i32 words.
-        #[cfg(feature = "native-q31")]
+        // FPU-less default and `native-q31`: the Q1.31 engines in exactly `engine_len_q31` i32
+        // words.
+        #[cfg(rtconv_native_q31)]
         {
             use rtconv_simd::auto::{engine_len_q31, select_q31};
             let mut ws_f = vec![0i32; engine_len_q31(taps)];
@@ -291,7 +292,7 @@ fn fir(len: usize, seed: u64, peak: f64) -> Vec<f64> {
 }
 
 /// `f32` auto engines exist only with a hardware FPU (not under `native-q15`).
-#[cfg(not(any(feature = "native-q15", feature = "native-q31")))]
+#[cfg(not(rtconv_no_fpu))]
 #[test]
 fn f32_domain_stereo_wav_end_to_end_with_fragmented_blocks() {
     for taps in [48usize, 700, 3000] {
@@ -387,7 +388,7 @@ fn q15_domain_end_to_end_with_gain_above_unity() {
     }
 }
 
-#[cfg(not(any(feature = "native-q15", feature = "native-q31")))]
+#[cfg(not(rtconv_no_fpu))]
 #[test]
 fn i16_io_on_f32_engine_and_interleaved_stereo() {
     let taps = 400;
@@ -410,8 +411,9 @@ fn i16_io_on_f32_engine_and_interleaved_stereo() {
 
 #[test]
 fn mono_artifact_feeds_both_stereo_channels_and_errors_are_typed() {
-    // Native domain of the build: f32 with an FPU, Q1.15 under `native-q15` (0.5 / 0.25 and
-    // their products are exact in both).
+    // Native domain of the build: f32 with an FPU, Q1.31 without one (and under `native-q31`),
+    // Q1.15 in the compact `native-q15` profile (0.5 / 0.25 and their products are exact in
+    // all three).
     use rtconv_simd::auto::{NativeElem, workspace_len};
     let text = b"0.5\n0.25\n";
     let mut ws = vec![NativeElem::default(); 2 * workspace_len(2)];
@@ -441,8 +443,9 @@ fn native_elem_matches_native_domain() {
     assert_eq!(HAS_HARDWARE_FPU, NATIVE_DOMAIN == NumericDomain::Float32);
 }
 
-/// Host mirror of the `hardware/esp32c6` harness scenario: 300-tap raw `f32` `.bin` artifact
-/// loaded in the Q1.15 domain (what an FPU-less ESP32-C6 build selects).
+/// Host mirror of the `hardware/esp32c6` harness `compact-q15` scenario: 300-tap raw `f32`
+/// `.bin` artifact loaded in the Q1.15 domain (the compact profile). The default harness
+/// scenario (Q1.31) is mirrored in `q31_domain::esp32c6_default_harness_scenario_on_host`.
 #[test]
 fn esp32c6_harness_scenario_on_host() {
     let mut bin = Vec::new();
@@ -472,7 +475,7 @@ fn esp32c6_harness_scenario_on_host() {
     }
 }
 
-#[cfg(not(any(feature = "native-q15", feature = "native-q31")))]
+#[cfg(not(rtconv_no_fpu))]
 #[test]
 fn f32_auto_selects_optimized_nonuniform_on_long_ir_oracle_snr() {
     let taps = 16_384usize;
@@ -544,15 +547,15 @@ fn q15_auto_optimized_nonuniform_long_ir() {
 }
 
 /// Raw little-endian `f32` mono artifact (rePhase `.bin`).
-#[cfg(all(feature = "native-q15", not(feature = "native-q31")))]
+#[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
 fn raw_f32(h: &[f64]) -> Vec<u8> {
     h.iter().flat_map(|&v| (v as f32).to_le_bytes()).collect()
 }
 
-/// FPU-less build: `prepare_f32` (taps quantized from their IEEE bits, integer-only) prepares
-/// exactly the same engine as loading the same taps from a raw `f32` artifact, and both
-/// produce bit-identical output, including filters above 0 dBFS (headroom shift).
-#[cfg(all(feature = "native-q15", not(feature = "native-q31")))]
+/// Compact Q1.15 profile: `prepare_f32` (taps quantized from their IEEE bits, integer-only)
+/// prepares exactly the same engine as loading the same taps from a raw `f32` artifact, and
+/// both produce bit-identical output, including filters above 0 dBFS (headroom shift).
+#[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
 #[test]
 fn no_fpu_prepare_f32_matches_from_artifact_bit_exactly() {
     for (taps, peak) in [
@@ -610,7 +613,7 @@ fn no_fpu_prepare_f32_matches_from_artifact_bit_exactly() {
     }
 }
 
-#[cfg(all(feature = "native-q15", not(feature = "native-q31")))]
+#[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
 #[test]
 fn no_fpu_prepare_f32_rejects_non_finite_and_empty() {
     let mut ws = vec![0i16; engine_len_q15(4)];
@@ -629,14 +632,48 @@ fn no_fpu_prepare_f32_rejects_non_finite_and_empty() {
 }
 
 // ------------------------------------------------------------------------------------------
-// Q1.31 domain (`fixed-q31`, native with `native-q31`)
+// Q1.31 domain (native on FPU-less targets and with `native-q31`; `fixed-q31` elsewhere)
 // ------------------------------------------------------------------------------------------
 
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 mod q31_domain {
     use super::*;
     use rtconv_simd::auto::{engine_len_q31, select_q31, workspace_len_q31};
     use rtconv_simd::{FixedQ31NonUniformConvolver, NonUniformPlan};
+
+    /// Host mirror of the default `hardware/esp32c6` harness scenario (Q1.31 auto path, the
+    /// FPU-less default): 300-tap raw `f32` `.bin` artifact, `process_i32` in 32-sample blocks,
+    /// `+0.25` at `n = 0` and `-0.125` at `n = 200` within 1 LSB, silence elsewhere.
+    #[test]
+    fn esp32c6_default_harness_scenario_on_host() {
+        let mut bin = Vec::new();
+        for k in 0..300 {
+            let v: f32 = match k {
+                0 => 0.5,
+                200 => -0.25,
+                _ => 0.0,
+            };
+            bin.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut ws = vec![0i32; workspace_len_q31(300)];
+        let mut conv = AutoConvolver::from_bytes(&bin, 0, &mut ws).unwrap();
+        assert_eq!(conv.info().engine, AutoEngine::FixedQ31NonUniform);
+        let mut x = [0i32; 32];
+        let mut y = [0i32; 32];
+        x[0] = 1 << 30;
+        for block in 0..8 {
+            conv.process_i32(&x, &mut y).unwrap();
+            x[0] = 0;
+            for (i, &v) in y.iter().enumerate() {
+                let expected = match block * 32 + i {
+                    0 => 1 << 29,
+                    200 => -(1 << 28),
+                    _ => 0,
+                };
+                assert!(v.abs_diff(expected) <= 1, "n={} y={v}", block * 32 + i);
+            }
+        }
+    }
 
     const Q31: f64 = 2_147_483_648.0;
 
@@ -728,9 +765,10 @@ mod q31_domain {
         }
     }
 
-    /// With `native-q31`, `prepare_f32` (taps from their IEEE bits, integer-only) prepares the
-    /// same Q1.31 engine as a raw `f32` artifact and both are bit-identical.
-    #[cfg(feature = "native-q31")]
+    /// FPU-less default (`native-q31` on the host): `prepare_f32` (taps from their IEEE bits,
+    /// integer-only) prepares the same Q1.31 engine as a raw `f32` artifact and both are
+    /// bit-identical.
+    #[cfg(rtconv_native_q31)]
     #[test]
     fn native_q31_prepare_f32_matches_from_artifact_bit_exactly() {
         use rtconv_simd::auto::{NATIVE_DOMAIN, workspace_len};

@@ -119,7 +119,7 @@ pub(crate) fn cmac_partition(
 /// Mantissa bound `|mant| <= 2^bits` for `i32` spectrum storage of a Q1.31 engine stage with
 /// `partitions` products per bin: each product component is `< 2^(2·bits + 1)` and their sum
 /// stays below `2^63` when `2·bits <= 62 − bitlen(partitions)`; capped at 27 bits.
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 #[inline]
 pub(crate) const fn q31_storage_bits(partitions: usize) -> u32 {
     let b = usize::BITS - partitions.leading_zeros();
@@ -129,7 +129,7 @@ pub(crate) const fn q31_storage_bits(partitions: usize) -> u32 {
 
 /// Forward-transforms Q1.31 taps `ir[start..start + len]` (zero-padded to `n`) and stores the
 /// spectrum as `i32` BFP with `|mant| <= 2^bits`, returning the exponent (`X ≈ mant·2^e`).
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_partition_q31<F: Fn(usize) -> i32>(
     tap: &F,
@@ -155,7 +155,7 @@ pub(crate) fn prepare_partition_q31<F: Fn(usize) -> i32>(
 /// Accumulates one `i32`-mantissa partition product `X·H` into the `i64` accumulators at
 /// `acc` (`acc_re` in `i64` slots `acc/2 ..`, i.e. words `acc..acc + 2·bins`, then `acc_im`),
 /// right-shifted by `delta >= 0` with round-to-nearest-even (exact for `delta = 0`).
-#[cfg(feature = "fixed-q31")]
+#[cfg(rtconv_q31)]
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub(crate) fn cmac_partition_q31(

@@ -12,9 +12,13 @@ rtconv-simd = { path = "../..", default-features = false, features = ["auto"] }
 # Adds the deliberate soft-float `DirectConvolver` (`f32`) comparison workload. Off by default:
 # the default build must link no soft-float routine (CI guard in `embedded.yml`).
 soft-float-baseline = []
+# Compact Q1.15 profile (`rtconv-simd/native-q15`): `AutoConvolver` runs the Q1.15 engines
+# and no Q1.31 engine is compiled. The default build measures the Q1.31 auto path, which is the
+# FPU-less default.
+compact-q15 = ["rtconv-simd/native-q15"]
 # Q1.31 `mcycle` benchmarks (`src/bench.rs`): 255-tap Type I direct FIR and 1,024 / 2,048-tap
 # Q1.31 vs Q1.15 non-uniform convolution. Kept out of the default build so the default binary
-# stays the issue #32 footprint measurement of the Q1.15 auto path.
+# stays a footprint measurement of the auto path.
 q31-bench = ["rtconv-simd/fixed-q31"]
 
 [profile.release]
