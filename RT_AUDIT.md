@@ -14,7 +14,7 @@
 ## 2. Panic & Transitive Allocation Audit (Audio Path)
 
 - **Core crate (`src/`)**:
-  - Zero explicit `panic!`, `unwrap()`, or `expect()` calls in `src/direct.rs`, `src/partitioned.rs`, `src/hybrid.rs`, `src/fft.rs`, `src/simd_fft.rs`, `src/phastft_backend.rs`, and `src/simd_kernels.rs`.
+  - Zero explicit `panic!`, `unwrap()`, or `expect()` calls in `src/engine/direct/f32.rs`, `src/engine/uniform/f32.rs`, `src/engine/hybrid/f32.rs`, `src/dsp/fft.rs`, `src/dsp/simd_fft.rs`, `src/dsp/phastft.rs`, and `src/dsp/simd_kernels.rs`.
   - Buffer dimensions are validated at entry (`MismatchedBufferLength`, `WorkspaceTooSmall`) before indexing.
   - Circular buffer and FDL ring indices are bounded by `ir_len` / `num_partitions` validated in `prepare()`.
 - **Transitive dependencies in audio path**:
@@ -30,7 +30,7 @@
 
 ## 4. Real-Time Timing Boundaries & Limitations
 
-- **Algorithmic Latency**: `DirectConvolver = 0`, `PartitionedConvolver = 0` internal extra samples on `B`-aligned blocks, `HybridConvolver = 0` (both `BURST` and `SPREAD` modes).
+- **Algorithmic Latency**: `DirectConvolver = 0`, `UniformConvolver = 0` internal extra samples on `B`-aligned blocks, `HybridConvolver = 0` (both `BURST` and `SPREAD` modes).
 - **Tail Spreading Trade-off**: `set_tail_spreading(true)` eliminates the large phase-3 spike on long IRs (`16,383` taps: `16.90 µs → 5.20 µs` p99 on `SimdFixedFft(SSE2)`), while modestly raising phases 0–2 from `~1.0 µs` to `~3.2 µs` median. For short IRs (`≤ 2,048` taps) with `MicroFftBackend`, burst mode can remain lower-jitter.
 - **No Formal WCET Certification**: Empirical Windows 11 Pro measurements (median, p99, max observed) are **not** `HARD_RT_CERTIFIED` WCET proofs. Target-specific static timing analysis and RTOS/bare-metal validation are required for certification.
 - **Architecture Status**: x86-64 (Scalar, SSE2, SSE4.2, AVX2+FMA) verified on `AMD Ryzen 3 PRO 2300U`. AVX-512, ARM64 NEON, and WASM SIMD128 are supported by `fearless_simd 1.2.0` but `NOT_VERIFIED` on hardware here. RISC-V uses the explicit scalar fallback (`is_simd_accelerated() == false`); no RVV instructions are claimed.

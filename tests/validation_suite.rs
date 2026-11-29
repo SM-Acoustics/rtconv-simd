@@ -4,8 +4,8 @@
 use rtconv_simd::fft::{FftBackend, FftSize, MicroFftBackend};
 use rtconv_simd::simd_kernels::{cmac_scalar, cmac_simd, dot_product_scalar, dot_product_simd};
 use rtconv_simd::{
-    ConvError, DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, PartitionedConfig,
-    PartitionedConvolver, SimdBackend,
+    ConvError, DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend,
+    UniformConfig, UniformConvolver,
 };
 use std::f32::consts::PI;
 
@@ -155,14 +155,14 @@ fn run_direct_sample(ir: &[f32], input: &[f32], backend: SimdBackend) -> Vec<f32
 
 fn run_partitioned(ir: &[f32], input: &[f32], block_size: usize, backend: SimdBackend) -> Vec<f32> {
     assert_eq!(input.len() % block_size, 0);
-    let cfg = PartitionedConfig {
+    let cfg = UniformConfig {
         block_size,
         max_ir_len: ir.len(),
     };
     let fft = MicroFftBackend::new();
-    let req = PartitionedConvolver::memory_requirements(cfg, &fft).unwrap();
+    let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
-    let mut conv = PartitionedConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
+    let mut conv = UniformConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
     assert_eq!(conv.latency_samples(), 0);
     let mut out = vec![0.0f32; input.len()];
     for (in_blk, out_blk) in input
@@ -427,17 +427,17 @@ fn test_case_10_reset_and_stream_reproducibility() {
     assert_eq!(out1, out2);
 
     // Partitioned reset
-    let pcfg = PartitionedConfig {
+    let pcfg = UniformConfig {
         block_size: 64,
         max_ir_len: ir.len(),
     };
     let mut pws = vec![
         0.0f32;
-        PartitionedConvolver::memory_requirements(pcfg, &fft)
+        UniformConvolver::memory_requirements(pcfg, &fft)
             .unwrap()
             .total_f32
     ];
-    let mut pconv = PartitionedConvolver::prepare(&ir, pcfg, &mut pws, backend, fft).unwrap();
+    let mut pconv = UniformConvolver::prepare(&ir, pcfg, &mut pws, backend, fft).unwrap();
     for (i, o) in input
         .as_chunks::<64>()
         .0
@@ -631,8 +631,8 @@ fn test_validation_errors() {
         Some(ConvError::WorkspaceTooSmall { .. })
     ));
     assert_eq!(
-        PartitionedConvolver::memory_requirements(
-            PartitionedConfig {
+        UniformConvolver::memory_requirements(
+            UniformConfig {
                 block_size: 48,
                 max_ir_len: 128
             },

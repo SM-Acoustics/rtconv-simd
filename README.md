@@ -1,22 +1,34 @@
 # RTConv SIMD (`rtconv-simd`)
 
-**Zero-latency, zero-allocation FIR convolution in pure Rust, from AVX2/NEON desktops to FPU-less RISC-V microcontrollers. Give it a FIR file and it picks the engine.**
+**A zero-latency, zero-allocation convolution engine in pure Rust, from AVX2/NEON desktops to FPU-less RISC-V microcontrollers. Hand it coefficients from anywhere (a slice, a generator, a measurement, a file) and it delivers what the platform it runs on can sustain.**
 
 `#![no_std]` · `#![forbid(unsafe_code)]` · no heap (`alloc` is never used) · MSRV `1.89.0` · `GPL-3.0-or-later`
 
-`rtconv-simd` (library crate `rtconv_simd`) is a real-time FIR convolution suite with:
+`rtconv-simd` (library crate `rtconv_simd`) is a real-time FIR convolution **engine**: the part of an audio product that turns an impulse response into samples, and nothing else. It provides:
 
-- caller-owned workspaces,
-- pluggable SIMD FFT backends,
-- multi-stage non-uniform partitioning (NUPC),
+- direct, uniformly partitioned, hybrid and multi-stage non-uniform (NUPC) engines, in `f32`, Q1.31 and Q1.15,
+- caller-owned workspaces and pluggable SIMD FFT backends,
 - Q1.31 and Q1.15 block-floating-point (BFP) fixed-point stacks for chips without an FPU,
-- an `auto` layer that loads FIR artifacts (WAV, raw `.bin` or text, as written by rePhase and similar tools) and configures itself.
+- a partition planner shared by every non-uniform engine,
+- an optional `auto` layer that picks engine, numeric domain and partition size for the target, and an optional `formats` adapter that decodes FIR files (WAV, raw `.bin`, text) into coefficients.
+
+## Scope
+
+It is a building block for **any** convolution job: a speaker-correction filter, a crossover, a room or cabinet IR, a parametric EQ whose FIR you designed elsewhere. It does not know what embeds it.
+
+| In scope | Out of scope (belongs to the application that uses the engine) |
+| :--- | :--- |
+| convolution engines, planner, FFT and SIMD kernels, fixed-point stacks | plugin formats (CLAP, VST3, AU), host and DAW integration |
+| workspace sizing, latency and capability reporting | graphical interfaces, audio device I/O, presets and state persistence |
+| optional adapters that turn files into coefficients | filter design (EQ band synthesis, minimum or linear phase), threading and workers, a clock or OS services |
+
+The engine never reads a clock, never allocates, never spawns a thread and never touches a file; capability differences (FPU, SIMD level) come from the target, the enabled features and, with `std`, a one-time CPU probe, never from the caller. The layering and its dependency rules are in [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 
 ---
 
 ## Why RTConv SIMD?
 
-- **No configuration**: `AutoConvolver::from_bytes(include_bytes!("filter.wav"), 0, ws)` parses the artifact and chooses everything else:
+- **No configuration**: `AutoConvolver::from_bytes(include_bytes!("filter.wav"), 0, ws)` parses a filter file (one input among others: `AutoConvolver::prepare_*` takes plain coefficients) and chooses everything else:
   - the numeric domain, at compile time: `f32` where the target has a hardware FPU, Q1.31/BFP where it does not (Q1.15 in the compact `native-q15` profile);
   - the engine and partition size, from an operation-count cost model;
   - fixed-point gain headroom, applied automatically.
@@ -74,11 +86,11 @@ All core engines are mono; use one instance per channel, or the `auto` stereo wr
 | :--- | :--- | :--- | :---: | :--- |
 | **`AutoConvolver` / `AutoStereoConvolver`** | `auto` (default) | `f32` or Q1.15 (by target) | `0` | Loading FIR artifacts with zero configuration |
 | **`DirectConvolver`** | core | `f32` (SIMD / scalar) | `0` | Short FIRs (≲ 128 taps by the cost model), crossovers |
-| **`PartitionedConvolver`** | core | `f32` (uniform 50 % overlap-save FDL) | `0`¹ | Block-aligned FFT convolution (`B ∈ {32..=8192}`) |
+| **`UniformConvolver`** | core | `f32` (uniform 50 % overlap-save FDL) | `0`¹ | Block-aligned FFT convolution (`B ∈ {32..=8192}`) |
 | **`HybridConvolver`** | core | `f32` (direct head + FDL tail, `SPREAD`) | `0` | Medium/long IRs on desktop and FPU MCUs (`B ∈ {32..=8192}`) |
 | **`NonUniformConvolver`** | `nonuniform` | `f32` (up to 8 causal stages) | `0` | Long IRs with cost-optimized schedules (`NonUniformPlan::optimize`, `B ∈ {32..=8192}`) |
 | **`FixedQ15DirectConvolver`** | `fixed-q15` | Q1.15 (`i64` accumulator) | `0` | FPU-less MCUs, ≤ 1 LSB error, half the RAM of `f32` |
-| **`FixedQ15PartitionedConvolver`** | `fixed-fft` | Q1.15 + BFP FFT/FDL | `0`¹ | Medium/long FIRs on FPU-less MCUs (`B ∈ {32..=1024}`) |
+| **`FixedQ15UniformConvolver`** | `fixed-fft` | Q1.15 + BFP FFT/FDL | `0`¹ | Medium/long FIRs on FPU-less MCUs (`B ∈ {32..=1024}`) |
 | **`FixedQ15NonUniformConvolver`** | `fixed-nonuniform` | Q1.15 + BFP NUPC | `0` | Zero-latency long FIRs on FPU-less MCUs (`B ∈ {32..=1024}`) |
 
 ¹ The output for an input block is produced in the same call. A host that delivers fewer than `B` samples per callback adds `B` samples of framing delay, which is why the hybrid and NUPC engines exist.
@@ -111,9 +123,9 @@ Typed errors (`ArtifactError`) cover truncation, unsupported formats, non-finite
 | `approx-q31-direct` | **Opt-in, not bit-exact**: in the Q1.31 domain `AutoConvolver` runs the approximate `FixedQ31ApproxDirect` engine (about 2.7x faster on the ESP32-C6) for Type I filters up to 256 taps that it accepts; reported in `info().engine`. Features unify across a dependency graph, so a library should not enable it for its users ([docs](./docs/Q31-APPROX-DIRECT.md)) | No |
 | `nonuniform` | `NonUniformConvolver`, `NonUniformPlan`, `NonUniformBudget`, `NonUniformScheduler` | No |
 | `fixed-q15` | `FixedQ15DirectConvolver` and Q1.15 helpers | No |
-| `fixed-fft` | BFP `rfft_q15_bfp_with_scratch` / `irfft_q15_bfp_with_scratch` (`N64..=N2048`, `1,026 B` ROM) and `FixedQ15PartitionedConvolver` | No |
+| `fixed-fft` | BFP `rfft_q15_bfp_with_scratch` / `irfft_q15_bfp_with_scratch` (`N64..=N2048`, `1,026 B` ROM) and `FixedQ15UniformConvolver` | No |
 | `fixed-nonuniform` | `FixedQ15NonUniformConvolver` | No |
-| `fixed-q31` | `FixedQ31DirectConvolver` (FIR Type I folding), `FixedQ31PartitionedConvolver`, `FixedQ31NonUniformConvolver` on the 32-bit-mantissa BFP FFT core; `AutoElem for i32`, `AutoConvolver::process_i32` | No |
+| `fixed-q31` | `FixedQ31DirectConvolver` (FIR Type I folding), `FixedQ31UniformConvolver`, `FixedQ31NonUniformConvolver` on the 32-bit-mantissa BFP FFT core; `AutoElem for i32`, `AutoConvolver::process_i32` | No |
 | `std` | Runtime CPU detection (`SimdBackend::detect()`) | Yes |
 | `phastft` | Optional desktop `PhastFftBackend` (`phastft 0.4.1`, `N64..=N16384`) | Yes |
 
@@ -203,7 +215,7 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 - **AES17 (`997 Hz` @ `48 kHz`)**:
   - `f32` (`N512..=N16384`): SNR/THD+N **`127.9–135.9 dB`** across `−60 / −1 / 0 dBFS`, DR **`193.4–201.8 dB`** at `−60 dBFS`, zero overshoot.
   - `Q1.15` (`N64..=N2048`): at `−60 dBFS`, input-block BFP preserves **`97.87–98.65 dB` DR** (`0.00 dB` loss vs Q1.15 ceiling). Since issue #23 the engines transform with 32-bit mantissas (`fft_q31` core, ≥ `155 dB` oracle SNR); at `−1 dBFS` a pure tone is now limited by the 16-bit BFP storage of the partition spectra (`81.89 dB` unity impulse at `N=64`, previously `76.72 dB`), and a 4,096-tap rePhase-style FIR on noise reaches `82.36 dB` against an `85.18 dB` output-rounding ceiling (previously `72.00 dB`).
-- **`FixedQ15Partitioned` / `FixedQ15NonUniform`** (decaying 1,500-tap IR):
+- **`FixedQ15Uniform` / `FixedQ15NonUniform`** (decaying 1,500-tap IR):
 
   | Input level | Partitioned | NonUniform | Q1.15 output-rounding ceiling |
   | :--- | ---: | ---: | ---: |

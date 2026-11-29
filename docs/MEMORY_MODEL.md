@@ -5,19 +5,19 @@ All core convolvers operate exclusively inside a single caller-owned workspace s
 ## Workspace Formulas (`f32` elements, 4 bytes each)
 
 1. **`DirectConvolver`**: `2 * max_ir_len` (`ir[max_ir_len]` + `history[max_ir_len]`).
-2. **`PartitionedConvolver`** (`B = block_size ∈ {32, 64, 128, 256, 512, 1024, 2048, 4096, 8192}`, `N = 2B ∈ [64, 16384]`, `bins = B + 1`, `P = ceil(max_ir_len / B)`):
+2. **`UniformConvolver`** (`B = block_size ∈ {32, 64, 128, 256, 512, 1024, 2048, 4096, 8192}`, `N = 2B ∈ [64, 16384]`, `bins = B + 1`, `P = ceil(max_ir_len / B)`):
    - IR spectra (Re + Im): `2 * P * bins`
    - FDL ring buffer (Re + Im): `2 * P * bins`
    - Previous input + time buffer + accumulator (Re + Im) + FFT scratch: `B + N + 2 * bins + fft.scratch_len_f32(N)`
 3. **`HybridConvolver`** (`head_len = B_tail ∈ {32..=8192}`):
-   - `DirectConvolver(B_tail)` + `PartitionedConvolver(B_tail, max_ir_len - B_tail)` + `2 * B_tail` (staging in/out).
+   - `DirectConvolver(B_tail)` + `UniformConvolver(B_tail, max_ir_len - B_tail)` + `2 * B_tail` (staging in/out).
 4. **`NonUniformConvolver`** (`feature = "nonuniform"`, up to `MAX_NONUNIFORM_STAGES = 8`, FDL `block_size ∈ {32..=8192}`):
    - Direct stage (`2 * L_0`) + single shared real input history ring (`max_s(max(2 * B_s, D_s + 1))` across FDL stages, replacing per-stage `2 * B_s` overlap buffers) + FDL spectral buffers (`4 * P * bins + 2 * bins`, reusing the newest FDL slot for in-place staged RFFT and `acc` for in-place staged IFFT) + power-of-two causal output delay rings (`2 * B_s` per FDL stage, branchless bitmask wrap) + shared FFT scratch (`2 * max_fft_size`). `NonUniformMemoryRequirements` reports exact `state_f32`, `spectral_f32`, `delay_f32`, `scratch_f32`, `total_f32`, and `total_bytes`.
 
 ## Fixed-Point Q1.15 / BFP Workspace (`i16` elements, 2 bytes each)
 
 - **`FixedQ15DirectConvolver`** (`feature = "fixed-q15"`): `2 * max_ir_len` `i16` elements (**50% RAM** vs `DirectConvolver` `f32` — `128 B` for 32 taps, `2,048 B` for 512 taps).
-- **`FixedQ15PartitionedConvolver`** (`feature = "fixed-fft"`, `B ∈ {32, 64, 128, 256, 512, 1024}`, `N = 2B ∈ [64, 2048]`):
+- **`FixedQ15UniformConvolver`** (`feature = "fixed-fft"`, `B ∈ {32, 64, 128, 256, 512, 1024}`, `N = 2B ∈ [64, 2048]`):
   - Split `ir_re`/`ir_im`/`ir_exp`, FDL ring + per-slot BFP exponents, workspace-packed `i64` spectral accumulators (`8 * bins` `i16` words, which also host the in-place `4 * N + 4`-word inverse transform of the 32-bit-mantissa core), and the forward transform buffer (`2 * N + 4` `i16` words). Since issue #23 the temporary 16-bit spectrum (`2 * bins`) and time scratch (`N`) are gone and the FFT buffer shrank from `4 * N` to `2 * N + 4` words.
   - Plans/configs with `B > 1024` (`N > 2048`) are rejected explicitly with `ConvError::UnsupportedFftSize`.
 - **`FixedQ15NonUniformConvolver`** (`feature = "fixed-nonuniform"`, FDL `B ∈ {32..=1024}`):
@@ -37,7 +37,7 @@ All core convolvers operate exclusively inside a single caller-owned workspace s
 
 - **`SimdFixedFftBackend` twiddles**: generated in `f64` and rounded to `f32` under IEEE 754 round-to-nearest-even in `build.rs`, stored as a single `static` quarter-wave cosine table (`TW_COS_Q: [f32; 4097]`) strided by power of two. Bit-reversal indices are computed with `usize::reverse_bits()`.
 - **`MicroFftBackend` zero-stack inverse**: uses the Hermitian real-FFT identity (`rfft` on time-reversed real-symmetric input inside the caller's `N`-float scratch), eliminating the `[f32; N]` and `[Complex32; N]` stack arrays that previously overflowed MCU stacks for large `N`.
-- **`FixedQ15PartitionedConvolver` & `FixedQ15NonUniformConvolver` peak stack**: **`< 512 B`** across all sizes `N64..=N2048` (both `i64` spectral accumulators and FFT `re`/`im` work arrays live in the caller `&mut [i16]` workspace).
+- **`FixedQ15UniformConvolver` & `FixedQ15NonUniformConvolver` peak stack**: **`< 512 B`** across all sizes `N64..=N2048` (both `i64` spectral accumulators and FFT `re`/`im` work arrays live in the caller `&mut [i16]` workspace).
 
 ## Concrete Footprint Table (`SimdFixedFftBackend` / `MicroFftBackend` / `fft_q15`)
 
@@ -55,15 +55,15 @@ All core convolvers operate exclusively inside a single caller-owned workspace s
 | `Hybrid (H2048/T2048, N=4096)` | 32.00 KiB | 312.12 KiB | 1,080.49 KiB | 2,104.99 KiB | 16,384 B | `< 256 B` |
 | `NonUniform (D32/32/64/128)` | 41.70 KiB | 267.45 KiB | 1,041.45 KiB | 2,073.45 KiB | 1,024 B | `< 256 B` |
 | `NonUniform (D32/32/128/512/2k/8k)` | — | 618.49 KiB | 1,386.59 KiB | 2,410.71 KiB | 65,536 B | `< 256 B` |
-| `FixedQ15Partitioned (B=128, N=256)` | 21.71 KiB | 135.02 KiB | — | — | 2,048 B (`in ws`) | `< 512 B` |
-| `FixedQ15Partitioned (B=512, N=1024)` | 38.07 KiB | 150.39 KiB | — | — | 8,192 B (`in ws`) | `< 512 B` |
-| `FixedQ15Partitioned (B=1024, N=2048)` | 60.04 KiB | 172.21 KiB | — | — | 16,384 B (`in ws`) | `< 512 B` |
+| `FixedQ15Uniform (B=128, N=256)` | 21.71 KiB | 135.02 KiB | — | — | 2,048 B (`in ws`) | `< 512 B` |
+| `FixedQ15Uniform (B=512, N=1024)` | 38.07 KiB | 150.39 KiB | — | — | 8,192 B (`in ws`) | `< 512 B` |
+| `FixedQ15Uniform (B=1024, N=2048)` | 60.04 KiB | 172.21 KiB | — | — | 16,384 B (`in ws`) | `< 512 B` |
 | `FixedQ15NonUniform (D32/32/64/128)` | 24.49 KiB | 137.81 KiB | — | — | 0 B extra (`in acc`) | `< 512 B` |
 | `FixedQ15NonUniform (preset_esp32_c6_q15)` | 26.73 KiB | 169.37 KiB | — | — | 0 B extra (`in acc`) | `< 512 B` |
 
 *Note on PR-C NUPC ring & scratch savings (Issue #16)*: Clearance-aware deferral (`defer_s = slack_s.saturating_sub(B_s - 1)`) shrinks every FDL output delay ring from `D_s + B_s` to power-of-two `2 * B_s` (`4 * B_s` `i16` words in Q1.23) while replacing all per-stage input overlap buffers with a single shared input ring of length `max_s(max(2 * B_s, D_s + 1))`. Compared to PR-A/PR-B, this saves `21.25 KiB` on `NonUniform (D32..8k)`, `37.25 KiB` on `NonUniform (D32..4k)`, `−56.9%` delay-ring RAM on high-offset `B = 8192 @ 30000` plans, and `−75.2%` delay-ring RAM plus **`−16.00 KiB`** shared FFT scratch on `FixedQ15NonUniform` (`N2048`) because staged BFP FFT/IFFT runs in-place inside each stage's `8 * (B_s + 1)` accumulator.
 
-## Partition Optimizer Scratch & Pre-Computed MCU Presets (`src/nonuniform/optimizer.rs`, Class B)
+## Partition Optimizer Scratch & Pre-Computed MCU Presets (`src/plan/optimizer.rs`, Class B)
 
 The Viterbi partition optimizer runs strictly at setup time (Class B, never inside the audio callback) with **zero heap allocation** and `< 512 B` peak stack, storing all DP tables and packed `u32` back-pointers inside a caller-supplied `&mut [OptimizerScratchCell]` (`8 B` per cell) sized by `const fn optimizer_scratch_len(ir_len, max_block_size)`:
 
@@ -93,7 +93,7 @@ All three engines take one caller-owned `&mut [i32]` workspace (`*_i32` words, `
 | Engine | Workspace (`i32` words) | Instance (`riscv32imac`) |
 | :--- | :--- | ---: |
 | `FixedQ31DirectConvolver` | `3 * max_ir_len` (coefficients + linear double-buffered history, `const fn memory_requirements`) | `48 B` |
-| `FixedQ31PartitionedConvolver` | `N + 4·P·bins + 2·P + 4·bins + (N + 2)` (overlap, IR/FDL `i32` spectra, exponents, `i64` accumulators hosting the in-place inverse, forward buffer) | `88 B` |
+| `FixedQ31UniformConvolver` | `N + 4·P·bins + 2·P + 4·bins + (N + 2)` (overlap, IR/FDL `i32` spectra, exponents, `i64` accumulators hosting the in-place inverse, forward buffer) | `88 B` |
 | `FixedQ31NonUniformConvolver` | shared input ring + `2·L_0` head + per FDL stage `4·P·bins + 2·P + 4·bins` + `4·B_s` (`i64` Q16.47 rings) + `max N_s` | `1,776 B` |
 
 A Q1.31 non-uniform workspace has slightly fewer words than the Q1.15 one for the same plan (its accumulators take `4·bins` instead of `8·bins` words) but about twice the bytes: `preset_esp32_c6_q15(1024, 64)` needs `18,148 B` (Q1.15: `9,338 B`), `preset_esp32_c6_q15(2048, 64)` `48,056 B` (Q1.15: `26,348 B`). `auto::workspace_len_q31` sizes the automatic layer (engine bound + `max_taps` decode words). Static call-graph stack bound on `riscv32imac` (panic paths excluded): direct `process_block` `160 B`, non-uniform `process_sample` + worst step runner `368 B` (`process_block` is inlined into the caller).
