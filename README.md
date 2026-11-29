@@ -55,7 +55,7 @@ Stereo artifacts use `AutoStereoConvolver` (planar `process_f32` / `process_i16`
 
 | Target | Example chips | Native domain | Engines selected |
 | :--- | :--- | :--- | :--- |
-| `riscv32imac-unknown-none-elf` | **ESP32-C6**, ESP32-H2 | Q1.31 / BFP (no FPU) | `FixedQ31Direct` (≤ 256 taps; Type I folding is off on RV32, where it is slower) or cost-optimized `FixedQ31NonUniform` (`B ≤ 1024`) |
+| `riscv32imac-unknown-none-elf` | **ESP32-C6**, ESP32-H2 | Q1.31 / BFP (no FPU) | `FixedQ31Direct` (≤ 256 taps; Type I folding is off on RV32, where it is slower) or cost-optimized `FixedQ31NonUniform` (`B ≤ 1024`); opt-in and never selected automatically: the approximate `FixedQ31ApproxDirect` ([docs](./docs/Q31-APPROX-DIRECT.md)) |
 | `riscv32imafc-unknown-none-elf` | **ESP32-P4** | `f32` (hardware FPU, scalar) | `Direct`, `Hybrid` (`B` = 32..=8192), or cost-optimized `NonUniform` |
 | `thumbv6m-none-eabi`, `thumbv7m-none-eabi` | Cortex-M0/M3 | Q1.31 / BFP | as ESP32-C6 |
 | any target with `native-q15` | compact profile | Q1.15 / BFP | `FixedQ15Direct` (≤ 128 taps) or cost-optimized `FixedQ15NonUniform` (`B ≤ 1024`) |
