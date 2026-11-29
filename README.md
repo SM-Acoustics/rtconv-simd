@@ -108,6 +108,7 @@ Typed errors (`ArtifactError`) cover truncation, unsupported formats, non-finite
 | `auto` *(default)* | `AutoConvolver`, `AutoStereoConvolver`, `AutoWorkspace`; implies `fixed-nonuniform` | No |
 | `native-q15` | Compact Q1.15 profile: forces the Q1.15 auto domain on any target, including FPU-less ones (half the RAM, 16-bit dynamic range; no Q1.31 engine compiled unless `fixed-q31`) | No |
 | `native-q31` | Forces the Q1.31 auto domain on any target (already the FPU-less default; takes precedence over `native-q15`) | No |
+| `approx-q31-direct` | **Opt-in, not bit-exact**: in the Q1.31 domain `AutoConvolver` runs the approximate `FixedQ31ApproxDirect` engine (about 2.7x faster on the ESP32-C6) for Type I filters up to 256 taps that it accepts; reported in `info().engine`. Features unify across a dependency graph, so a library should not enable it for its users ([docs](./docs/Q31-APPROX-DIRECT.md)) | No |
 | `nonuniform` | `NonUniformConvolver`, `NonUniformPlan`, `NonUniformBudget`, `NonUniformScheduler` | No |
 | `fixed-q15` | `FixedQ15DirectConvolver` and Q1.15 helpers | No |
 | `fixed-fft` | BFP `rfft_q15_bfp_with_scratch` / `irfft_q15_bfp_with_scratch` (`N64..=N2048`, `1,026 B` ROM) and `FixedQ15PartitionedConvolver` | No |

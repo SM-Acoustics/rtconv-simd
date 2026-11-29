@@ -70,3 +70,21 @@ fn approximate_crossover_hash_is_pinned_and_differs_from_the_exact_one() {
     // The engine is opt-in and approximate: it must not silently equal the exact output.
     assert_ne!(o.hash, EXPECTED[2]);
 }
+
+/// With `approx-q31-direct`, `AutoConvolver` (the production dispatch) must pick the approximate
+/// engine for the Type I artifact, and its output must equal the direct engine's pinned hash (the
+/// artifact loader applies no gain shift to this filter).
+#[cfg(feature = "approx-q31-direct")]
+#[test]
+fn auto_layer_picks_the_approximate_engine_with_a_pinned_hash() {
+    let mut wav = vec![0u8; wav_bytes(scenarios::LONG_TAPS)];
+    let mut ws32 = vec![0i32; WS_I32_WORDS];
+    let o = scenarios::run_auto_approx(&NoClock, &mut wav, &mut ws32).unwrap();
+    println!("auto approx crossover hash 0x{:016x}", o.hash);
+    assert_eq!(o.saturations, 0);
+    assert_eq!(
+        o.hash,
+        scenarios::EXPECTED_APPROX,
+        "auto approx hash changed"
+    );
+}
