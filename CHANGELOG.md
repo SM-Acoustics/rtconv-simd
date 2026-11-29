@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+### Crate layout: engines by algorithm and domain, planner and DSP layers, `partitioned` renamed `uniform`
+
+No behaviour change: the same engines, the same output (every pinned device and host hash is unchanged). The source tree was reorganized around what the crate is, a convolution engine with no knowledge of what embeds it; the rules are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+- **New layout** (`git mv`, history preserved): `src/engine/{direct, uniform, hybrid, nonuniform}/{f32, q15, q31, ...}.rs` (algorithm x numeric domain), `src/plan/` (the partition planner shared by every non-uniform engine, formerly inside `nonuniform/`), `src/dsp/` (`fft`, `simd_fft`, `simd_kernels`, `phastft`, the new `backend`, and `dsp/fixed/` for the Q1.15 / Q1.31 transform core), `src/formats/` (`artifact`, `numconv`) and `src/auto/`. `lib.rs` is now a pure facade: `SimdBackend`, `Capabilities` and `EngineKind` moved to `dsp::backend` and `engine`, and the crate-root re-exports are unchanged.
+- **`partitioned` is now `uniform`**, matching the existing `nonuniform`: `UniformConvolver`, `UniformConfig`, `UniformMemoryRequirements`, `FixedQ15Uniform*`, `FixedQ31Uniform*`, `EngineKind::Uniform`, modules `engine::uniform::{f32, q15, q31}`. The old names and paths **still compile** as `#[deprecated(since = "0.3.0")]` aliases (`src/legacy.rs`), and every other former module path (`rtconv_simd::direct`, `fixed::q31_direct`, `nonuniform::plan`, `artifact`, ...) keeps resolving, hidden from the documentation. `tests/legacy_paths.rs` proves the aliases are the same types. Migration map: `docs/ARCHITECTURE.md`, section 9.
+- **Layering is enforced**: `scripts/check-layering.py` (run, with its `--self-test`, in the `Format, Clippy & Docs` CI job) fails on upward imports and on imports through the root facade or a legacy path. One known debt is listed in the script: `ConvError::Artifact` makes `error` know `formats`.
+- **Scope stated**: the README and the architecture document say what the crate is and is not (engine, not plugin: no plugin formats, GUI, audio I/O, filter design or clock). The README no longer presents the crate as a consumer of FIR files; `AutoConvolver::from_bytes` is one input among others.
+- Documentation: `ARCHITECTURE.md` rewritten (layers, naming, features, migration map, debts and proposed phases); live reference documents updated to the new type names and paths. Historical records (`CHANGELOG`, `WO-*`, reviews) are left as written.
+
 ### `approx-q31-direct`: `AutoConvolver` selects the approximate engine (opt-in feature)
 
 - **New Cargo feature `approx-q31-direct`** (implies `auto` and `fixed-q31`; off by default): in the Q1.31 domain `AutoConvolver` runs `FixedQ31ApproxDirectConvolver` instead of the exact direct engine for filters of up to 256 taps that it accepts (odd length, exactly even-symmetric, `‖h‖₁` below about 4.0), through the new `FixedQ31ApproxDirectConvolver::check_filter`. **Not bit-exact**; every other filter and every build without the feature keep the exact engines (checked bit for bit).

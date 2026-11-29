@@ -1,55 +1,158 @@
 # Architecture (`docs/ARCHITECTURE.md`)
 
-## Layering & Independence
+## 1. What this crate is
 
-In the SM-Acoustics layered model (`SM-ENG-001`, *Proposed v1*), `rtconv-simd` sits at **L1 (Portable DSP Algorithms)**:
+`rtconv-simd` is a real-time FIR convolution **engine**. It turns an impulse response and a stream of samples into a stream of samples, with caller-owned memory and no knowledge of what embeds it. It is not a plugin, an equalizer, a file player or a framework; those are applications built on top of it.
 
-- **Zero platform coupling**: No dependency on ESP-IDF, FreeRTOS, RTOS, HAL, OS audio drivers, MIDI, USB, networking, file I/O, or GUI frameworks. (The optional bare-metal ESP32-C6 validation harness lives in an independent excluded package under `hardware/esp32c6/`.)
-- **Core invariant**: `#![no_std]` and `#![forbid(unsafe_code)]`, with `default = []` (zero `std`, zero `alloc`).
-- **Phase-agnostic semantics**: Any finite real causal FIR impulse response (`&[f32]` or `&[i16]` Q1.15) is processed verbatim without phase classification, conversion, or normalization.
+In the SM-Acoustics layered model (`SM-ENG-001`, *Proposed v1*) the crate sits at **L1 (Portable DSP Algorithms)**: no dependency on ESP-IDF, FreeRTOS, a HAL, OS audio drivers, MIDI, USB, networking, file I/O or GUI frameworks. The optional bare-metal validation harness and firmware live in independent packages under `hardware/`.
 
-## Three-Plane NUPC Architecture
+## 2. Scope
 
-Both `NonUniformConvolver` (`f32`) and `FixedQ15NonUniformConvolver` (`Q1.15/BFP`) share the exact same planning and streaming contracts with zero logic duplication:
+| In scope | Out of scope: it belongs to the application that uses the engine |
+| :--- | :--- |
+| convolution engines (direct, uniform, hybrid, non-uniform) in `f32`, Q1.31 and Q1.15 | plugin formats (CLAP, VST3, AU) and host or DAW integration |
+| the partition planner and its cost models | graphical interfaces, audio device I/O, presets and state persistence |
+| FFT backends, SIMD kernels, block-floating-point fixed-point cores | filter design (EQ band synthesis, minimum or linear phase) |
+| workspace sizing, latency and capability reporting | threads, workers, lock-free queues, a clock, any OS service |
+| optional adapters that decode filter files into coefficients | deciding *when* a filter changes and how a change is faded in the product |
 
-1. **Planning Plane (`src/nonuniform/plan.rs`, `src/nonuniform/optimizer.rs`)**: Representation-independent stage validation (`1..=8` contiguous stages), strict zero-latency causality (`D_s >= B_s` for every FDL stage), `NonUniformBudget` admission control (`WithinKnownBounds` / `Exceeded` / `Unverified`), default multi-stage profile (`Direct 0..32`, `FDL B=32 32..256`, `FDL B=64 256..1024`, `FDL B=128 1024..`), and the zero-allocation `#![no_std]` García/Wefers Viterbi partition optimizer (`CostModel`, `ClearancePolicy`, `NonUniformPlan::optimize`, `optimize_block_mode`, and zero-scratch MCU presets `preset_esp32_p4_f32` / `preset_esp32_c6_q15`).
-2. **Streaming Plane (`src/nonuniform/scheduler.rs`)**: Sample-time `NonUniformScheduler` with clearance deferral (`defer_s = slack_s.saturating_sub(B_s - 1)`), periodic ceiling distribution (`target(slot) = ceil((slot + 1) * U / span)`) across RFFT stages, CMAC partition ranges, and IFFT stages (`StageWorkItem::RfftSteps` / `ContinueCmac` / `IfftSteps` / `CombinedSlice`), deterministic per-item operation accounting (`stage_work_item_ops`), power-of-two `2 * B_s` output delay rings (bitmask wrap, zero integer division), a single shared real input history ring (`max_s(max(2 * B_s, D_s + 1))`), and `deadline_misses()` telemetry.
-3. **Numeric Plane**:
-   - `f32` (`src/nonuniform/stages.rs`, `src/nonuniform/mod.rs`): `Direct` FIR head (reverse-indexed circular buffer + `dot_two_segments_simd`) + `FftBackend` 50% overlap-save FDL stages executing zero-extra-RAM in-place staged RFFT/IFFT via `SimdFixedFftBackend` (with transparent monolithic fallback for `MicroFftBackend` / `PhastFftBackend`).
-   - `Q1.15/BFP` (`src/fixed/nonuniform.rs`): `i64`-accumulated Q1.15 direct head + time-distributed in-place 32-bit-mantissa BFP real FFT/IFFT (`fft_q31` core: `N/2` complex radix-2 + Sorensen 1987 untangling, Q1.31 twiddles, `log2(N)` steps, reusing each stage's `8 * bins = 4 * N + 8` accumulator buffer) + exponent-aligned `i64` CMAC + power-of-two `2 * B_s` Q1.23 output rings (single final convergent RNE rounding). Per-partition coefficient exponents when prepared from Q1.31 taps (`prepare_q31`).
+**What a product does with the engine.** A parametric FIR equalizer, for example, designs its FIR itself (with whatever method it prefers), hands the coefficients to an engine through `prepare` on a control thread, runs `process_block` on the audio thread, reads `Capabilities::latency_samples` to report latency to its host, and owns the policy for swapping filters. The engine contributes the convolution and the guarantees around it (zero allocation, bounded work, reported latency); it contributes nothing about plugins or interfaces.
 
-## Automatic Layer
+## 3. Layers and dependency rules
 
-1. **Artifact plane (`src/artifact.rs`)**: zero-copy `FirArtifact` over RIFF/WAVE, raw binary and text. Decodes to `f32`, Q1.15 or Q1.31 on demand.
-2. **Domain plane (`build.rs` → `cfg(rtconv_no_fpu)`)**: compile-time FPU classification. On stable Rust, RISC-V `F` is not exposed as a cfg, so the target ISA string is parsed.
-3. **Policy plane (`src/auto.rs`)**:
-   - `select_f32` evaluates `Direct`, `Hybrid(B)` (`B ∈ {32..=8192}`), and Strategy-2 `NonUniform` under `CostModel::for_target_f32()`; when `AutoEngine::NonUniform` wins, `AutoConvolver::prepare_f32` runs the Viterbi DP in-place inside the caller's `&mut [f32]` workspace with zero heap allocation and zero stack arrays.
-   - `select_q15` uses `FixedDirect` up to 128 taps and cost-optimized `FixedNonUniform` (`B <= 1024 / N2048`, `CostModel::esp32_c6_q15_estimate()`) above, also planned in-place inside the caller's `&mut [i16]` workspace.
-   - `const fn` sizing (`workspace_len`, verified up to `131,072` taps in `const` generics): exact for `Direct` / `Hybrid` / `FixedDirect`, and a mathematically proven tight upper bound for `NonUniform` / `FixedNonUniform` (tightened by PR-C's shared input ring and `2 * B_s` output rings) covering both in-place DP scratch and the resulting convolver workspace; Q1.15 gain headroom; `f32` and `i16` I/O adapters; stereo wrapper.
+```
+        auto            optional zero-config policy (feature `auto`)
+         |
+       engine           algorithm x numeric domain
+        /    \
+     plan     \         partition planning shared by the non-uniform engines
+        \      \
+          dsp           transforms, kernels, SIMD backend selection
+           |
+         error          ConvError
 
-## Module Structure
+   formats              optional file adapters, used only by `auto`
+```
 
-- `build.rs`: FPU classification (`cfg(rtconv_no_fpu)`) plus build-time generation of single quarter-wave `f64`-derived IEEE 754 RNE twiddle ROMs (`TW_COS_Q: [f32; 4097]`, `16,388 B`; `TWIDDLE_COS_Q_2048: [i16; 513]`, `1,026 B`).
-- `src/lib.rs`: Public API, `SimdBackend`, `Capabilities`, `EngineKind`.
-- `src/artifact.rs`: `FirArtifact`, `ArtifactError`, `SampleEncoding`, `Container`.
-- `src/auto.rs` (`#[cfg(feature = "auto")]`): `AutoConvolver`, `AutoStereoConvolver`, `AutoWorkspace`, sizing and selection `const fn`s.
-- `src/error.rs`: Typed `ConvError` implementing `core::error::Error`.
-- `src/simd_kernels.rs`: Scalar and `fearless_simd 1.2.0` dot-product and split-complex (SoA) CMAC kernels (including partition sub-range accumulation for time-distributed FDL).
-- `src/fft.rs`: `FftBackend` trait (with optional zero-extra-RAM staged transform methods `supports_staged_fft`, `staged_forward_steps`, `staged_inverse_steps`, `rfft_forward_step`, `rfft_inverse_step`), `FftSize` (`N64` through `N16384`, `FftSize::ALL`), and zero-stack `MicroFftBackend` (`microfft 0.6.0`, `size-16384`, caller `N`-float scratch, Hermitian real-FFT inverse identity).
-- `src/simd_fft.rs` + `src/simd_fft_tables.rs`: `#![no_std]` `SimdFixedFftBackend` (`N64..=N16384`) using `fearless_simd 1.2.0`, `N/2`-point CFFT for R2C/C2R, radix-4 stages 0–1, register-hoisted `half = 4, 8` and branchless Q1/Q2 `S::f32s` butterflies for `half >= 16`, bit-exact in-place staged forward/inverse steps (`log2(N) - 1` steps per transform, `0 B` extra RAM), single strided quarter-wave `static` ROM (`16,388 B`), and `usize::reverse_bits()` (`0 B` bitrev ROM).
-- `src/phastft_backend.rs` (`#[cfg(feature = "phastft")]`): Desktop SIMD `PhastFftBackend` wrapping `phastft 0.4.1` (`default-features = false`) with pre-initialized `PlannerR2c32` for `N64..=N16384`.
-- `src/direct.rs`: `DirectConvolver` (reverse-indexed circular buffer, unit-stride forward SIMD dot product).
-- `src/partitioned.rs`: `PartitionedConvolver` (50% overlap-save uniform FDL, `block_size ∈ {32..=8192}`, single-shot and time-distributed helpers).
-- `src/hybrid.rs`: `HybridConvolver` (direct FIR head + partitioned FFT tail with `head_len == tail_block_size ∈ {32..=8192}`, 0-sample latency, optional `set_tail_spreading(true)`).
-- `src/nonuniform/` (`#[cfg(feature = "nonuniform")]`):
-  - `plan.rs`: `NonUniformPlan`, `NonUniformConfig`, `NonUniformStageConfig` (FDL `block_size ∈ {32..=8192}`), `NonUniformBudget`, `BudgetVerdict`, alignment-independent time-distributed worst-case op bounds (`estimated_worst_ops_per_callback`, `estimated_worst_ops_for_backend`, `check_budget_for_backend`).
-  - `optimizer.rs`: Separable `CostModel` (theoretical, calibrated x86 SSE2/AVX2, Wefers 2015 test system, and `INFERRED` ESP32-P4/C6 estimates), `ClearancePolicy` (formal sample-time `c = 1` Strategy 1 & Strategy 2), zero-alloc `#![no_std]` Viterbi DP (`NonUniformPlan::optimize`), block-mode validator (`optimize_block_mode`), in-place `AutoConvolver` DP helpers, and zero-scratch MCU presets.
-  - `scheduler.rs`: Sample-time `NonUniformScheduler`, deferred block triggers, periodic ceiling RFFT/CMAC/IFFT work distribution (`StageWorkItem`), and `stage_work_item_ops`.
-  - `memory.rs`: Checked workspace sizing (`NonUniformMemoryRequirements`, single shared real input ring + power-of-two `2 * B_s` delay rings).
-  - `stages.rs` + `mod.rs`: `NonUniformConvolver` (`f32`).
-- `src/fixed/` (`#[cfg(feature = "fixed-q15")]`):
-  - `q15.rs`: Q1.15 conversion, round-half-up and convergent round-to-nearest-even (`round_even_sat_q15_from_i64`), and symmetric saturation primitives.
-  - `direct.rs`: `FixedQ15DirectConvolver` (`i16` workspace, `i64` accumulator, `saturation_count()`).
-  - `block_float.rs`, `fft_q15.rs`, `fft_q15_tables.rs`, `partitioned.rs` (`#[cfg(feature = "fixed-fft")]`): BFP radix-2 FFT (`N64..=N2048`, `1,026 B` quarter-wave ROM) with input-block normalization, convergent RNE per-stage conditional down-scaling, exact unit twiddles, caller-supplied scratch (`rfft_q15_bfp_with_scratch` / `irfft_q15_bfp_with_scratch`), and bit-exact per-stage time-distributed API (`fixed_fft_staged_steps`, `FixedStagedFftState`, `rfft_q15_bfp_step_with_scratch`, `irfft_q15_bfp_step_with_scratch`); two-pass exponent-aligned `FixedQ15PartitionedConvolver` (`block_size ∈ {32..=1024}`) with workspace-packed `i64` accumulators and FFT scratch (`< 512 B` peak stack); `TapSource` / `Q31Taps` per-partition coefficient quantization.
-  - `fft_q31.rs`, `fft_q31_tables.rs`, `spectral.rs` (`#[cfg(feature = "fixed-fft")]`, issue #23): the engines' transform core — `i32` mantissas × Q1.31 twiddles (`2,052 B` ROM) with one RNE rounding per product, per-pass headroom detection (shift only when `|v|` could overflow), real-input packing (`N/2` complex FFT + untangling, Sorensen et al. 1987 §II), staged in `log2(N)` steps, generic over `[i32]` / packed `[i16]` storage; `spectral.rs` holds the shared partition transform, guard-bit exact `i64` CMAC and in-place accumulator normalization.
-  - `nonuniform.rs` (`#[cfg(feature = "fixed-nonuniform")]`): `FixedQ15NonUniformConvolver` integrating the shared NUPC Planning/Streaming planes with time-distributed Q1.15/BFP stages (`block_size ∈ {32..=1024}`, shared Q1.15 input ring, power-of-two `2 * B_s` Q1.23 output rings, in-place staged BFP FFT/IFFT inside `acc_re + acc_im` with zero extra FFT scratch, single convergent RNE output rounding).
+An arrow means "may import". The rules are checked in CI by [`scripts/check-layering.py`](../scripts/check-layering.py), whose `--self-test` proves that it rejects upward imports, root-facade imports and legacy-path imports:
+
+1. `dsp` imports only `error`; `plan` imports `dsp` and `error`; `engine` imports `plan`, `dsp` and `error`; `auto` may import everything; `formats` imports nothing.
+2. Internal code imports from the canonical layer module, never through the crate-root facade (`crate::ConvError`) or a legacy path (`crate::fixed`, `crate::nonuniform`). `lib.rs` contains no logic: it is the public facade.
+3. Nothing below `auto` reads a clock, spawns a thread, touches a file or allocates. This is enforced by `#![no_std]`, the absence of `alloc` and the `no_alloc_rt` harness; the library has no `std::time`, `std::thread` or `std::fs` use outside `#[cfg(test)]`.
+
+### How the engine stays unaware of where it runs
+
+It delivers results according to the ecosystem it was built for or detects, never according to an application's instructions:
+
+- **Compile time**: `build.rs` classifies the target (`cfg(rtconv_no_fpu)`, `cfg(rtconv_native_q31)`, `cfg(rtconv_q31)`) from the target ISA string, so the numeric domain (`f32` with an FPU, Q1.31 without, Q1.15 in the compact profile) follows the hardware.
+- **Features**: `nonuniform`, `fixed-*`, `phastft`, `approx-q31-direct` add code; none changes what another layer is allowed to know.
+- **Run time, optional**: with `std`, `SimdBackend::detect()` probes the CPU once at preparation time (`fearless_simd::Level::new()`); without it the compile-time baseline is used. The probe is made by the caller at setup and never inside `process_*`.
+- **Memory**: every buffer is a caller slice sized by checked arithmetic or by a `const fn`; the caller decides whether it is static, stack or heap.
+- **Cost models are data**: `plan::optimizer::CostModel` presets describe a core (ESP32-C6, ESP32-P4, x86); selecting one is the caller's or `auto`'s decision.
+
+## 4. Crate layout
+
+```
+src/
+├── lib.rs                facade: crate docs and re-exports only
+├── error.rs              ConvError
+├── legacy.rs             former module paths and names (hidden; deprecated where renamed)
+├── engine/               ALGORITHM x NUMERIC DOMAIN
+│   ├── mod.rs            EngineKind, Capabilities
+│   ├── direct/           f32.rs  q15.rs  q31.rs  q31_approx.rs
+│   ├── uniform/          f32.rs  q15.rs  q31.rs
+│   ├── hybrid/           f32.rs
+│   └── nonuniform/       f32.rs  stages.rs  q15.rs  q31.rs
+├── plan/                 spec.rs  optimizer.rs  scheduler.rs  memory.rs
+├── dsp/                  backend.rs  fft.rs  simd_fft.rs  simd_fft_tables.rs  simd_kernels.rs  phastft.rs
+│   └── fixed/            q15.rs  block_float.rs  fft_q15.rs  fft_q31.rs  spectral.rs  (+ tables)
+├── auto/                 mod.rs
+└── formats/              artifact.rs  numconv.rs
+```
+
+The two axes of the crate are the **algorithm** (the folder under `engine/`) and the **numeric domain** (the file: `f32.rs`, `q15.rs`, `q31.rs`). Adding a domain to an algorithm is adding a file; adding an algorithm is adding a folder.
+
+### Component notes
+
+- `build.rs`: FPU classification plus build-time generation of the quarter-wave twiddle ROMs (IEEE 754 round-to-nearest-even from `f64`): `f32` `TW_COS_Q` (`16,388 B`), Q1.15 `[i16; 513]` (`1,026 B`) and Q1.31 `[i32; 513]` (`2,052 B`).
+- `error.rs`: typed `ConvError` implementing `core::error::Error`; `UnsupportedFilter` is the typed refusal of engines that will not degrade silently.
+- `dsp/backend.rs`: `SimdBackend`, the SIMD level (`scalar`, `baseline`, explicit `try_sse2/sse4_2/avx2/avx512`, optional `detect()`).
+- `dsp/simd_kernels.rs`: scalar and `fearless_simd` dot-product and split-complex (SoA) CMAC kernels, including partition sub-range accumulation for the time-distributed FDL.
+- `dsp/fft.rs`: the `FftBackend` trait (optional zero-extra-RAM staged transforms), `FftSize` (`N64..=N16384`) and the zero-stack `MicroFftBackend` (`microfft`, caller scratch).
+- `dsp/simd_fft.rs`: `SimdFixedFftBackend` (`N64..=N16384`): `N/2`-point complex FFT for real input, radix-4 first stages, SIMD butterflies for `half >= 16`, bit-exact in-place staged steps (`log2(N) - 1` per transform, `0 B` extra RAM), one strided quarter-wave ROM and `usize::reverse_bits()`.
+- `dsp/phastft.rs` (feature `phastft`): desktop `PhastFftBackend` over `phastft`.
+- `dsp/fixed/` (feature `fixed-q15`): Q1.15 conversion and rounding (`q15.rs`); block-floating-point FFT core: `fft_q31.rs` (`i32` mantissas x Q1.31 twiddles, one RNE per product, per-pass headroom detection, real-input packing per Sorensen et al. 1987, staged in `log2(N)` steps, generic over `[i32]` and packed `[i16]`), `spectral.rs` (shared partition transform, guard-bit exact `i64` CMAC, in-place accumulator normalization), `fft_q15.rs` (the earlier public Q1.15 FFT API) and `block_float.rs` (block-floating-point primitives and per-partition tap quantization).
+- `engine/direct/`: `f32` reverse-indexed circular buffer with unit-stride SIMD dot product; `q15` with an `i64` accumulator; `q31` exact (FIR Type I folding only where it is faster, not on `riscv32`); `q31_approx` opt-in, not bit-exact (`docs/Q31-APPROX-DIRECT.md`).
+- `engine/uniform/`: 50 % overlap-save uniform FDL, `block_size` in `32..=8192` (`f32`) or `32..=1024` (fixed point); the time-distributed helpers are what the non-uniform engines build on.
+- `engine/hybrid/`: direct head plus uniform FFT tail with `head_len == tail_block_size`, 0-sample latency, optional tail spreading.
+- `plan/` (feature `nonuniform`): see the three planes below.
+- `auto/` (feature `auto`): see the automatic layer below.
+- `formats/`: zero-copy `FirArtifact` over RIFF/WAVE, raw binary and text, decoding to `f32`, Q1.15 or Q1.31 with integer-only paths (`numconv.rs`).
+
+## 5. Naming conventions
+
+- Folder under `engine/` = the **algorithm**: `direct`, `uniform`, `hybrid`, `nonuniform`. *Uniform* and *non-uniform* are the two partitioning families; `partitioned` was the old name of the uniform one and is not used any more.
+- File = the **numeric domain**: `f32.rs`, `q15.rs`, `q31.rs`, plus a suffix for a variant of the same domain (`q31_approx.rs`).
+- Public types: `<Algorithm>Convolver` for `f32` (`DirectConvolver`, `UniformConvolver`, `HybridConvolver`, `NonUniformConvolver`) and `Fixed<Domain><Algorithm>Convolver` for fixed point (`FixedQ31UniformConvolver`), with the companions `...Config`, `...Capabilities`, `...MemoryRequirements`.
+- The crate root re-exports every engine type; user code needs `rtconv_simd::X`, not a layer path.
+- Exactness is part of the name: an engine that is not bit-exact says so (`...Approx...`) and is never chosen implicitly (only the `approx-q31-direct` feature lets `auto` pick it).
+
+## 6. Features by layer
+
+| Feature | Adds | Layer |
+| :--- | :--- | :--- |
+| *(none)* | `f32` direct, uniform and hybrid engines, `SimdFixedFftBackend`, `MicroFftBackend`, `formats` | `engine`, `dsp`, `formats` |
+| `nonuniform` | `f32` non-uniform engine and the whole `plan` layer | `plan`, `engine` |
+| `fixed-q15`, `fixed-fft`, `fixed-nonuniform` | Q1.15 direct, uniform and non-uniform engines and the fixed-point FFT core | `engine`, `dsp::fixed` |
+| `fixed-q31` | Q1.31 engines (enabled automatically on FPU-less targets by `auto`) | `engine` |
+| `auto` *(default)* | `AutoConvolver`, `AutoStereoConvolver`; implies `fixed-nonuniform` | `auto` |
+| `native-q15`, `native-q31` | force the native domain of `auto` | `auto` |
+| `approx-q31-direct` | `auto` may pick the approximate Q1.31 direct engine | `auto` |
+| `std`, `phastft` | runtime CPU probe, desktop FFT backend | `dsp` |
+
+## 7. Three-plane non-uniform architecture
+
+`NonUniformConvolver` (`f32`), `FixedQ15NonUniformConvolver` and `FixedQ31NonUniformConvolver` share the same planning and streaming contracts with no logic duplication:
+
+1. **Planning plane (`plan/spec.rs`, `plan/optimizer.rs`)**: representation-independent stage validation (`1..=8` contiguous stages), strict zero-latency causality (`D_s >= B_s` for every FDL stage), `NonUniformBudget` admission control (`WithinKnownBounds` / `Exceeded` / `Unverified`), the default multi-stage profile, and the zero-allocation Garcia/Wefers Viterbi partition optimizer (`CostModel`, `ClearancePolicy`, `NonUniformPlan::optimize`, `optimize_block_mode`, zero-scratch MCU presets `preset_esp32_p4_f32` and `preset_esp32_c6_q15`).
+2. **Streaming plane (`plan/scheduler.rs`)**: sample-time `NonUniformScheduler` with clearance deferral (`defer_s = slack_s.saturating_sub(B_s - 1)`), periodic ceiling distribution across RFFT stages, CMAC partition ranges and IFFT stages (`StageWorkItem`), deterministic per-item operation accounting (`stage_work_item_ops`), power-of-two `2 * B_s` output delay rings, one shared real input history ring and `deadline_misses()` telemetry.
+3. **Numeric plane (`engine/nonuniform/`)**: `f32.rs` and `stages.rs` (direct head plus `FftBackend` overlap-save FDL stages, in-place staged RFFT/IFFT through `SimdFixedFftBackend`, monolithic fallback for the other backends); `q15.rs` (`i64`-accumulated Q1.15 head, time-distributed in-place BFP FFT/IFFT from `dsp::fixed::fft_q31`, exponent-aligned `i64` CMAC, Q1.23 output rings, one convergent rounding); `q31.rs` (the same on Q1.31).
+
+`plan::memory` sizes the workspace of a plan (`NonUniformMemoryRequirements`).
+
+## 8. Automatic layer (`auto/`)
+
+1. **Domain plane (`build.rs` -> `cfg(rtconv_no_fpu)`)**: compile-time FPU classification from the target ISA string (stable Rust does not expose RISC-V `F` as a cfg).
+2. **Policy plane**: `select_f32` evaluates `Direct`, `Hybrid(B)` and Strategy-2 `NonUniform` under `CostModel::for_target_f32()`; `select_q15` uses `FixedDirect` up to 128 taps and the cost-optimized `FixedNonUniform` above; `select_q31` uses the direct engine up to 256 taps and the non-uniform engine above. Planning runs in place inside the caller's workspace.
+3. **Sizing**: `const fn` workspace sizes (`workspace_len`, `engine_len_*`, `workspace_len_*`): exact for the direct engines and a proven upper bound for the non-uniform ones, so one `static` array fits any choice.
+4. **Input**: `AutoConvolver::prepare_*` take plain coefficients; `AutoConvolver::from_bytes` additionally decodes a filter file through `formats`.
+
+## 9. Migration map (former paths and names)
+
+Everything keeps compiling through `src/legacy.rs` (checked by `tests/legacy_paths.rs`); the crate-root names (`rtconv_simd::DirectConvolver`, ...) did not change. Items marked *deprecated* warn since 0.3.0.
+
+| Former | Canonical |
+| :--- | :--- |
+| `partitioned` (module), `PartitionedConvolver`, `PartitionedConfig`, `PartitionedMemoryRequirements` | `engine::uniform::f32`, `UniformConvolver`, `UniformConfig`, `UniformMemoryRequirements` *(deprecated)* |
+| `fixed::partitioned`, `FixedQ15Partitioned*` | `engine::uniform::q15`, `FixedQ15Uniform*` *(deprecated)* |
+| `fixed::q31_partitioned`, `FixedQ31Partitioned*` | `engine::uniform::q31`, `FixedQ31Uniform*` *(deprecated)* |
+| `EngineKind::Partitioned` | `EngineKind::Uniform` *(deprecated)* |
+| `direct`, `hybrid` | `engine::direct::f32`, `engine::hybrid::f32` |
+| `fixed::direct`, `fixed::q31_direct`, `fixed::q31_direct_approx` | `engine::direct::q15`, `engine::direct::q31`, `engine::direct::q31_approx` |
+| `fixed::nonuniform`, `fixed::q31_nonuniform` | `engine::nonuniform::q15`, `engine::nonuniform::q31` |
+| `nonuniform::{plan, optimizer, scheduler, memory}` | `plan::{spec, optimizer, scheduler, memory}` |
+| `nonuniform::NonUniformConvolver` | `engine::nonuniform::NonUniformConvolver` |
+| `fft`, `simd_fft`, `simd_kernels`, `phastft_backend` | `dsp::fft`, `dsp::simd_fft`, `dsp::simd_kernels`, `dsp::phastft` |
+| `fixed::{q15, block_float, fft_q15}` | `dsp::fixed::{q15, block_float, fft_q15}` |
+| `artifact` | `formats::artifact` |
+| `SimdBackend`, `Capabilities`, `EngineKind` (defined in `lib.rs`) | `dsp::backend::SimdBackend`, `engine::{Capabilities, EngineKind}` (root re-exports unchanged) |
+
+## 10. Known debts and proposed next phases
+
+These are **proposals**, not commitments; each one is a separate change.
+
+1. **Phase 2: make `formats` truly optional.** `ConvError::Artifact(ArtifactError)` makes the core error type know the file-format layer (the one allowed edge in `check-layering.py`). Gate that variant and `formats` behind a feature that `auto` implies, so `--no-default-features` is a pure engine with no file parsing.
+2. **Phase 2: owned storage behind `alloc`.** The engines borrow a `&'a mut` workspace, so a consumer that wants a self-contained engine must build a self-referential struct with `unsafe` (a downstream FIR-EQ prototype did exactly that, with an `unsafe impl Send`). A safe `Owned*` facade under an `alloc` feature would fix this once, upstream, and keep the `no_std` core untouched.
+3. **Phase 3: latency-aware filter exchange.** Replacing a filter while streaming needs an engine-level primitive that knows each engine's `latency_samples` and aligns paths of different latency before fading (issue #17). The same downstream prototype mixed a linear-phase and a minimum-phase path without aligning them. This belongs in the engine because only the engine knows its own latency; the *policy* (when, how long) stays with the product.
+4. **Phase 4: remove the legacy module paths** and the deprecated `partitioned` names at the next breaking release.
+5. **Independent audit of any `unsafe` a consumer adds around the engines.** The library itself is `#![forbid(unsafe_code)]`.
