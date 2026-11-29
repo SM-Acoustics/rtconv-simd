@@ -21,6 +21,12 @@ cargo test --release --all-features
 cargo test --release --all-features --test no_alloc_rt -- --test-threads=1
 ```
 
+Where code goes is described in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): engines by algorithm and numeric domain under `src/engine/`, the planner in `src/plan/`, transforms and kernels in `src/dsp/`, file adapters in `src/formats/`. The dependency rules between those layers are checked by:
+
+```bash
+python3 scripts/check-layering.py --self-test && python3 scripts/check-layering.py
+```
+
 ## 3. Running Benchmarks
 
 ```bash
