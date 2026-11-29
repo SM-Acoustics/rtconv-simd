@@ -67,6 +67,14 @@ fixed-q31 = ["fixed-nonuniform"]
 # use it on FPU targets for bit-exact cross-target behaviour or host testing of the FPU-less
 # path). Takes precedence over `native-q15` when both are enabled, e.g. `--all-features`.
 native-q31 = ["auto", "fixed-q31"]
+# **Opt-in, NOT bit-exact.** In the Q1.31 domain, `AutoConvolver` runs the approximate
+# `FixedQ31ApproxDirectConvolver` (one `mulh` per tap pair, bounded error, saturating) instead of
+# the exact direct engine for filters of up to 256 taps that it accepts (odd length, exactly
+# even-symmetric, sum of magnitudes below about 4.0); every other filter keeps the exact engines.
+# `AutoConvolver::info().engine` reports `AutoEngine::FixedQ31ApproxDirect` when it was chosen.
+# Cargo unifies features: enabling this anywhere in a dependency graph changes the numerics of
+# every `AutoConvolver` in that build, so a library should not enable it on behalf of its users.
+approx-q31-direct = ["auto", "fixed-q31"]
 
 [dependencies]
 fearless_simd = { version = "1.2.0", default-features = false, features = ["force_support_fallback", "libm"] }

@@ -749,7 +749,20 @@ mod q31_domain {
         for taps in (1..=700).chain([1024, 2048, 4096, 9000, 16384]) {
             let len = engine_len_q31(taps);
             match select_q31(taps) {
-                AutoEngine::FixedQ31Direct => assert_eq!(len, 3 * taps, "taps={taps}"),
+                AutoEngine::FixedQ31Direct => {
+                    #[cfg(not(feature = "approx-q31-direct"))]
+                    assert_eq!(len, 3 * taps, "taps={taps}");
+                    // The opt-in approximate engine keeps its own history: exactly the larger of
+                    // the two needs, never less than the exact engine's `3 * taps`.
+                    #[cfg(feature = "approx-q31-direct")]
+                    assert_eq!(
+                        len,
+                        (3 * taps).max(rtconv_simd::FixedQ31ApproxDirectConvolver::workspace_len(
+                            taps
+                        )),
+                        "taps={taps}"
+                    );
+                }
                 _ => {
                     let max_b = auto_max_block_test(taps, 1024);
                     let mut sc =
