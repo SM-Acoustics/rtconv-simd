@@ -4,7 +4,7 @@
 
 `Capabilities` exposes two independent flags so integrators never confuse CMAC vectorization with FFT vectorization:
 
-- `Capabilities::simd_active`: `true` when `DirectConvolver` dot products and `PartitionedConvolver` FDL CMAC execute vector SIMD instructions (`false` for `SimdBackend::scalar()` or `fearless_simd::Fallback`).
+- `Capabilities::simd_active`: `true` when `DirectConvolver` dot products and `UniformConvolver` FDL CMAC execute vector SIMD instructions (`false` for `SimdBackend::scalar()` or `fearless_simd::Fallback`).
 - `Capabilities::fft_is_simd`: `true` only when the FFT/IFFT transform itself uses SIMD (`false` for `MicroFftBackend` and `SimdFixedFftBackend(Scalar/Fallback)`; `true` for `SimdFixedFftBackend(SSE2/AVX2/NEON/WASM)` and `PhastFftBackend`).
 
 ## Backend Architecture

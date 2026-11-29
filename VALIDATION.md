@@ -43,7 +43,7 @@
 
 *Key finding on Ryzen 3 PRO 2300U (Zen 1)*: At `N = 64`, **SSE2 (`343.8 ns`) outperforms AVX2 (`362.5 ns`)** because Zen 1 double-pumps 256-bit AVX2 instructions over 128-bit execution pipes. At `N = 128` and `N = 256`, AVX2 takes the lead (`2.85x` and `2.51x` over `MicroFftBackend`), matching or beating `PhastFftBackend` while remaining 100% `#![no_std]` with zero `alloc`.
 
-## 4. Full `PartitionedConvolver` FDL Comparison (48 kHz)
+## 4. Full `UniformConvolver` FDL Comparison (48 kHz)
 
 | FFT Backend | IR | Blk | Med (µs) | p99 (µs) | Max Obs. (µs) | p99 / Deadline % | Workspace (KiB) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -86,4 +86,4 @@ Deadline: `666.67 µs` (32 samples @ 48 kHz). Latency: **0 samples** in both mod
 - **Library artifact size**:
   - `librtconv_simd.rlib` (`--no-default-features`): `754,634 B` (`736.9 KiB`)
   - `librtconv_simd.rlib` (`--features phastft`): `780,838 B` (`762.5 KiB`, `+26.2 KiB` wrapper delta)
-- **Default backend recommendation**: Keep `MicroFftBackend` as the default generic type parameter (`PartitionedConvolver<'a, F = MicroFftBackend>`) for backwards compatibility, and recommend `SimdFixedFftBackend` (with `SSE2` at `N=64` or `AVX2` at `N=128/256`, plus `tail_spreading = true` for IRs ≥ 2,048 taps) for maximum real-time margin on x86-64.
+- **Default backend recommendation**: Keep `MicroFftBackend` as the default generic type parameter (`UniformConvolver<'a, F = MicroFftBackend>`) for backwards compatibility, and recommend `SimdFixedFftBackend` (with `SSE2` at `N=64` or `AVX2` at `N=128/256`, plus `tail_spreading = true` for IRs ≥ 2,048 taps) for maximum real-time margin on x86-64.
