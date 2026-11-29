@@ -9,9 +9,10 @@ are unknown to this analysis. Paths into panic / `*_fail` functions are skipped 
 Limitations: the worst path is taken over every branch, including branches that a given
 runtime state never takes (e.g. the Q1.15 fallback of a Q1.31 `AutoConvolver`); code the
 ELF does not contain (ESP32-C6 ROM routines) has no frame; a function with a second stack
-adjustment is undercounted (check with grep). On ESP32-C6 run 1 (2026-11-28) it matched the
-device high-water marks within 0-16 B on four paths but under-estimated the `process_f32`
-path by 224 B (unexplained, see docs/HANDOFF-ESP32C6-DEVICE-RUN-1.md).
+adjustment is undercounted (check with grep). llvm-objdump prints local labels (`<.L0 >:`)
+inside function bodies; they are not function starts (treating them as such cut every body at
+its first label and dropped the later calls, which under-estimated the `process_f32` path in
+run 1, see docs/ESP32C6-DEVICE-RUN-2.md).
 
 Usage:
   llvm-objdump -d -C --no-show-raw-insn <elf> > fw.dis
@@ -26,13 +27,13 @@ roots = sys.argv[2:]
 funcs = {}
 starts = {}
 for line in dis:
-    m = re.match(r'^([0-9a-f]+) <(.*)>:$', line)
+    m = re.match(r'^([0-9a-f]+) <(?!\.L)(.*)>:$', line)
     if m:
         starts[int(m.group(1), 16)] = m.group(2)
 cur = None
 last_auipc = None
 for line in dis:
-    m = re.match(r'^([0-9a-f]+) <(.*)>:$', line)
+    m = re.match(r'^([0-9a-f]+) <(?!\.L)(.*)>:$', line)
     if m:
         cur = m.group(2)
         funcs[cur] = {"frame": 0, "calls": set(), "indirect": 0, "seen_frame": False}
@@ -64,7 +65,7 @@ for line in dis:
         m = None
     if m:
         tgt = m.group(2)
-        if tgt != cur:
+        if tgt != cur and not tgt.startswith('.L'):
             f["calls"].add(tgt)
     elif re.search(r'\bjalr\s+[a-z0-9]+\s*$', line) or re.search(r'\bjalr\s+ra,\s*0x0\([a-z0-9]+\)\s*$', line):
         f["indirect"] += 1
