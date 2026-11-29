@@ -1,0 +1,15 @@
+[build]
+target = "riscv32imafc-esp-espidf"
+
+[target.riscv32imafc-esp-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+MCU = "esp32p4"
+# Use the ESP-IDF that is already installed and activated (`source ~/.espressif/tools/activate_idf_v6.1.sh`).
+ESP_IDF_TOOLS_INSTALL_DIR = "fromenv"
+ESP_IDF_SDKCONFIG_DEFAULTS = "sdkconfig.defaults"

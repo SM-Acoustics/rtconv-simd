@@ -1,0 +1,4 @@
+[toolchain]
+# `riscv32imafc-esp-espidf` is a tier-3 target: nightly with `-Zbuild-std`.
+channel = "nightly-2026-09-10"
+components = ["rust-src"]
