@@ -4,7 +4,7 @@
 //! Everything is measured with the cycle counter of [`crate::cycles`], so no CPU frequency is
 //! assumed: the clock is first measured against the 16 MHz system timer. Stage costs come from
 //! public engines used as isolated stages (the Q1.31 FFT and CMAC kernels are crate-private):
-//! `FixedQ31DirectConvolver` for the direct head and `FixedQ31PartitionedConvolver` for the
+//! `FixedQ31DirectConvolver` for the direct head and `FixedQ31UniformConvolver` for the
 //! FDL with a varying block size `B` and partition count `P`, so the per-call cost splits into
 //! a fixed part (FFT + IFFT + overlap-save copies) and a part per partition (CMAC).
 
@@ -14,7 +14,7 @@ use esp_hal::time::Instant;
 use esp_println::println;
 use rtconv_simd::{
     ConvError, FixedQ31ApproxDirectConfig, FixedQ31ApproxDirectConvolver, FixedQ31DirectConfig,
-    FixedQ31DirectConvolver, FixedQ31PartitionedConfig, FixedQ31PartitionedConvolver,
+    FixedQ31DirectConvolver, FixedQ31UniformConfig, FixedQ31UniformConvolver,
     preset_esp32_c6_q15,
 };
 
@@ -281,12 +281,12 @@ fn fdl_stage(ws32: &mut [i32]) {
     ];
     for (b, p) in CASES {
         let len = b * p;
-        let cfg = FixedQ31PartitionedConfig {
+        let cfg = FixedQ31UniformConfig {
             block_size: b,
             max_ir_len: len,
         };
         let calls = BLOCKS * BLOCK / b;
-        let r = FixedQ31PartitionedConvolver::prepare_with(
+        let r = FixedQ31UniformConvolver::prepare_with(
             len,
             |k| scenarios::rephase_tap(len, k),
             cfg,
