@@ -3,7 +3,7 @@
 //! Exercises `FixedQ15DirectConvolver`, `FixedQ15UniformConvolver`, and the
 //! zero-configuration `AutoConvolver` loading a raw `f32` `.bin` FIR artifact, using
 //! caller-supplied buffers with zero heap allocation and zero I2S dependency. On this FPU-less
-//! target `AutoConvolver` runs in its native Q1.31 domain (`FixedQ31NonUniformConvolver`,
+//! target `AutoConvolver` runs in its native Q1.31 domain (`FixedQ31HybridConvolver` at 300 taps,
 //! `process_i32`); the `compact-q15` feature selects the compact Q1.15 profile
 //! (`FixedQ15NonUniformConvolver`, `process_i16`) instead. Both builds link no soft-float
 //! routine (guarded in CI); the `soft-float-baseline` feature adds the deliberate `f32`
@@ -32,8 +32,8 @@ use rtconv_simd::{
     FixedQ15UniformConvolver, HAS_HARDWARE_FPU,
 };
 
-/// Taps of the embedded synthetic FIR artifact (`> Q31_DIRECT_MAX_TAPS` and
-/// `> Q15_DIRECT_MAX_TAPS`, so the non-uniform engine is selected in either domain).
+/// Taps of the embedded synthetic FIR artifact (past the direct engine in either domain: about
+/// 230 taps for Q1.31 by the cost model of the C6, `Q15_DIRECT_MAX_TAPS` for Q1.15).
 const FIR_TAPS: usize = 300;
 
 // The default build must measure the Q1.31 auto path (the FPU-less default) and `compact-q15`
@@ -45,7 +45,7 @@ const _: () = assert!(matches!(NATIVE_DOMAIN, NumericDomain::FixedQ15));
 
 /// Engine `AutoConvolver` must select for the embedded artifact in the native domain.
 #[cfg(not(feature = "compact-q15"))]
-const AUTO_ENGINE: AutoEngine = AutoEngine::FixedQ31NonUniform;
+const AUTO_ENGINE: AutoEngine = AutoEngine::FixedQ31Hybrid { block_size: 32 };
 #[cfg(feature = "compact-q15")]
 const AUTO_ENGINE: AutoEngine = AutoEngine::FixedNonUniform;
 
