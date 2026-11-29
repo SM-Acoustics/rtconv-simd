@@ -15,14 +15,16 @@
 //! ## Entry points
 //! - [`auto::AutoConvolver`] / [`auto::AutoStereoConvolver`] (feature `auto`, default): load a
 //!   WAV / raw / text FIR artifact ([`artifact::FirArtifact`]) and let the crate choose the
-//!   numeric domain (`f32` with an FPU, Q1.15 without), engine, and partition size.
+//!   numeric domain (`f32` with an FPU, Q1.31 without; Q1.15 only on request), engine, and
+//!   partition size.
 //! - [`DirectConvolver`]: time-domain FIR (sample and block API).
 //! - [`UniformConvolver`]: uniform frequency-domain delay line with 50 % overlap-save.
 //! - [`HybridConvolver`]: zero-latency direct head + partitioned FFT tail (BURST / SPREAD).
 //! - `NonUniformConvolver` (feature `nonuniform`): multi-stage zero-latency NUPC.
 //! - `fixed::*` (features `fixed-q15`, `fixed-fft`, `fixed-nonuniform`): Q1.15 / BFP engines;
 //!   feature `fixed-q31`: Q1.31 engines (`FixedQ31DirectConvolver` with FIR Type I folding,
-//!   `FixedQ31UniformConvolver`, `FixedQ31NonUniformConvolver`) for 24/32-bit audio.
+//!   `FixedQ31UniformConvolver`, `FixedQ31HybridConvolver`, `FixedQ31NonUniformConvolver`) for
+//!   24/32-bit audio. There is no Q1.15 hybrid: 16 bits are too few for a head-plus-tail sum.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -74,6 +76,11 @@ pub use engine::direct::q31_approx::{
     FixedQ31ApproxDirectCapabilities, FixedQ31ApproxDirectConfig, FixedQ31ApproxDirectConvolver,
 };
 pub use engine::hybrid::f32::{HybridConfig, HybridConvolver, HybridMemoryRequirements};
+#[cfg(rtconv_q31)]
+pub use engine::hybrid::q31::{
+    FixedQ31HybridCapabilities, FixedQ31HybridConfig, FixedQ31HybridConvolver,
+    FixedQ31HybridMemoryRequirements,
+};
 #[cfg(feature = "nonuniform")]
 pub use engine::nonuniform::NonUniformConvolver;
 #[cfg(feature = "fixed-nonuniform")]

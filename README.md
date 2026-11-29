@@ -74,7 +74,7 @@ Stereo artifacts use `AutoStereoConvolver` (planar `process_f32` / `process_i16`
 | `thumbv7em-none-eabihf` | Cortex-M4F/M7 | `f32` | as ESP32-P4 |
 | x86-64 / AArch64 / WASM | desktop, mobile, web | `f32` + SIMD | as ESP32-P4 |
 
-The FPU is detected by `build.rs` from the target ISA string. Stable Rust does not expose the RISC-V `F` extension as a `cfg`. Without an FPU the native domain is Q1.31 (`NativeElem = i32`): 24/32-bit audio, 150–191 dB against an `f64` oracle. The `native-q15` feature selects the compact Q1.15 profile instead (`NativeElem = i16`, about half the workspace bytes, but 16-bit dynamic range, about 98 dB at best: not for professional audio); `native-q31` forces Q1.31 on any target. FPU-less builds link no `f32` engine, no soft-float routine and no decimal-to-float table in the automatic layer (CI-guarded on the ESP32-C6 harness, both profiles).
+The FPU is detected by `build.rs` from the target ISA string. Stable Rust does not expose the RISC-V `F` extension as a `cfg`. Without an FPU the native domain is Q1.31 (`NativeElem = i32`): 24/32-bit audio, 150–191 dB against an `f64` oracle. The `native-q15` feature selects the compact Q1.15 profile instead (`NativeElem = i16`, about half the workspace bytes, but 16-bit dynamic range, about 98 dB at best: not for professional audio); `native-q31` forces Q1.31 on any target. The numeric domain of an instance is the element type of its workspace (`f32`, `i32` or `i16`), so the user can always choose per instance; Q1.15 is never a default. FPU-less builds link no `f32` engine, no soft-float routine and no decimal-to-float table in the automatic layer (CI-guarded on the ESP32-C6 harness, both profiles).
 
 ---
 
@@ -84,10 +84,11 @@ All core engines are mono; use one instance per channel, or the `auto` stereo wr
 
 | Engine | Feature | Numeric format | Latency | Best for |
 | :--- | :--- | :--- | :---: | :--- |
-| **`AutoConvolver` / `AutoStereoConvolver`** | `auto` (default) | `f32` or Q1.15 (by target) | `0` | Loading FIR artifacts with zero configuration |
+| **`AutoConvolver` / `AutoStereoConvolver`** | `auto` (default) | `f32` with an FPU, Q1.31 without (Q1.15 only with `native-q15`) | `0` | Loading FIR artifacts with zero configuration |
 | **`DirectConvolver`** | core | `f32` (SIMD / scalar) | `0` | Short FIRs (≲ 128 taps by the cost model), crossovers |
 | **`UniformConvolver`** | core | `f32` (uniform 50 % overlap-save FDL) | `0`¹ | Block-aligned FFT convolution (`B ∈ {32..=8192}`) |
 | **`HybridConvolver`** | core | `f32` (direct head + FDL tail, `SPREAD`) | `0` | Medium/long IRs on desktop and FPU MCUs (`B ∈ {32..=8192}`) |
+| **`FixedQ31HybridConvolver`** | `fixed-q31` | Q1.31 (`i32`; exact direct head + BFP FFT tail, burst) | `0` | 24/32-bit audio on FPU-less MCUs and desktop (`B ∈ {32..=1024}`); no Q1.15 hybrid by design |
 | **`NonUniformConvolver`** | `nonuniform` | `f32` (up to 8 causal stages) | `0` | Long IRs with cost-optimized schedules (`NonUniformPlan::optimize`, `B ∈ {32..=8192}`) |
 | **`FixedQ15DirectConvolver`** | `fixed-q15` | Q1.15 (`i64` accumulator) | `0` | FPU-less MCUs, ≤ 1 LSB error, half the RAM of `f32` |
 | **`FixedQ15UniformConvolver`** | `fixed-fft` | Q1.15 + BFP FFT/FDL | `0`¹ | Medium/long FIRs on FPU-less MCUs (`B ∈ {32..=1024}`) |
@@ -125,11 +126,11 @@ Typed errors (`ArtifactError`) cover truncation, unsupported formats, non-finite
 | `fixed-q15` | `FixedQ15DirectConvolver` and Q1.15 helpers | No |
 | `fixed-fft` | BFP `rfft_q15_bfp_with_scratch` / `irfft_q15_bfp_with_scratch` (`N64..=N2048`, `1,026 B` ROM) and `FixedQ15UniformConvolver` | No |
 | `fixed-nonuniform` | `FixedQ15NonUniformConvolver` | No |
-| `fixed-q31` | `FixedQ31DirectConvolver` (FIR Type I folding), `FixedQ31UniformConvolver`, `FixedQ31NonUniformConvolver` on the 32-bit-mantissa BFP FFT core; `AutoElem for i32`, `AutoConvolver::process_i32` | No |
+| `fixed-q31` | `FixedQ31DirectConvolver` (FIR Type I folding), `FixedQ31UniformConvolver`, `FixedQ31HybridConvolver`, `FixedQ31NonUniformConvolver` on the 32-bit-mantissa BFP FFT core; `AutoElem for i32`, `AutoConvolver::process_i32` | No |
 | `std` | Runtime CPU detection (`SimdBackend::detect()`) | Yes |
 | `phastft` | Optional desktop `PhastFftBackend` (`phastft 0.4.1`, `N64..=N16384`) | Yes |
 
-`--no-default-features` gives the minimal core (`Direct`, `Partitioned`, `Hybrid`, the FFT backends and `artifact`). Every feature except `std`/`phastft` is `no_std` with no `alloc`.
+`--no-default-features` gives the minimal core (`Direct`, `Uniform`, `Hybrid`, the FFT backends and `artifact`). Every feature except `std`/`phastft` is `no_std` with no `alloc`.
 
 ```toml
 [dependencies]
@@ -162,6 +163,10 @@ let mut output = [0.0f32; 32];
 conv.process_block(&input, &mut output).unwrap();
 assert!((output[0] - 0.5).abs() < 1e-6);
 ```
+
+### Zero-latency hybrid in Q1.31 (`fixed-q31`)
+
+`FixedQ31HybridConvolver` is the same head-plus-tail structure on `i32` taps and workspace: an exact `FixedQ31DirectConvolver` head and a `FixedQ31UniformConvolver` tail (`B = head_len = tail_block_size ∈ {32..=1024}`), 0 samples of latency for any host block size, output independent of how the host fragments the stream. Head and tail are each rounded once and summed with saturation, so the result is within 1 LSB of the tail transform error of the uniform engine (≥ 121 dB SNR at −40 dBFS in `tests/fixed_q31_hybrid.rs`). The tail runs as one burst per `B` samples (no `SPREAD`; use `FixedQ31NonUniformConvolver` where the per-callback deadline matters). There is no Q1.15 hybrid by design. `AutoConvolver` does not select it yet. A compiled example is in the type's rustdoc.
 
 ### Fixed-point NUPC from high-precision taps (FPU-less MCUs)
 
