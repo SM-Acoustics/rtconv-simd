@@ -12,7 +12,7 @@ Compilation, MSRV, cross-compilation, host testing, and hardware execution are t
 | WebAssembly (`wasm32-unknown-unknown`) | `CROSS_COMPILE_VERIFIED` (`embedded.yml`) | `OPEN` | `OPEN` (`DEVICE_VERIFIED: NO`) | SIMD128 (`-C target-feature=+simd128`) or fallback |
 | Cortex-M4F/M7F (`thumbv7em-none-eabihf`) | `CROSS_COMPILE_VERIFIED` (`embedded.yml`) | `OPEN` | `OPEN` (`DEVICE_VERIFIED: NO`) | Scalar fallback / Q1.15/BFP |
 | RISC-V / ESP32-C6 (`riscv32imac-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (`embedded.yml`: core, default `auto`, `fixed-nonuniform`, `-D warnings`; `hardware/esp32c6/` harness) | host mirror (`tests/auto_convolver.rs::esp32c6_harness_scenario_on_host`) | `OPEN` (`DEVICE_VERIFIED: NO`, harness ready) | `auto` → Q1.15/BFP; explicit scalar fallback for `f32` engines |
-| RISC-V / ESP32-P4 (`riscv32imafc-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (`embedded.yml`: core, default `auto`, `fixed-nonuniform`, `-D warnings`) | `OPEN` | `OPEN` (`DEVICE_VERIFIED: NO`) | `auto` → `f32` (hardware single-precision FPU, scalar; PIE SIMD unused) |
+| RISC-V / ESP32-P4 (`riscv32imafc-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (`embedded.yml`: core, default `auto`, `fixed-nonuniform`, `-D warnings`) | `hardware/esp32p4-idf` (Rust `std` on ESP-IDF v6.1, built locally: it needs an ESP-IDF installation) | `DEVICE_VERIFIED` for the numbers of **one chip rev v1.3 at 360 MHz** (`hardware/esp32p4-idf/measurements/`); `esp-hal` does not support this revision (rev ≥ 3.0 only) | `auto` → `f32` (hardware single-precision FPU, scalar; PIE SIMD unused) |
 | Cortex-M0/M0+ (`thumbv6m-none-eabi`) | `CROSS_COMPILE_VERIFIED` (`embedded.yml`) | `OPEN` | `OPEN` | `auto` → Q1.15/BFP |
 
 ## Automatic Numeric Domain (`auto::NativeElem`)

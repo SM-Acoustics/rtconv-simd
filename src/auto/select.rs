@@ -580,6 +580,49 @@ const fn esp32_c6_q31_kernels() -> KernelCosts {
     }
 }
 
+/// `f32` kernel costs of the ESP32-P4 in CPU cycles, per FDL block size: `fixed` is the cost of one
+/// tail step without partitions (forward FFT, inverse FFT and the overlap-save copies) and
+/// `per_partition` that of one spectral multiply-accumulate, fitted to the hybrid sweep of the
+/// board (`hardware/esp32p4-idf/measurements/`, linear regression over the partition count at
+/// callbacks of 32, 64 and 128 samples: 0.3 % to 2.6 % residual of the tail cost). Blocks of
+/// 1,024 and above are extrapolated (about 2.2 times per doubling for the transforms, 2 times for
+/// the multiply-accumulate).
+const P4_FIXED: [f64; 9] = [
+    14_248.0,
+    29_827.0,
+    63_802.0,
+    136_122.0,
+    290_688.0,
+    640_000.0,
+    1_400_000.0,
+    3_100_000.0,
+    6_800_000.0,
+];
+const P4_PER_PARTITION: [f64; 9] = [
+    705.0, 1_374.0, 2_732.0, 5_577.0, 11_595.0, 23_200.0, 46_400.0, 92_800.0, 185_600.0,
+];
+/// One multiply-accumulate of the direct engine on the P4, in cycles (fitted: 5.018).
+const P4_DIRECT_MAC: f64 = 5.018;
+
+/// The P4 kernel table as the `f64` [`CostModel`] the non-uniform optimizer takes.
+const fn esp32_p4_cost_model() -> CostModel {
+    let mut half = [0.0f64; 9];
+    let mut k = 0;
+    while k < 9 {
+        // `segment` adds one multiply-accumulate to the transforms of a block.
+        half[k] = P4_FIXED[k] / 2.0;
+        k += 1;
+    }
+    CostModel {
+        t_fft: half,
+        t_ifft: half,
+        t_cmul: P4_PER_PARTITION,
+        t_cmac: P4_PER_PARTITION,
+        t_add: [0.0; 9],
+        t_direct_mac: P4_DIRECT_MAC,
+    }
+}
+
 impl SelectionProfile {
     /// x86-64 with SSE2: the baseline of every x86-64 build, and what
     /// `SimdBackend::detect_or_baseline()` returns without the `std` feature.
@@ -627,9 +670,8 @@ impl SelectionProfile {
         engine: Self::X86_SSE2.engine,
     };
 
-    /// Targets with an FPU for which nothing was measured (ESP32-P4, Cortex-M4F/M7, AArch64,
-    /// WebAssembly, RISC-V with `F`): the ESP32-P4 scalar estimate for the kernels and no
-    /// engine-level terms. `Estimate`: replace with a measurement (#24).
+    /// Targets with an FPU for which nothing was measured (Cortex-M4F/M7, AArch64, WebAssembly):
+    /// the ESP32-P4 scalar estimate for the kernels and no engine-level terms. `Estimate`: replace with a measurement (#24).
     pub const GENERIC_F32: Self = Self {
         name: "generic f32 (estimate)",
         provenance: Provenance::Estimate,
@@ -677,6 +719,33 @@ impl SelectionProfile {
         },
     };
 
+    /// ESP32-P4 (`riscv32imafc`, scalar `f32`, no PIE SIMD), in CPU cycles: every constant fitted to
+    /// the sweep of the board (`hardware/esp32p4-idf/measurements/`, run 1). The chip was a
+    /// revision v1.3 at 360 MHz (Waveshare ESP32-P4-WIFI6-POE-ETH); a revision 3 chip at 400 MHz
+    /// is another part ("huge hardware difference") and the cycle counts, not the clock, are the
+    /// claim. `DeviceVerified` for 32, 64 and 128-sample callbacks and filters up to 8,192 taps;
+    /// the kernels of blocks of 1,024 and above are extrapolated.
+    pub const ESP32_P4_F32: Self = Self {
+        name: "ESP32-P4 f32",
+        provenance: Provenance::DeviceVerified,
+        kernels: KernelCosts::from_model(&esp32_p4_cost_model()),
+        engine: EngineCosts {
+            direct_call: 0,
+            direct_sample: 1_558_000,
+            w_direct: 1030,
+            hybrid_call: 0,
+            nupc_call: 0,
+            nupc_sample: 5_300_000,
+            nupc_scale: 1000,
+            w_hybrid: 1050,
+            b_scale: [1000; 9],
+            w_nupc: [1450, 1500],
+            p_scale: [1000; 14],
+            nupc_min_taps: [16_384, 12_288],
+            nupc_last_block: 4096,
+        },
+    };
+
     /// Profile of the compilation target for the `f32` domain, when no runtime probe applies.
     pub const fn for_target_f32() -> Self {
         #[cfg(all(
@@ -693,7 +762,11 @@ impl SelectionProfile {
         {
             Self::X86_SSE2
         }
-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+        #[cfg(target_arch = "riscv32")]
+        {
+            Self::ESP32_P4_F32
+        }
+        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "riscv32")))]
         {
             Self::GENERIC_F32
         }
@@ -730,7 +803,11 @@ pub(crate) fn planner_model_f32() -> CostModel {
             ..CostModel::x86_sse2_calibrated()
         }
     }
-    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(target_arch = "riscv32")]
+    {
+        esp32_p4_cost_model()
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "riscv32")))]
     {
         CostModel::esp32_p4_f32_estimate()
     }

@@ -220,8 +220,15 @@ fn the_non_uniform_engine_is_never_selected_below_its_gate() {
     let callbacks = [
         1usize, 2, 8, 16, 32, 48, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096, 8192,
     ];
-    let f32_profile = SelectionProfile::for_target_f32();
-    let q31_profile = SelectionProfile::for_target_q31();
+    // Every profile, not only the one of the compilation target: the sizing of each target relies
+    // on its own gate.
+    let f32_profiles = [
+        SelectionProfile::X86_SSE2,
+        SelectionProfile::X86_AVX2,
+        SelectionProfile::GENERIC_F32,
+        SelectionProfile::ESP32_P4_F32,
+    ];
+    let q31_profile = SelectionProfile::ESP32_C6_Q31;
     for &l in &callbacks {
         for objective in [AutoObjective::WorstCallback, AutoObjective::MeanLoad] {
             let hints = AutoHints::DEFAULT
@@ -232,16 +239,19 @@ fn the_non_uniform_engine_is_never_selected_below_its_gate() {
                     .take_while(|&t| t <= 262_144),
             );
             for taps in lengths {
-                if taps < f32_profile.nupc_gate(objective) {
-                    assert_ne!(
-                        select_f32_with(taps, &hints),
-                        AutoEngine::NonUniform,
-                        "f32 L={l} {objective:?} taps={taps}"
-                    );
+                for p in &f32_profiles {
+                    if taps < p.nupc_gate(objective) {
+                        assert_ne!(
+                            p.select_f32(taps, &hints),
+                            AutoEngine::NonUniform,
+                            "{} f32 L={l} {objective:?} taps={taps}",
+                            p.name
+                        );
+                    }
                 }
                 if taps < q31_profile.nupc_gate(objective) {
                     assert_ne!(
-                        select_q31_with(taps, &hints),
+                        q31_profile.select_q31(taps, &hints),
                         AutoEngine::FixedQ31NonUniform,
                         "q31 L={l} {objective:?} taps={taps}"
                     );
