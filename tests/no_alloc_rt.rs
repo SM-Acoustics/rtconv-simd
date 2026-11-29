@@ -165,6 +165,41 @@ fn verify_microfft_engines(backend: SimdBackend) {
         black_box(p_conv.capabilities());
     });
 
+    // MimoConvolver (1 input, 2 outputs): prepare, set_path (Class B), process_block, reset.
+    {
+        use rtconv_simd::{MimoConfig, MimoConvolver};
+        let m_cfg = MimoConfig {
+            block_size: 64,
+            inputs: 1,
+            outputs: 2,
+            max_ir_len: 512,
+        };
+        let mut m_ws = vec![
+            0.0f32;
+            MimoConvolver::memory_requirements(m_cfg, &fft)
+                .unwrap()
+                .total_f32
+        ];
+        let mut m_conv = None;
+        assert_zero_alloc("mimo::prepare", || {
+            m_conv = Some(MimoConvolver::prepare(m_cfg, &mut m_ws, backend, fft).unwrap());
+        });
+        let m_conv = m_conv.as_mut().unwrap();
+        assert_zero_alloc("mimo::set_path", || {
+            m_conv.set_path(0, 0, &ir[..512]).unwrap();
+            m_conv.set_path(0, 1, &ir[..200]).unwrap();
+        });
+        let mut out2 = [0.0f32; 64];
+        assert_zero_alloc("mimo::process_block", || {
+            for _ in 0..16 {
+                m_conv
+                    .process_block(&[&input[..64]], &mut [&mut output[..64], &mut out2])
+                    .unwrap();
+            }
+        });
+        assert_zero_alloc("mimo::reset", || m_conv.reset());
+    }
+
     // HybridConvolver (MicroFft): prepare, process_block, reset, metadata
     let mut h_conv = None;
     assert_zero_alloc("hybrid_microfft::prepare", || {
