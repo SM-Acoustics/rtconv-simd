@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+### Opt-in approximate Q1.31 direct engine (`FixedQ31ApproxDirectConvolver`)
+
+- **New, opt-in and not bit-exact**: `FixedQ31ApproxDirectConvolver` for odd-length, even-symmetric (FIR Type I) filters. The input is pre-scaled to Q1.30, each tap pair costs one `mulh` and one 32-bit add (four outputs over two taps per iteration), and the output is **saturated** (counted) instead of wrapping. `FixedQ31DirectConvolver` stays the exact default and `AutoConvolver` never selects the new engine.
+- **Typed refusals**: new `ConvError::UnsupportedFilter { reason }` for an even length, a filter that is not exactly even-symmetric, and `‖h‖₁` of about 4.0 or more (it could overflow the accumulator). `capabilities().error_bound_lsb` reports the guaranteed bound against the exact engine, `4·(L/2 + 1) + ⌈‖h‖₁⌉ + 1` Q1.31 LSB while nothing saturates; the floors also bias the output by about `−2·(L/2 + 1)` LSB once a signal is present.
+- **Measured on the ESP32-C6** (one board): the 255-tap crossover takes 62,508 cycles per 64-sample block (29.3 % of the 48 kHz budget) against 169,579 for the exact unfolded kernel (2.7× faster, 3.8 vs 10.4 cycles per tap and sample); the output hash pinned on the host is reproduced on the device; error on the device: max 307 LSB, mean −253.6 LSB (bound 514). Static stack 208 B.
+- **Tests** (`tests/fixed_q31_approx.rs`, debug build): bound against an independent `i128` oracle, documented bias, silence, block-partition invariance, saturation instead of wrap, accumulator headroom at `‖h‖₁ = 3.99`, refusals. New device scenario `run_approx` with its own pinned hash. Details: [`docs/Q31-APPROX-DIRECT.md`](docs/Q31-APPROX-DIRECT.md).
+
 ### ESP32-C6 device run 2: measured clock and cycle profile, no Type I folding on RV32, stack measurement fix
 
 - **`FixedQ31DirectConvolver::prepare` / `prepare_with` no longer fold FIR Type I filters on `riscv32`** (and so neither does `AutoConvolver`): folding saves one `mul`/`mulh` pair per tap pair but adds the exact 33-bit pair split, and on the ESP32-C6 it measured 16.5 cycles per tap and sample against 10.6 unfolded. The 255-tap crossover went from 269,799 to 173,351 cycles per 64-sample block (126 % → 81 % of the 48 kHz budget); the output is bit-identical (same pinned hash). Other targets keep folding (not measured). **New `prepare_folded`** folds whenever exact on every target; the folded-versus-unfolded tests and the device scenario use it.
