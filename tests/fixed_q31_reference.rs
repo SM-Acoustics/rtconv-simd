@@ -8,8 +8,8 @@
 
 use rtconv_simd::{
     ClearancePolicy, CostModel, FixedQ31DirectConfig, FixedQ31DirectConvolver,
-    FixedQ31NonUniformConvolver, FixedQ31PartitionedConfig, FixedQ31PartitionedConvolver,
-    FixedQ31Symmetry, NonUniformPlan, OptimizerScratchCell, optimizer_scratch_len,
+    FixedQ31NonUniformConvolver, FixedQ31Symmetry, FixedQ31UniformConfig, FixedQ31UniformConvolver,
+    NonUniformPlan, OptimizerScratchCell, optimizer_scratch_len,
 };
 
 struct Rng(u64);
@@ -202,13 +202,13 @@ fn partitioned_oracle_all_block_sizes() {
     for &b in &[32usize, 64, 128, 256, 512, 1024] {
         let len = 3 * b + b / 3;
         let h = ir_q31(&mut rng, len, 0.85);
-        let cfg = FixedQ31PartitionedConfig {
+        let cfg = FixedQ31UniformConfig {
             block_size: b,
             max_ir_len: len,
         };
-        let req = FixedQ31PartitionedConvolver::memory_requirements(cfg).unwrap();
+        let req = FixedQ31UniformConvolver::memory_requirements(cfg).unwrap();
         let mut ws = vec![0i32; req.total_i32];
-        let mut conv = FixedQ31PartitionedConvolver::prepare(&h, cfg, &mut ws).unwrap();
+        let mut conv = FixedQ31UniformConvolver::prepare(&h, cfg, &mut ws).unwrap();
         for level in [0.0, -40.0] {
             conv.reset();
             let x = noise_q31(&mut rng, 8 * b, level);

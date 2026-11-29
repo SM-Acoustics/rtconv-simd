@@ -2,8 +2,8 @@
 
 use rtconv_simd::{
     ConvError, DirectConfig, DirectConvolver, EngineKind, FftBackend, FftSize, HybridConfig,
-    HybridConvolver, MicroFftBackend, PartitionedConfig, PartitionedConvolver, SimdBackend,
-    SimdFixedFftBackend,
+    HybridConvolver, MicroFftBackend, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    UniformConvolver,
 };
 
 #[test]
@@ -30,15 +30,15 @@ fn test_capabilities_distinguish_scalar_vs_simd_and_fft_simd() {
         assert_eq!(micro.scratch_len_f32(size), size.len());
     }
 
-    let pcfg = PartitionedConfig {
+    let pcfg = UniformConfig {
         block_size: 32,
         max_ir_len: 64,
     };
-    let preq = PartitionedConvolver::memory_requirements(pcfg, &micro).unwrap();
+    let preq = UniformConvolver::memory_requirements(pcfg, &micro).unwrap();
     let mut pws = vec![0.0f32; preq.total_f32];
-    let pconv = PartitionedConvolver::prepare(&ir, pcfg, &mut pws, scalar, micro).unwrap();
+    let pconv = UniformConvolver::prepare(&ir, pcfg, &mut pws, scalar, micro).unwrap();
     let pcaps = pconv.capabilities();
-    assert_eq!(pcaps.engine, EngineKind::Partitioned);
+    assert_eq!(pcaps.engine, EngineKind::Uniform);
     assert!(!pcaps.simd_active);
     assert!(!pcaps.fft_is_simd);
     assert_eq!(pcaps.block_size, Some(32));
@@ -78,8 +78,8 @@ fn test_checked_arithmetic_overflow_fails_cleanly() {
     assert_eq!(err, ConvError::ArithmeticOverflow);
 
     let fft = MicroFftBackend::new();
-    let err = PartitionedConvolver::memory_requirements(
-        PartitionedConfig {
+    let err = UniformConvolver::memory_requirements(
+        UniformConfig {
             block_size: 64,
             max_ir_len: usize::MAX,
         },

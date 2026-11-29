@@ -18,8 +18,8 @@
 #[cfg(feature = "phastft")]
 use rtconv_simd::PhastFftBackend;
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFftBackend,
-    PartitionedConfig, PartitionedConvolver, SimdBackend, SimdFixedFftBackend,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFftBackend, SimdBackend,
+    SimdFixedFftBackend, UniformConfig, UniformConvolver,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -100,13 +100,13 @@ fn verify_microfft_engines(backend: SimdBackend) {
             .unwrap()
             .total_f32
     ];
-    let p_cfg = PartitionedConfig {
+    let p_cfg = UniformConfig {
         block_size: 64,
         max_ir_len: 512,
     };
     let mut p_ws = vec![
         0.0f32;
-        PartitionedConvolver::memory_requirements(p_cfg, &fft)
+        UniformConvolver::memory_requirements(p_cfg, &fft)
             .unwrap()
             .total_f32
     ];
@@ -146,10 +146,10 @@ fn verify_microfft_engines(backend: SimdBackend) {
         black_box(d_conv.capabilities());
     });
 
-    // PartitionedConvolver (MicroFft): prepare, process_block, reset, metadata
+    // UniformConvolver (MicroFft): prepare, process_block, reset, metadata
     let mut p_conv = None;
     assert_zero_alloc("partitioned_microfft::prepare", || {
-        p_conv = Some(PartitionedConvolver::prepare(&ir, p_cfg, &mut p_ws, backend, fft).unwrap());
+        p_conv = Some(UniformConvolver::prepare(&ir, p_cfg, &mut p_ws, backend, fft).unwrap());
     });
     let p_conv = p_conv.as_mut().unwrap();
     assert_zero_alloc("partitioned_microfft::process_block", || {
@@ -191,13 +191,13 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
     let mut output = [0.0f32; 128];
     let fft = SimdFixedFftBackend::new(backend);
 
-    let p_cfg = PartitionedConfig {
+    let p_cfg = UniformConfig {
         block_size: 128,
         max_ir_len: 1024,
     };
     let mut p_ws = vec![
         0.0f32;
-        PartitionedConvolver::memory_requirements(p_cfg, &fft)
+        UniformConvolver::memory_requirements(p_cfg, &fft)
             .unwrap()
             .total_f32
     ];
@@ -215,7 +215,7 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
 
     let mut p_conv = None;
     assert_zero_alloc("partitioned_simdfixed::prepare", || {
-        p_conv = Some(PartitionedConvolver::prepare(&ir, p_cfg, &mut p_ws, backend, fft).unwrap());
+        p_conv = Some(UniformConvolver::prepare(&ir, p_cfg, &mut p_ws, backend, fft).unwrap());
     });
     let p_conv = p_conv.as_mut().unwrap();
     assert_zero_alloc("partitioned_simdfixed::process_block", || {
@@ -354,21 +354,21 @@ fn verify_fixed_q15_direct() {
 
 #[cfg(feature = "fixed-fft")]
 fn verify_fixed_q15_partitioned() {
-    use rtconv_simd::{FixedQ15PartitionedConfig, FixedQ15PartitionedConvolver};
+    use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
 
     let ir = [1024i16; 512];
     let input = [4096i16; 64];
     let mut output = [0i16; 64];
-    let cfg = FixedQ15PartitionedConfig {
+    let cfg = FixedQ15UniformConfig {
         block_size: 64,
         max_ir_len: 512,
     };
-    let req = FixedQ15PartitionedConvolver::memory_requirements(cfg).unwrap();
+    let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
     let mut ws = vec![0i16; req.total_i16];
 
     let mut conv = None;
     assert_zero_alloc("fixed_q15_partitioned::prepare", || {
-        conv = Some(FixedQ15PartitionedConvolver::prepare(&ir, cfg, &mut ws).unwrap());
+        conv = Some(FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap());
     });
     let conv = conv.as_mut().unwrap();
     assert_zero_alloc("fixed_q15_partitioned::process_block", || {
@@ -497,7 +497,7 @@ fn verify_auto() {
 fn verify_fixed_q31() {
     use rtconv_simd::{
         FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31NonUniformConvolver,
-        FixedQ31PartitionedConfig, FixedQ31PartitionedConvolver, NonUniformPlan,
+        FixedQ31UniformConfig, FixedQ31UniformConvolver, NonUniformPlan,
     };
 
     // 255-tap Type I symmetric crossover-like FIR (folded path) + plain direct.
@@ -526,15 +526,15 @@ fn verify_fixed_q31() {
     assert_zero_alloc("fixed_q31_direct::reset", || conv.reset());
 
     let ir = [1i32 << 20; 1024];
-    let pcfg = FixedQ31PartitionedConfig {
+    let pcfg = FixedQ31UniformConfig {
         block_size: 64,
         max_ir_len: 1024,
     };
-    let preq = FixedQ31PartitionedConvolver::memory_requirements(pcfg).unwrap();
+    let preq = FixedQ31UniformConvolver::memory_requirements(pcfg).unwrap();
     let mut pws = vec![0i32; preq.total_i32];
     let mut pconv = None;
     assert_zero_alloc("fixed_q31_partitioned::prepare", || {
-        pconv = Some(FixedQ31PartitionedConvolver::prepare(&ir, pcfg, &mut pws).unwrap());
+        pconv = Some(FixedQ31UniformConvolver::prepare(&ir, pcfg, &mut pws).unwrap());
     });
     let pconv = pconv.as_mut().unwrap();
     assert_zero_alloc("fixed_q31_partitioned::process_block", || {
@@ -674,24 +674,23 @@ fn verify_large_ffts_f32(backend: SimdBackend) {
         }
     }
 
-    // PartitionedConvolver with B = 8192 (FFT N16384)
+    // UniformConvolver with B = 8192 (FFT N16384)
     let ir_16k = vec![0.01f32; 16_384];
     let in_8k = vec![0.25f32; 8192];
     let mut out_8k = vec![0.0f32; 8192];
-    let p_cfg = PartitionedConfig {
+    let p_cfg = UniformConfig {
         block_size: 8192,
         max_ir_len: 16_384,
     };
     let mut p_ws = vec![
         0.0f32;
-        PartitionedConvolver::memory_requirements(p_cfg, &simd)
+        UniformConvolver::memory_requirements(p_cfg, &simd)
             .unwrap()
             .total_f32
     ];
     let mut p_conv = None;
     assert_zero_alloc("partitioned_n16384::prepare", || {
-        p_conv =
-            Some(PartitionedConvolver::prepare(&ir_16k, p_cfg, &mut p_ws, backend, simd).unwrap());
+        p_conv = Some(UniformConvolver::prepare(&ir_16k, p_cfg, &mut p_ws, backend, simd).unwrap());
     });
     let p_conv = p_conv.as_mut().unwrap();
     assert_zero_alloc("partitioned_n16384::process_block", || {
@@ -770,7 +769,7 @@ fn verify_large_ffts_q15() {
         irfft_q15_bfp_step_with_scratch, irfft_q15_bfp_with_scratch,
         rfft_q15_bfp_step_with_scratch, rfft_q15_bfp_with_scratch,
     };
-    use rtconv_simd::{FixedQ15PartitionedConfig, FixedQ15PartitionedConvolver};
+    use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
 
     for &size in &[FftSize::N512, FftSize::N1024, FftSize::N2048] {
         let n = size.len();
@@ -831,15 +830,15 @@ fn verify_large_ffts_q15() {
     let ir = vec![64i16; 2048];
     let input = vec![4096i16; 1024];
     let mut output = vec![0i16; 1024];
-    let cfg = FixedQ15PartitionedConfig {
+    let cfg = FixedQ15UniformConfig {
         block_size: 1024,
         max_ir_len: 2048,
     };
-    let req = FixedQ15PartitionedConvolver::memory_requirements(cfg).unwrap();
+    let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
     let mut ws = vec![0i16; req.total_i16];
     let mut conv = None;
     assert_zero_alloc("fixed_q15_partitioned_n2048::prepare", || {
-        conv = Some(FixedQ15PartitionedConvolver::prepare(&ir, cfg, &mut ws).unwrap());
+        conv = Some(FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap());
     });
     let conv = conv.as_mut().unwrap();
     assert_zero_alloc("fixed_q15_partitioned_n2048::process_block", || {

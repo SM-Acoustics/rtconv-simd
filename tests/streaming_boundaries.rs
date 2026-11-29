@@ -1,8 +1,8 @@
 //! Streaming boundary, partial block, denormal, silence, and multi-instance tests.
 
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFftBackend,
-    PartitionedConfig, PartitionedConvolver, SimdBackend, SimdFixedFftBackend,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFftBackend, SimdBackend,
+    SimdFixedFftBackend, UniformConfig, UniformConvolver,
 };
 
 fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
@@ -47,17 +47,17 @@ fn test_denormal_inputs_and_coefficients_stay_finite() {
 
     // Partitioned (SimdFixedFft)
     let fft = SimdFixedFftBackend::new(backend);
-    let pcfg = PartitionedConfig {
+    let pcfg = UniformConfig {
         block_size: 64,
         max_ir_len: ir.len(),
     };
     let mut pws = vec![
         0.0f32;
-        PartitionedConvolver::memory_requirements(pcfg, &fft)
+        UniformConvolver::memory_requirements(pcfg, &fft)
             .unwrap()
             .total_f32
     ];
-    let mut pconv = PartitionedConvolver::prepare(&ir, pcfg, &mut pws, backend, fft).unwrap();
+    let mut pconv = UniformConvolver::prepare(&ir, pcfg, &mut pws, backend, fft).unwrap();
     for (ib, ob) in input
         .as_chunks::<64>()
         .0

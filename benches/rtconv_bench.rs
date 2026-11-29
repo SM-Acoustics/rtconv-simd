@@ -12,8 +12,8 @@ use rtconv_simd::simd_kernels::{
     cmac_fdl_scalar, cmac_fdl_simd, dot_product_scalar, dot_product_simd,
 };
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, PartitionedConfig,
-    PartitionedConvolver, SimdBackend,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, UniformConfig,
+    UniformConvolver,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -401,7 +401,7 @@ fn main() {
         );
     }
 
-    // PartitionedConvolver (block 32, 64, 128 across short/medium/long FIRs)
+    // UniformConvolver (block 32, 64, 128 across short/medium/long FIRs)
     for &(ir_len, block_size) in &[
         (256usize, 32usize),
         (2048, 32),
@@ -414,14 +414,14 @@ fn main() {
         let ir = make_signal(ir_len, 700 + ir_len as u64);
         let input = make_signal(block_size, 800);
         let mut out = vec![0.0f32; block_size];
-        let cfg = PartitionedConfig {
+        let cfg = UniformConfig {
             block_size,
             max_ir_len: ir_len,
         };
-        let req = PartitionedConvolver::memory_requirements(cfg, &fft).unwrap();
+        let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
 
         let mut ws_sc = vec![0.0f32; req.total_f32];
-        let mut conv_sc = PartitionedConvolver::prepare(&ir, cfg, &mut ws_sc, scalar, fft).unwrap();
+        let mut conv_sc = UniformConvolver::prepare(&ir, cfg, &mut ws_sc, scalar, fft).unwrap();
         let st_sc = measure_us(
             || {
                 conv_sc
@@ -433,7 +433,7 @@ fn main() {
         );
 
         let mut ws_sm = vec![0.0f32; req.total_f32];
-        let mut conv_sm = PartitionedConvolver::prepare(&ir, cfg, &mut ws_sm, best, fft).unwrap();
+        let mut conv_sm = UniformConvolver::prepare(&ir, cfg, &mut ws_sm, best, fft).unwrap();
         let st_sm = measure_us(
             || {
                 conv_sm

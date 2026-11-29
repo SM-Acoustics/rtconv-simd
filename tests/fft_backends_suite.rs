@@ -10,8 +10,8 @@
 
 use rtconv_simd::fft::{FftBackend, FftSize, MicroFftBackend};
 use rtconv_simd::{
-    HybridConfig, HybridConvolver, PartitionedConfig, PartitionedConvolver, SimdBackend,
-    SimdFixedFftBackend,
+    HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    UniformConvolver,
 };
 use std::f64::consts::PI;
 
@@ -247,16 +247,15 @@ fn validate_convolver_with_backend<F: FftBackend + Clone>(label: &str, fft: F) {
     let input = rng.vec_f32(1024, 0.8);
     let reference = reference_convolve_f64(&ir, &input);
 
-    // PartitionedConvolver for B = 32, 64, 128
+    // UniformConvolver for B = 32, 64, 128
     for &b in &[32usize, 64, 128] {
-        let cfg = PartitionedConfig {
+        let cfg = UniformConfig {
             block_size: b,
             max_ir_len: ir.len(),
         };
-        let req = PartitionedConvolver::memory_requirements(cfg, &fft).unwrap();
+        let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
-        let mut conv =
-            PartitionedConvolver::prepare(&ir, cfg, &mut ws, backend, fft.clone()).unwrap();
+        let mut conv = UniformConvolver::prepare(&ir, cfg, &mut ws, backend, fft.clone()).unwrap();
         assert_eq!(conv.latency_samples(), 0);
         let mut out = vec![0.0f32; input.len()];
         for (ib, ob) in input.chunks_exact(b).zip(out.chunks_exact_mut(b)) {
