@@ -191,7 +191,7 @@ impl<'a> FixedQ31ApproxDirectConvolver<'a> {
                 max_ir_len: config.max_ir_len,
             });
         }
-        if len % 2 == 0 || !(0..len / 2).all(|k| tap(k) == tap(len - 1 - k)) {
+        if len.is_multiple_of(2) || !(0..len / 2).all(|k| tap(k) == tap(len - 1 - k)) {
             return Err(ConvError::UnsupportedFilter {
                 reason: "needs an odd-length, even-symmetric (FIR Type I) filter",
             });
