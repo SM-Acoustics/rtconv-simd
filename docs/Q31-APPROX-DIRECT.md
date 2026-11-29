@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Opt-in approximate Q1.31 direct FIR (`FixedQ31ApproxDirectConvolver`)
 
 A separate, **opt-in and not bit-exact** engine for odd-length, even-symmetric (FIR Type I)

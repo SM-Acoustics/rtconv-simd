@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Opt-in approximate Q1.31 direct engine (`FixedQ31ApproxDirectConvolver`): bounded error
 //! against an independent `i128` oracle, block-partition invariance, saturation instead of
 //! wrap-around, accumulator headroom at the `‖h‖₁` limit, and typed refusals.

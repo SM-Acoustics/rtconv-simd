@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Former module paths, kept so existing code keeps compiling.
 //!
 //! The canonical layout is `engine::{direct, uniform, hybrid, nonuniform}`, `plan`, `dsp`,

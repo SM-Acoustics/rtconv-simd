@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Pure Rust `#![no_std]` Q1.15 direct time-domain FIR convolver (`FixedQ15DirectConvolver`).
 //!
 //! Designed for FPU-less microcontrollers (such as ESP32-C6 / `riscv32imac-unknown-none-elf`),

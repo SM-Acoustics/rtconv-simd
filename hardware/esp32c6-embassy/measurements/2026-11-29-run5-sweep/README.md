@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Run 5: engine x taps cycle sweep (2026-11-29)
 
 Raw data for issues #24 and #30: cycles per 64-sample block of every Q1.31 candidate that

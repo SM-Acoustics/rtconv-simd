@@ -1,4 +1,6 @@
 #![cfg(feature = "fixed-fft")]
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
 
 use rtconv_simd::FftSize;
 use rtconv_simd::fixed::{f64_to_q15, irfft_q15_bfp, q15_to_f64, rfft_q15_bfp};

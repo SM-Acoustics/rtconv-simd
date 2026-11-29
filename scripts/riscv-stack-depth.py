@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 """Static worst-case stack depth for a RISC-V ELF (compile-only evidence, not a WCET proof).
 
 Frame size of each function = the first `addi sp,sp,-N` (or `c.addi16sp sp,-N`) in its body;

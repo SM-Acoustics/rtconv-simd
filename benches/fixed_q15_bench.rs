@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Benchmark comparing FixedQ15DirectConvolver vs DirectConvolver (f32 scalar & SIMD).
 
 use rtconv_simd::fixed::f32_to_q15;

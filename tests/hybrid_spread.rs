@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! State integrity and partial/variable block size tests for `HybridConvolver`
 //! time-distributed tail spreading (`BURST` vs `SPREAD`).
 

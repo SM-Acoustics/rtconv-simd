@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 [toolchain]
 # `riscv32imafc-esp-espidf` is a tier-3 target: nightly with `-Zbuild-std`.
 channel = "nightly-2026-09-10"

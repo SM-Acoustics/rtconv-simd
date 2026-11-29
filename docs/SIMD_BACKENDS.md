@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # SIMD & FFT Backends (`docs/SIMD_BACKENDS.md`)
 
 ## Explicit Distinction of SIMD Scope

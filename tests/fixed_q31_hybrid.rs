@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Q1.31 hybrid (`FixedQ31HybridConvolver`): accuracy against an exact `f64` oracle, output
 //! independent of the host block size (bit for bit), exact composition of its two parts, zero
 //! latency, saturation and typed refusals.

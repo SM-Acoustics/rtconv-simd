@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Subnormal (IEEE 754 denormal) robustness benchmark.
 //!
 //! Times `DirectConvolver` and `HybridConvolver` per 32-sample block for normal inputs, tiny

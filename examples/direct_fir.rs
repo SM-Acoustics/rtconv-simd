@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Direct time-domain FIR convolution example (`DirectConvolver`).
 
 use rtconv_simd::{DirectConfig, DirectConvolver, SimdBackend};

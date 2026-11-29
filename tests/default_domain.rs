@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Policy: the default numeric domain of the automatic layer is `f32` or Q1.31 (32-bit integers),
 //! chosen by the target; Q1.15 only when the user asks for it (`native-q15`, the compact profile,
 //! or an explicit `i16` workspace). A change that made Q1.15 the default would fail here.

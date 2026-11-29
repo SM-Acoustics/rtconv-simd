@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # ESP32-P4 calibration firmware (Rust `std` on ESP-IDF)
 
 Measures `rtconv-simd` on a real ESP32-P4 for issues #24 and #30: the `f32` direct, hybrid, non-uniform
@@ -36,12 +41,12 @@ each run is in its `fw.sha256`):
 | `embuild` | `0.33.7` | `MIT OR Apache-2.0` | crates.io; build dependency of `esp-idf-sys`. |
 | `bindgen`, `cc`, `libc` | `0.72.1`, `1.12.0`, `0.2.191` | see `Cargo.lock` | crates.io, locked. |
 | Rust | `nightly-2026-09-10` (`rustc 1.100.0-nightly (a36d05efa 2026-09-09)`) with `rust-src` and `-Zbuild-std` | `MIT OR Apache-2.0` | rustup. |
-| `rtconv-simd` | this repository, `default-features = false`, feature `auto` | `GPL-3.0-or-later` | linked into the image. |
+| `rtconv-simd` | this repository, `default-features = false`, feature `auto` | `MPL-2.0` | linked into the image. |
 
 `Cargo.lock` pins the crates; the ESP-IDF tree and the cross toolchain are not pinned by Cargo, so a
-rebuild on another machine needs the same ESP-IDF tag (and ideally commit). Linking GPL-3.0-or-later
-code with Apache-2.0 ESP-IDF in one image is a redistribution question for the rights holders under
-SM-ENG-005; nothing here is published or released.
+rebuild on another machine needs the same ESP-IDF tag (and ideally commit). The crate is `MPL-2.0` and
+ESP-IDF is `Apache-2.0`; they combine in one image, the MPL files staying under the MPL with their source
+available. Nothing here is published or released.
 
 ## Flash and run (WSL driving a Windows `espflash`)
 

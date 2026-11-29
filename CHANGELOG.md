@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Changelog
 
 All notable changes to `rtconv-simd` will be documented in this file.
@@ -8,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
+
+### License: `MPL-2.0`, SPDX headers on every file, REUSE compliance
+
+- **License change `GPL-3.0-or-later` → `MPL-2.0`** (`Cargo.toml` of the crate and of the three hardware crates, `LICENSE`, `LICENSES/MPL-2.0.txt`). The `GPL-3.0-or-later` state existed only on `main` between 2026-11-25 and this change: no tag and no crates.io release was ever made under it. `v0.1.0` and `v0.2.0` stay `MIT OR Apache-2.0`. The README no longer offers a commercial dual license, which the new terms make unnecessary for use in closed products.
+- **SPDX headers** (`SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors`, `SPDX-License-Identifier: MPL-2.0`) in every source, script, workflow, TOML and Markdown file; `REUSE.toml` covers what cannot carry a comment (license text, lockfiles, recorded logs and hashes, measurement data parsed by tests, ignore files, the PR template). `reuse lint` is a CI step (`reuse==6.3.0`, pinned by version, not by hash).
+- **`docs/LICENSING.md`**: license history, authorship record from git, the preserved `MIT` and `Apache-2.0` notices, the basis for the change and the points that need the rights holders' confirmation. `CONTRIBUTING.md` section 7 states the terms for contributions.
+- Not part of this change: any contributor agreement (CLA or DCO), the product-level license of the integrated engine, and any change to the code.
 
 ### `MimoConvolver`: frequency-domain MIMO with shared transforms (#18, first part)
 

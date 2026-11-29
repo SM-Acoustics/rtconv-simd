@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Frequency-domain MIMO convolution: every input block is transformed **once**, every output
 //! block is inverse-transformed **once**, and only the spectral multiply-accumulates are per path
 //! (issue #18; Wefers 2015, §4.2 and §5.5).

@@ -1,4 +1,6 @@
 #![cfg(feature = "nonuniform")]
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
 
 use rtconv_simd::{
     BudgetVerdict, ConvError, MicroFftBackend, NonUniformBudget, NonUniformConfig,

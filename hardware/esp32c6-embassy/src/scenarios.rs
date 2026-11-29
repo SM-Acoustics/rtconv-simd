@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Deterministic integer-only scenarios shared by the ESP32-C6 firmware and the host test
 //! `tests/esp32c6_device_scenarios.rs`.
 //!

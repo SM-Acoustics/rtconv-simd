@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Competitive Analysis (`docs/COMPETITIVE_ANALYSIS.md`)
 
 Objective architectural comparison of pure-Rust real-time audio convolution crates based on their public repositories (no unbenchmarked performance superiority claims).

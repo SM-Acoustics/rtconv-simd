@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! FIR artifact decoding: every WAV encoding (PCM 8/16/24/32, IEEE 32/64, EXTENSIBLE),
 //! mono/stereo, raw `.bin` float auto-detection, explicit raw integers, text/CSV variants, and
 //! negative cases. Fixtures are synthesized byte-for-byte from the RIFF specification.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Time-domain direct FIR convolution engine (`DirectConvolver`).
 //!
 //! Computes `y[n] = sum_{k=0}^{L-1} h[k] * x[n - k]` using a pre-allocated

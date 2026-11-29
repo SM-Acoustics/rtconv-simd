@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! SIMD backend selection (`fearless_simd::Level`), made once at preparation time.
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]

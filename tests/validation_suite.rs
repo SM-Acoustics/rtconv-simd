@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Comprehensive correctness, phase-independence, FFT round-trip, cross-backend,
 //! and randomized property test suite for `rtconv_simd`.
 

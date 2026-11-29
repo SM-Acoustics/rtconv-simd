@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Run 7: `AutoConvolver` with the cost-model selection, on the board (2026-11-29)
 
 First run of the firmware with the measured, engine-level selection of the automatic layer
