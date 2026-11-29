@@ -96,12 +96,12 @@ fn c6_profile_predicts_the_measured_means() {
             let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, false) else {
                 continue;
             };
-            worst_errs.push(rel_err(c.worst, max));
+            worst_errs.push(rel_err(c.worst_units(), max));
             c
         } else {
             continue; // NUPC rows are checked against the templates below
         };
-        errs.push((rel_err(cost.mean, mean), e.clone(), *taps, *l));
+        errs.push((rel_err(cost.mean_units(), mean), e.clone(), *taps, *l));
     }
     assert!(errs.len() > 90);
     let mean_abs = errs.iter().map(|x| x.0.abs()).sum::<f64>() / errs.len() as f64;
@@ -132,7 +132,7 @@ fn c6_profile_nupc_means_within_a_quarter() {
         }
         let Some(c) = p.nupc(*taps, *l) else { continue };
         n += 1;
-        let err = rel_err(c.mean, mean);
+        let err = rel_err(c.mean_units(), mean);
         assert!(err.abs() <= 0.30, "nupc taps={taps} L={l}: error {err:.3}");
     }
     assert!(n >= 10, "only {n} NUPC rows were comparable");
@@ -197,7 +197,7 @@ fn host_profile_predicts_the_measured_hybrid_means() {
         if let Some(b) = e.strip_prefix("Hybrid(").and_then(|r| r.strip_suffix(')'))
             && let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true)
         {
-            errs.push(rel_err(c.mean, mean));
+            errs.push(rel_err(c.mean_units(), mean));
         }
     }
     assert!(errs.len() > 300);
@@ -218,7 +218,7 @@ fn host_profile_predicts_the_measured_direct_means() {
     let mut errs = Vec::new();
     for ((e, taps, l), &(mean, _)) in &rows {
         if e == "Direct" && *taps >= 32 {
-            errs.push(rel_err(p.direct(*taps, *l).mean, mean));
+            errs.push(rel_err(p.direct(*taps, *l).mean_units(), mean));
         }
     }
     assert!(errs.len() >= 30);

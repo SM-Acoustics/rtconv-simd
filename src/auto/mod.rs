@@ -124,8 +124,8 @@ use crate::plan::{ClearancePolicy, OPTIMIZER_BLOCK_SIZES};
 
 mod select;
 pub use select::{
-    AutoHints, AutoObjective, Cost, DEFAULT_CALLBACK_LEN, EngineCosts, MAX_CALLBACK_LEN,
-    Provenance, SelectionProfile,
+    AutoHints, AutoObjective, COST_SCALE, Cost, DEFAULT_CALLBACK_LEN, EngineCosts, KernelCosts,
+    MAX_CALLBACK_LEN, Provenance, SelectionProfile,
 };
 
 // ------------------------------------------------------------------------------------------
@@ -1018,7 +1018,7 @@ impl<'a> AutoConvolver<'a> {
             }
             AutoEngine::NonUniform => {
                 let fft = SimdFixedFftBackend::new(backend);
-                let model = SelectionProfile::for_target_f32().kernels;
+                let model = select::planner_model_f32();
                 let (plan, _) = optimize_in_f32_scratch(
                     taps,
                     hints.callback(),
