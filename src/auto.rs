@@ -30,7 +30,12 @@
 //! the Q1.31 engines for 24/32-bit audio: `FixedQ31DirectConvolver` up to
 //! [`Q31_DIRECT_MAX_TAPS`] taps (FIR Type I folding for symmetric linear-phase filters, except on
 //! `riscv32` where it is slower),
-//! otherwise `FixedQ31NonUniformConvolver` planned by the same integer planner. Same zero
+//! otherwise `FixedQ31NonUniformConvolver` planned by the same integer planner. The opt-in
+//! feature `approx-q31-direct` makes the direct path run the approximate, **not bit-exact**
+//! `FixedQ31ApproxDirectConvolver` for the filters it accepts (odd length, exactly
+//! even-symmetric, sum of magnitudes below about 4.0); [`AutoConvolver::info`] then reports
+//! [`AutoEngine::FixedQ31ApproxDirect`]. Every other filter, and every build without the
+//! feature, keeps the exact engines. Same zero
 //! latency, gain headroom and single-workspace model; [`AutoConvolver::process_i32`] is the
 //! native I/O. A Q1.31 workspace needs about twice the bytes of a Q1.15 one
 //! ([`workspace_len_q31`]); targets that cannot afford it opt into the compact Q1.15 profile
@@ -174,6 +179,11 @@ pub enum AutoEngine {
     /// Q1.31 direct FIR (`FixedQ31DirectConvolver`, FIR Type I folding when symmetric, except on
     /// `riscv32`).
     FixedQ31Direct,
+    /// Q1.31 **approximate** direct FIR (`FixedQ31ApproxDirectConvolver`, not bit-exact): only
+    /// ever chosen with the `approx-q31-direct` feature, for filters of up to
+    /// [`Q31_DIRECT_MAX_TAPS`] taps that it accepts (odd length, exactly even-symmetric, sum of
+    /// magnitudes below about 4.0). Every other filter keeps the exact engines.
+    FixedQ31ApproxDirect,
     /// Q1.31 zero-latency cost-optimized non-uniform convolver (`FixedQ31NonUniformConvolver`).
     FixedQ31NonUniform,
 }
@@ -468,7 +478,11 @@ pub const fn workspace_len_q15(max_taps: usize) -> usize {
 /// `docs/ESP32C6-DEVICE-RUN-2.md` (#24).
 pub const Q31_DIRECT_MAX_TAPS: usize = 256;
 
-/// Selects the Q1.31 engine for `taps` coefficients.
+/// Selects the Q1.31 engine for `taps` coefficients, by length only.
+///
+/// With the `approx-q31-direct` feature, `AutoConvolver` may still replace
+/// [`AutoEngine::FixedQ31Direct`] by [`AutoEngine::FixedQ31ApproxDirect`] when the filter taps
+/// qualify; that depends on the tap values, so read it from [`AutoConvolver::info`].
 pub const fn select_q31(taps: usize) -> AutoEngine {
     if taps <= Q31_DIRECT_MAX_TAPS {
         AutoEngine::FixedQ31Direct
@@ -477,11 +491,28 @@ pub const fn select_q31(taps: usize) -> AutoEngine {
     }
 }
 
+/// Workspace (`i32` words) of the Q1.31 direct path for `taps` taps: `3 * taps` for the exact
+/// engine, and with `approx-q31-direct` at least what the approximate engine needs.
+const fn direct_len_q31(taps: usize) -> usize {
+    #[cfg(feature = "approx-q31-direct")]
+    {
+        max(
+            3 * taps,
+            crate::fixed::FixedQ31ApproxDirectConvolver::workspace_len(taps),
+        )
+    }
+    #[cfg(not(feature = "approx-q31-direct"))]
+    {
+        3 * taps
+    }
+}
+
 /// Engine workspace (`i32` words) required by [`select_q31`]`(taps)`: exact (`3 * taps`) for the
-/// direct engine, upper bound (engine + in-place planner scratch) for the non-uniform engine.
+/// direct engine (more with `approx-q31-direct`, whose engine needs its own history), upper
+/// bound (engine + in-place planner scratch) for the non-uniform engine.
 pub const fn engine_len_q31(taps: usize) -> usize {
     if taps <= Q31_DIRECT_MAX_TAPS {
-        3 * taps
+        direct_len_q31(taps)
     } else {
         nupc_upper_bound_fixed(taps)
     }
@@ -498,7 +529,7 @@ pub const fn workspace_len_q31(max_taps: usize) -> usize {
     } else {
         Q31_DIRECT_MAX_TAPS
     };
-    max(engine_len_q31(max_taps), 3 * direct) + max_taps
+    max(engine_len_q31(max_taps), direct_len_q31(direct)) + max_taps
 }
 
 /// Workspace elements ([`NativeElem`]) for one channel of up to `max_taps` taps on the
@@ -748,6 +779,8 @@ enum Engine<'a> {
     FixedNonUniform(FixedQ15NonUniformConvolver<'a>),
     #[cfg(rtconv_q31)]
     Q31Direct(crate::fixed::FixedQ31DirectConvolver<'a>),
+    #[cfg(feature = "approx-q31-direct")]
+    Q31ApproxDirect(crate::fixed::FixedQ31ApproxDirectConvolver<'a>),
     #[cfg(rtconv_q31)]
     Q31NonUniform(crate::fixed::FixedQ31NonUniformConvolver<'a>),
 }
@@ -967,7 +1000,8 @@ impl<'a> AutoConvolver<'a> {
 
     /// Prepares the **Q1.31** domain from `taps` Q1.31 taps (`tap(i) / 2^31`, already scaled
     /// by `2^-gain_shift`; the output is multiplied back by `2^gain_shift` with saturation).
-    /// Direct FIR (with FIR Type I folding when symmetric, except on `riscv32`) up to
+    /// Direct FIR (with FIR Type I folding when symmetric, except on `riscv32`; the approximate
+    /// engine instead, for the filters it accepts, with the `approx-q31-direct` feature) up to
     /// [`Q31_DIRECT_MAX_TAPS`],
     /// otherwise the integer-planned `FixedQ31NonUniformConvolver`
     /// (`workspace.len() >= engine_len_q31(taps)`).
@@ -985,7 +1019,26 @@ impl<'a> AutoConvolver<'a> {
             return Err(ConvError::EmptyIr);
         }
         let engine_kind = select_q31(taps);
+        // Opt-in: the approximate engine replaces the exact direct one only for filters it
+        // accepts; everything else (and every build without the feature) stays exact.
+        #[cfg(feature = "approx-q31-direct")]
+        let engine_kind = if engine_kind == AutoEngine::FixedQ31Direct
+            && crate::fixed::FixedQ31ApproxDirectConvolver::check_filter(taps, &tap).is_ok()
+        {
+            AutoEngine::FixedQ31ApproxDirect
+        } else {
+            engine_kind
+        };
         let engine = match engine_kind {
+            #[cfg(feature = "approx-q31-direct")]
+            AutoEngine::FixedQ31ApproxDirect => {
+                Engine::Q31ApproxDirect(crate::fixed::FixedQ31ApproxDirectConvolver::prepare_with(
+                    taps,
+                    tap,
+                    crate::fixed::FixedQ31ApproxDirectConfig { max_ir_len: taps },
+                    workspace,
+                )?)
+            }
             AutoEngine::FixedQ31Direct => Engine::Q31Direct(FixedQ31DirectConvolver::prepare_with(
                 taps,
                 tap,
@@ -1060,6 +1113,8 @@ impl<'a> AutoConvolver<'a> {
             Engine::FixedNonUniform(c) => c.saturation_count(),
             #[cfg(rtconv_q31)]
             Engine::Q31Direct(c) => c.saturation_count(),
+            #[cfg(feature = "approx-q31-direct")]
+            Engine::Q31ApproxDirect(c) => c.saturation_count(),
             #[cfg(rtconv_q31)]
             Engine::Q31NonUniform(c) => c.saturation_count(),
             #[cfg(not(rtconv_no_fpu))]
@@ -1081,6 +1136,8 @@ impl<'a> AutoConvolver<'a> {
             Engine::FixedNonUniform(c) => c.reset(),
             #[cfg(rtconv_q31)]
             Engine::Q31Direct(c) => c.reset(),
+            #[cfg(feature = "approx-q31-direct")]
+            Engine::Q31ApproxDirect(c) => c.reset(),
             #[cfg(rtconv_q31)]
             Engine::Q31NonUniform(c) => c.reset(),
         }
@@ -1124,6 +1181,10 @@ impl<'a> AutoConvolver<'a> {
     #[cfg(rtconv_q31)]
     #[inline]
     fn is_q31(&self) -> bool {
+        #[cfg(feature = "approx-q31-direct")]
+        if matches!(self.engine, Engine::Q31ApproxDirect(_)) {
+            return true;
+        }
         matches!(self.engine, Engine::Q31Direct(_) | Engine::Q31NonUniform(_))
     }
 
@@ -1348,6 +1409,8 @@ impl<'a> AutoConvolver<'a> {
     fn process_q31_engine(&mut self, input: &[i32], output: &mut [i32]) -> Result<(), ConvError> {
         match &mut self.engine {
             Engine::Q31Direct(c) => c.process_block(input, output)?,
+            #[cfg(feature = "approx-q31-direct")]
+            Engine::Q31ApproxDirect(c) => c.process_block(input, output)?,
             Engine::Q31NonUniform(c) => c.process_block(input, output)?,
             _ => return Err(ConvError::InvalidStateTransition),
         }
