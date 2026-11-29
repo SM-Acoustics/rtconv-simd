@@ -28,7 +28,8 @@
 //! ## Q1.31 domain (native without an FPU; feature `fixed-q31` or `native-q31` elsewhere)
 //! An `i32` workspace (`NativeElem = i32` on FPU-less targets and under `native-q31`) selects
 //! the Q1.31 engines for 24/32-bit audio: `FixedQ31DirectConvolver` up to
-//! [`Q31_DIRECT_MAX_TAPS`] taps (FIR Type I folding for symmetric linear-phase filters),
+//! [`Q31_DIRECT_MAX_TAPS`] taps (FIR Type I folding for symmetric linear-phase filters, except on
+//! `riscv32` where it is slower),
 //! otherwise `FixedQ31NonUniformConvolver` planned by the same integer planner. Same zero
 //! latency, gain headroom and single-workspace model; [`AutoConvolver::process_i32`] is the
 //! native I/O. A Q1.31 workspace needs about twice the bytes of a Q1.15 one
@@ -170,7 +171,8 @@ pub enum AutoEngine {
     /// Q1.15/BFP zero-latency cost-optimized non-uniform convolver
     /// ([`FixedQ15NonUniformConvolver`]).
     FixedNonUniform,
-    /// Q1.31 direct FIR (`FixedQ31DirectConvolver`, FIR Type I folding when symmetric).
+    /// Q1.31 direct FIR (`FixedQ31DirectConvolver`, FIR Type I folding when symmetric, except on
+    /// `riscv32`).
     FixedQ31Direct,
     /// Q1.31 zero-latency cost-optimized non-uniform convolver (`FixedQ31NonUniformConvolver`).
     FixedQ31NonUniform,
@@ -460,8 +462,10 @@ pub const fn workspace_len_q15(max_taps: usize) -> usize {
 
 /// Longest IR handled by the Q1.31 direct engine before switching to the non-uniform engine.
 ///
-/// Covers the 255-tap linear-phase crossover case (128 MACs/sample with FIR Type I folding);
-/// heuristic, not yet calibrated by on-device cycle measurements (#24).
+/// Covers the 255-tap linear-phase crossover case (128 MACs/sample with FIR Type I folding,
+/// 255 on `riscv32` where folding is slower). Heuristic; on the ESP32-C6 the unfolded 255-tap
+/// engine costs about 173k cycles per 64-sample block (81 % of the 48 kHz budget), see
+/// `docs/ESP32C6-DEVICE-RUN-2.md` (#24).
 pub const Q31_DIRECT_MAX_TAPS: usize = 256;
 
 /// Selects the Q1.31 engine for `taps` coefficients.
@@ -963,7 +967,8 @@ impl<'a> AutoConvolver<'a> {
 
     /// Prepares the **Q1.31** domain from `taps` Q1.31 taps (`tap(i) / 2^31`, already scaled
     /// by `2^-gain_shift`; the output is multiplied back by `2^gain_shift` with saturation).
-    /// Direct FIR (with FIR Type I folding when symmetric) up to [`Q31_DIRECT_MAX_TAPS`],
+    /// Direct FIR (with FIR Type I folding when symmetric, except on `riscv32`) up to
+    /// [`Q31_DIRECT_MAX_TAPS`],
     /// otherwise the integer-planned `FixedQ31NonUniformConvolver`
     /// (`workspace.len() >= engine_len_q31(taps)`).
     #[cfg(rtconv_q31)]
