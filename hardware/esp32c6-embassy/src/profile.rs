@@ -13,8 +13,9 @@ use core::cell::Cell;
 use esp_hal::time::Instant;
 use esp_println::println;
 use rtconv_simd::{
-    ConvError, FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31PartitionedConfig,
-    FixedQ31PartitionedConvolver, preset_esp32_c6_q15,
+    ConvError, FixedQ31ApproxDirectConfig, FixedQ31ApproxDirectConvolver, FixedQ31DirectConfig,
+    FixedQ31DirectConvolver, FixedQ31PartitionedConfig, FixedQ31PartitionedConvolver,
+    preset_esp32_c6_q15,
 };
 
 use crate::cycles;
@@ -142,6 +143,96 @@ fn direct_stage(ws32: &mut [i32]) {
     }
 }
 
+/// The opt-in approximate engine: pinned hash, cycles over `TIMING_RUNS` runs and its error
+/// against the exact engine measured on the device. Returns the number of failed checks.
+fn approx_stage(ws32: &mut [i32]) -> u32 {
+    let mut failures = 0;
+    for run in 1..=TIMING_RUNS {
+        let clk = CycleClock::new();
+        match scenarios::run_approx(&clk, ws32) {
+            Ok(o) => {
+                let same = o.hash == scenarios::EXPECTED_APPROX && o.saturations == 0;
+                failures += u32::from(!same);
+                println!(
+                    "RTCONV|APPROX|run={run} hash_equals_host={} max_cycles={} mean_cycles={}",
+                    if same { "yes" } else { "NO" },
+                    o.max_us,
+                    o.total_us / BLOCKS as u64
+                );
+            }
+            Err(e) => {
+                failures += 1;
+                println!("RTCONV|APPROX|run={run} error={e:?}");
+            }
+        }
+    }
+    failures + approx_error(ws32)
+}
+
+/// Error of the approximate engine against the exact one on the same noise (device-side).
+fn approx_error(ws32: &mut [i32]) -> u32 {
+    let (ir, rest) = ws32.split_at_mut(scenarios::XOVER_TAPS);
+    for (k, h) in ir.iter_mut().enumerate() {
+        *h = scenarios::type1_tap(k);
+    }
+    let ir: &[i32] = ir;
+    let (we, wa) = rest.split_at_mut(3 * scenarios::XOVER_TAPS);
+    let exact_cfg = FixedQ31DirectConfig {
+        max_ir_len: scenarios::XOVER_TAPS,
+    };
+    let approx_cfg = FixedQ31ApproxDirectConfig {
+        max_ir_len: scenarios::XOVER_TAPS,
+    };
+    let (Ok(mut ex), Ok(mut ap)) = (
+        FixedQ31DirectConvolver::prepare_unfolded(ir, exact_cfg, we),
+        FixedQ31ApproxDirectConvolver::prepare(ir, approx_cfg, wa),
+    ) else {
+        println!("RTCONV|APPROX|error vs exact: prepare failed");
+        return 1;
+    };
+    let bound = ap.capabilities().error_bound_lsb as i64;
+    let mut noise = Noise::new(0x0A99_0001);
+    let (mut x, mut ye, mut ya) = ([0i32; BLOCK], [0i32; BLOCK], [0i32; BLOCK]);
+    let (mut max, mut sum, mut n) = (0i64, 0i64, 0i64);
+    for _ in 0..BLOCKS {
+        for v in &mut x {
+            *v = noise.next_q31();
+        }
+        if ex.process_block(&x, &mut ye).is_err() || ap.process_block(&x, &mut ya).is_err() {
+            println!("RTCONV|APPROX|error vs exact: processing failed");
+            return 1;
+        }
+        for (&a, &e) in ya.iter().zip(&ye) {
+            let d = i64::from(a) - i64::from(e);
+            max = max.max(d.abs());
+            sum += d;
+            n += 1;
+        }
+    }
+    let ok = max <= bound && ap.saturation_count() == 0;
+    println!(
+        "RTCONV|APPROX|error vs exact: max_lsb={max} mean_lsb_x100={} bound_lsb={bound} samples={n} within={}",
+        sum * 100 / n,
+        if ok { "yes" } else { "NO" }
+    );
+    u32::from(!ok)
+}
+
+/// Cost of the approximate engine per length, comparable with `direct_stage`.
+fn approx_direct_stage(ws32: &mut [i32]) {
+    for taps in [33usize, 65, 129, 255] {
+        let (ir, ws) = ws32.split_at_mut(taps);
+        for (k, h) in ir.iter_mut().enumerate() {
+            *h = ((k.min(taps - 1 - k) as i32) + 1) << 17;
+        }
+        let cfg = FixedQ31ApproxDirectConfig { max_ir_len: taps };
+        let r = FixedQ31ApproxDirectConvolver::prepare(ir, cfg, ws)
+            .ok()
+            .and_then(|mut c| bench(BLOCK, BLOCKS, |x, y| c.process_block(x, y)));
+        direct_line("approx", taps, r);
+    }
+}
+
 /// Uniform FDL: cycles per `process_block(B)` for several `(B, P)`.
 fn fdl_stage(ws32: &mut [i32]) {
     const CASES: [(usize, usize); 14] = [
@@ -215,8 +306,9 @@ fn plan_lines() {
     }
 }
 
-/// Runs the whole profile; the shared workspaces are reused as scratch.
-pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) {
+/// Runs the whole profile; the shared workspaces are reused as scratch. Returns the number of
+/// failed checks (counted as errors in the summary).
+pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) -> u32 {
     let khz = clock_check();
     if let Some(khz) = khz {
         println!(
@@ -225,7 +317,7 @@ pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) {
             crate::BLOCK_BUDGET_NS * khz / 1_000_000
         );
     } else {
-        return;
+        return 1;
     }
     for (&s, &want) in scenarios::SCENARIOS.iter().zip(&EXPECTED) {
         for run in 1..=TIMING_RUNS {
@@ -248,5 +340,8 @@ pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) {
     }
     plan_lines();
     direct_stage(ws32);
+    let failures = approx_stage(ws32);
+    approx_direct_stage(ws32);
     fdl_stage(ws32);
+    failures
 }

@@ -59,3 +59,14 @@ fn shared_workspaces_fit_every_scenario_and_stay_in_sram_budget() {
     let bytes = 4 * WS_I32_WORDS + 2 * WS_I16_WORDS + wav_bytes(scenarios::LONG_TAPS);
     assert!(bytes < 256 * 1024, "{bytes} B of static workspaces");
 }
+
+#[test]
+fn approximate_crossover_hash_is_pinned_and_differs_from_the_exact_one() {
+    let mut ws32 = vec![0i32; WS_I32_WORDS];
+    let o = scenarios::run_approx(&NoClock, &mut ws32).unwrap();
+    println!("approx crossover hash 0x{:016x}", o.hash);
+    assert_eq!(o.saturations, 0);
+    assert_eq!(o.hash, scenarios::EXPECTED_APPROX, "approx hash changed");
+    // The engine is opt-in and approximate: it must not silently equal the exact output.
+    assert_ne!(o.hash, EXPECTED[2]);
+}
