@@ -194,10 +194,10 @@ fn host_profile_predicts_the_measured_hybrid_means() {
     let rows = host_rows();
     let mut errs = Vec::new();
     for ((e, taps, l), &(mean, _)) in &rows {
-        if let Some(b) = e.strip_prefix("Hybrid(").and_then(|r| r.strip_suffix(')')) {
-            if let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true) {
-                errs.push(rel_err(c.mean, mean));
-            }
+        if let Some(b) = e.strip_prefix("Hybrid(").and_then(|r| r.strip_suffix(')'))
+            && let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true)
+        {
+            errs.push(rel_err(c.mean, mean));
         }
     }
     assert!(errs.len() > 300);

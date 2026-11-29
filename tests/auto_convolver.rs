@@ -3,10 +3,12 @@
 //! the `f32` and the Q1.15 domain, mono and stereo, with `f32` and `i16` I/O.
 #![cfg(feature = "auto")]
 
+#[cfg(not(rtconv_no_fpu))]
+use rtconv_simd::auto::engine_len_f32_with;
 use rtconv_simd::auto::{
     AutoConvolver, AutoEngine, AutoHints, AutoObjective, AutoStereoConvolver, NumericDomain,
-    engine_len_f32, engine_len_f32_with, engine_len_q15, select_f32, select_f32_with, select_q15,
-    workspace_len_f32, workspace_len_q15,
+    engine_len_f32, engine_len_q15, select_f32, select_f32_with, select_q15, workspace_len_f32,
+    workspace_len_q15,
 };
 use rtconv_simd::fixed::{FixedQ15DirectConfig, FixedQ15DirectConvolver};
 use rtconv_simd::{
