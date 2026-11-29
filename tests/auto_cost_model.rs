@@ -1,0 +1,409 @@
+//! The cost model of the automatic layer against the measurements it was fitted to (issues #30
+//! and #24). Nothing is timed here: the recorded rows of the repository are parsed and compared
+//! with the predictions of the `SelectionProfile` of the same target, so the test is
+//! deterministic and fails when a profile constant or the selection logic drifts away from the
+//! evidence.
+//!
+//! - ESP32-C6, Q1.31, cycles per callback: `hardware/esp32c6-embassy/measurements/
+//!   2026-11-29-run6-sweep-lens` (`DEVICE_VERIFIED`).
+//! - ESP32-P4 (rev v1.3, 360 MHz), `f32`, cycles per callback:
+//!   `hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep` (`DEVICE_VERIFIED`).
+//! - x86-64 SSE2, nanoseconds per callback: `docs/measurements/auto_selection_ryzen2300u_sse2.csv`
+//!   (`HOST_ONLY`, AMD Ryzen 3 PRO 2300U under WSL2).
+#![cfg(feature = "auto")]
+
+use rtconv_simd::auto::{AutoEngine, AutoHints, AutoObjective, SelectionProfile};
+use std::collections::HashMap;
+
+const DEVICE_REPORT: &str =
+    include_str!("../hardware/esp32c6-embassy/measurements/2026-11-29-run6-sweep-lens/report.txt");
+const P4_REPORT: &str =
+    include_str!("../hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep/report.txt");
+const HOST_CSV: &str = include_str!("../docs/measurements/auto_selection_ryzen2300u_sse2.csv");
+
+/// `(candidate, taps, callback) -> (mean, worst)` in the unit of the source.
+type Measured = HashMap<(String, usize, usize), (f64, f64)>;
+
+fn device_rows() -> Measured {
+    parse_report(DEVICE_REPORT)
+}
+
+/// Rows of a firmware report: `RTCONV|SWEEP|engine=<e> taps=<n> block=<L> mean_cycles=<..>
+/// max_cycles=<..>`.
+fn parse_report(report: &str) -> Measured {
+    let mut m = Measured::new();
+    for line in report.lines() {
+        if !line.contains("RTCONV|SWEEP|engine=") || line.contains("error") {
+            continue;
+        }
+        let field = |name: &str| -> Option<&str> {
+            line.split_whitespace()
+                .find_map(|w| w.strip_prefix(&format!("{name}=")))
+        };
+        let (Some(e), Some(t), Some(l), Some(mean), Some(max)) = (
+            field("RTCONV|SWEEP|engine").or_else(|| {
+                line.split("engine=")
+                    .nth(1)
+                    .and_then(|r| r.split_whitespace().next())
+            }),
+            field("taps"),
+            field("block"),
+            field("mean_cycles"),
+            field("max_cycles"),
+        ) else {
+            continue;
+        };
+        m.insert(
+            (e.to_string(), t.parse().unwrap(), l.parse().unwrap()),
+            (mean.parse().unwrap(), max.parse().unwrap()),
+        );
+    }
+    m
+}
+
+/// Host rows in nanoseconds: (tmean, p99).
+fn host_rows() -> Measured {
+    let mut m = Measured::new();
+    for line in HOST_CSV.lines() {
+        if line.starts_with('#') || line.starts_with("taps,") || line.trim().is_empty() {
+            continue;
+        }
+        let f: Vec<&str> = line.split(',').collect();
+        let (taps, l): (usize, usize) = (f[0].parse().unwrap(), f[1].parse().unwrap());
+        let (mean, p99): (f64, f64) = (f[3].parse().unwrap(), f[5].parse().unwrap());
+        m.insert((f[2].to_string(), taps, l), (mean * 1e3, p99 * 1e3));
+    }
+    m
+}
+
+fn rel_err(pred: f64, meas: f64) -> f64 {
+    pred / meas - 1.0
+}
+
+#[test]
+fn the_recorded_rows_parse() {
+    let d = device_rows();
+    assert!(d.len() > 100, "device rows: {}", d.len());
+    assert!(d.contains_key(&("hybrid_64".to_string(), 1024, 64)));
+    let h = host_rows();
+    assert!(h.len() > 400, "host rows: {}", h.len());
+    assert!(h.contains_key(&("Hybrid(128)".to_string(), 8192, 64)));
+}
+
+// ------------------------------------------------------------------------------------------
+// ESP32-C6, Q1.31
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn c6_profile_predicts_the_measured_means() {
+    let p = SelectionProfile::ESP32_C6_Q31;
+    let rows = device_rows();
+    let (mut errs, mut worst_errs) = (Vec::new(), Vec::new());
+    for ((e, taps, l), &(mean, max)) in &rows {
+        let cost = if e == "direct" {
+            p.direct(*taps, *l)
+        } else if let Some(b) = e.strip_prefix("hybrid_") {
+            let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, false) else {
+                continue;
+            };
+            worst_errs.push(rel_err(c.worst_units(), max));
+            c
+        } else {
+            continue; // NUPC rows are checked against the templates below
+        };
+        errs.push((rel_err(cost.mean_units(), mean), e.clone(), *taps, *l));
+    }
+    assert!(errs.len() > 90);
+    let mean_abs = errs.iter().map(|x| x.0.abs()).sum::<f64>() / errs.len() as f64;
+    let max_abs = errs.iter().map(|x| x.0.abs()).fold(0.0, f64::max);
+    eprintln!(
+        "c6 means: {} rows, mean |error| {mean_abs:.3}, max |error| {max_abs:.3}",
+        errs.len()
+    );
+    assert!(mean_abs <= 0.08, "mean |error| {mean_abs:.3}");
+    assert!(max_abs <= 0.25, "max |error| {max_abs:.3}: {errs:?}");
+    // The burst structure of the worst callback is predicted too (the measured worst call also
+    // holds the first, cold-cache one, so the prediction may sit below it).
+    let worst_mean_abs = worst_errs.iter().map(|e| e.abs()).sum::<f64>() / worst_errs.len() as f64;
+    assert!(
+        worst_mean_abs <= 0.15,
+        "worst mean |error| {worst_mean_abs:.3}"
+    );
+}
+
+#[test]
+fn c6_profile_nupc_means_within_a_quarter() {
+    let p = SelectionProfile::ESP32_C6_Q31;
+    let rows = device_rows();
+    let mut n = 0;
+    for ((e, taps, l), &(mean, _)) in &rows {
+        if e != "nupc_preset" {
+            continue;
+        }
+        let Some(c) = p.nupc(*taps, *l) else { continue };
+        n += 1;
+        let err = rel_err(c.mean_units(), mean);
+        assert!(err.abs() <= 0.30, "nupc taps={taps} L={l}: error {err:.3}");
+    }
+    assert!(n >= 10, "only {n} NUPC rows were comparable");
+}
+
+/// The engine the C6 profile picks has a measured worst callback within 15 % of the best
+/// measured candidate (10 % at nine points in ten), over every filter length and callback of the
+/// device sweep.
+#[test]
+fn c6_selection_is_within_the_regret_bound_of_the_measured_best() {
+    let p = SelectionProfile::ESP32_C6_Q31;
+    let rows = device_rows();
+    let mut keys: Vec<(usize, usize)> = rows.keys().map(|(_, t, l)| (*t, *l)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let (mut regrets, mut skipped) = (Vec::new(), 0);
+    for (taps, l) in keys {
+        let hints = AutoHints::DEFAULT.with_callback_len(l);
+        let name = match p.select_q31(taps, &hints) {
+            AutoEngine::FixedQ31Direct => "direct".to_string(),
+            AutoEngine::FixedQ31Hybrid { block_size } => format!("hybrid_{block_size}"),
+            AutoEngine::FixedQ31NonUniform => "nupc_preset".to_string(),
+            other => panic!("unexpected {other:?}"),
+        };
+        let measured: Vec<(&String, f64)> = rows
+            .iter()
+            .filter(|((e, t, ll), _)| *t == taps && *ll == l && e != "auto")
+            .map(|((e, ..), v)| (e, v.1))
+            .collect();
+        let Some(chosen) = measured.iter().find(|(e, _)| **e == name).map(|x| x.1) else {
+            skipped += 1;
+            continue;
+        };
+        let best = measured.iter().map(|x| x.1).fold(f64::INFINITY, f64::min);
+        regrets.push((chosen / best, taps, l, name));
+    }
+    assert!(
+        regrets.len() >= 20 && skipped <= 2,
+        "{} compared, {skipped} skipped",
+        regrets.len()
+    );
+    let within10 = regrets.iter().filter(|r| r.0 <= 1.10).count() as f64 / regrets.len() as f64;
+    let max = regrets.iter().map(|r| r.0).fold(0.0, f64::max);
+    eprintln!(
+        "c6 worst objective: {} points, within 10 %: {within10:.3}, max regret {max:.3}",
+        regrets.len()
+    );
+    assert!(max <= 1.15, "max regret {max:.3}: {regrets:?}");
+    assert!(within10 >= 0.9, "within 10 %: {within10:.2}: {regrets:?}");
+}
+
+// ------------------------------------------------------------------------------------------
+// Host, x86-64 SSE2
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn host_profile_predicts_the_measured_hybrid_means() {
+    let p = SelectionProfile::X86_SSE2;
+    let rows = host_rows();
+    let mut errs = Vec::new();
+    for ((e, taps, l), &(mean, _)) in &rows {
+        if let Some(b) = e.strip_prefix("Hybrid(").and_then(|r| r.strip_suffix(')'))
+            && let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true)
+        {
+            errs.push(rel_err(c.mean_units(), mean));
+        }
+    }
+    assert!(errs.len() > 300);
+    let mean_abs = errs.iter().map(|e| e.abs()).sum::<f64>() / errs.len() as f64;
+    let within = errs.iter().filter(|e| e.abs() <= 0.25).count() as f64 / errs.len() as f64;
+    eprintln!(
+        "host hybrid means: {} rows, mean |error| {mean_abs:.3}, within 25 %: {within:.3}",
+        errs.len()
+    );
+    assert!(mean_abs <= 0.10, "mean |error| {mean_abs:.3}");
+    assert!(within >= 0.97, "within 25 %: {within:.3}");
+}
+
+#[test]
+fn host_profile_predicts_the_measured_direct_means() {
+    let p = SelectionProfile::X86_SSE2;
+    let rows = host_rows();
+    let mut errs = Vec::new();
+    for ((e, taps, l), &(mean, _)) in &rows {
+        if e == "Direct" && *taps >= 32 {
+            errs.push(rel_err(p.direct(*taps, *l).mean_units(), mean));
+        }
+    }
+    assert!(errs.len() >= 30);
+    let max_abs = errs.iter().map(|e| e.abs()).fold(0.0, f64::max);
+    assert!(max_abs <= 0.25, "max |error| {max_abs:.3}");
+}
+
+/// Measured value of `engine` at a grid point: the non-uniform candidate is the better of the
+/// bench's optimizer plan and the plan `AutoConvolver` itself built, when it did.
+fn host_value(
+    rows: &Measured,
+    engine: &AutoEngine,
+    taps: usize,
+    l: usize,
+    worst: bool,
+) -> Option<f64> {
+    let pick = |name: &str| {
+        rows.get(&(name.to_string(), taps, l))
+            .map(|v| if worst { v.1 } else { v.0 })
+    };
+    match engine {
+        AutoEngine::Direct => pick("Direct"),
+        AutoEngine::Hybrid { block_size } => pick(&format!("Hybrid({block_size})")),
+        AutoEngine::NonUniform => match (pick("NonUniform"), pick("auto:NonUniform")) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        },
+        _ => None,
+    }
+}
+
+fn host_regrets(objective: AutoObjective) -> Vec<(f64, usize, usize, AutoEngine)> {
+    let p = SelectionProfile::X86_SSE2;
+    let rows = host_rows();
+    let worst = objective == AutoObjective::WorstCallback;
+    let mut keys: Vec<(usize, usize)> = rows.keys().map(|(_, t, l)| (*t, *l)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let mut out = Vec::new();
+    for (taps, l) in keys {
+        if taps < 32 {
+            continue;
+        }
+        let hints = AutoHints::DEFAULT
+            .with_callback_len(l)
+            .with_objective(objective);
+        let chosen = p.select_f32(taps, &hints);
+        let Some(c) = host_value(&rows, &chosen, taps, l, worst) else {
+            continue;
+        };
+        let mut best = f64::INFINITY;
+        let candidates = std::iter::once(AutoEngine::Direct)
+            .chain([32usize, 64, 128, 256, 512, 1024].map(|b| AutoEngine::Hybrid { block_size: b }))
+            .chain(std::iter::once(AutoEngine::NonUniform));
+        for cand in candidates {
+            if let Some(v) = host_value(&rows, &cand, taps, l, worst) {
+                best = best.min(v);
+            }
+        }
+        out.push((c / best, taps, l, chosen));
+    }
+    out
+}
+
+/// Mean-load objective: the choice has a measured mean within 10 % of the best candidate at 95 %
+/// of the grid points and within 25 % at every one.
+#[test]
+fn host_mean_objective_is_within_the_regret_bound() {
+    let r = host_regrets(AutoObjective::MeanLoad);
+    assert!(r.len() >= 70, "{} points", r.len());
+    let within10 = r.iter().filter(|x| x.0 <= 1.10).count() as f64 / r.len() as f64;
+    let max = r.iter().map(|x| x.0).fold(0.0, f64::max);
+    eprintln!(
+        "host mean objective: {} points, within 10 %: {within10:.3}, max regret {max:.3}",
+        r.len()
+    );
+    assert!(within10 >= 0.95, "within 10 %: {within10:.3}: {r:?}");
+    assert!(max <= 1.25, "max regret {max:.3}: {r:?}");
+}
+
+/// Worst-callback objective, judged on the measured p99. The p99 of a single candidate on a shared
+/// virtual machine is noisy (one hybrid block can sit two to three times above its neighbours with
+/// no structural cause), so the bound is looser than for the mean: the median regret is 1 and
+/// four points in five are within 10 %.
+#[test]
+fn host_worst_objective_is_within_the_regret_bound() {
+    let r = host_regrets(AutoObjective::WorstCallback);
+    assert!(r.len() >= 70, "{} points", r.len());
+    let mut sorted: Vec<f64> = r.iter().map(|x| x.0).collect();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    let within10 = r.iter().filter(|x| x.0 <= 1.10).count() as f64 / r.len() as f64;
+    eprintln!(
+        "host worst objective: {} points, median regret {median:.3}, within 10 %: {within10:.3}",
+        r.len()
+    );
+    assert!(median <= 1.01, "median regret {median:.3}");
+    assert!(within10 >= 0.80, "within 10 %: {within10:.3}: {r:?}");
+}
+
+// ------------------------------------------------------------------------------------------
+// ESP32-P4, f32
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn p4_profile_predicts_the_measured_means() {
+    let p = SelectionProfile::ESP32_P4_F32;
+    let rows = parse_report(P4_REPORT);
+    assert!(rows.len() > 150, "p4 rows: {}", rows.len());
+    let mut errs = Vec::new();
+    for ((e, taps, l), &(mean, _)) in &rows {
+        let cost = if e == "direct" {
+            p.direct(*taps, *l)
+        } else if let Some(b) = e.strip_prefix("hybrid_") {
+            let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true) else {
+                continue;
+            };
+            c
+        } else {
+            continue;
+        };
+        errs.push((rel_err(cost.mean_units(), mean), e.clone(), *taps, *l));
+    }
+    let mean_abs = errs.iter().map(|x| x.0.abs()).sum::<f64>() / errs.len() as f64;
+    let max_abs = errs.iter().map(|x| x.0.abs()).fold(0.0, f64::max);
+    eprintln!(
+        "p4 means: {} rows, mean |error| {mean_abs:.3}, max |error| {max_abs:.3}",
+        errs.len()
+    );
+    assert!(mean_abs <= 0.05, "mean |error| {mean_abs:.3}");
+    assert!(max_abs <= 0.25, "max |error| {max_abs:.3}: {errs:?}");
+}
+
+/// The engine the P4 profile picks has a measured mean within 10 % of the best measured candidate
+/// at every point, and a measured worst call within 15 % from 512 taps on (below that the first,
+/// cold call of a run dominates the maximum).
+#[test]
+fn p4_selection_is_within_the_regret_bound_of_the_measured_best() {
+    let p = SelectionProfile::ESP32_P4_F32;
+    let rows = parse_report(P4_REPORT);
+    let mut keys: Vec<(usize, usize)> = rows.keys().map(|(_, t, l)| (*t, *l)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let (mut mean_regret, mut worst_regret) = (Vec::new(), Vec::new());
+    for (taps, l) in keys {
+        let hints = AutoHints::DEFAULT.with_callback_len(l);
+        let name = match p.select_f32(taps, &hints) {
+            AutoEngine::Direct => "direct".to_string(),
+            AutoEngine::Hybrid { block_size } => format!("hybrid_{block_size}"),
+            AutoEngine::NonUniform => "nupc_preset".to_string(),
+            other => panic!("unexpected {other:?}"),
+        };
+        let measured: Vec<(&String, (f64, f64))> = rows
+            .iter()
+            .filter(|((e, t, ll), _)| *t == taps && *ll == l && e != "auto")
+            .map(|((e, ..), v)| (e, *v))
+            .collect();
+        let Some(chosen) = measured.iter().find(|(e, _)| **e == name).map(|x| x.1) else {
+            continue;
+        };
+        let best_mean = measured.iter().map(|x| x.1.0).fold(f64::INFINITY, f64::min);
+        let best_max = measured.iter().map(|x| x.1.1).fold(f64::INFINITY, f64::min);
+        mean_regret.push((chosen.0 / best_mean, taps, l, name.clone()));
+        if taps >= 512 {
+            worst_regret.push((chosen.1 / best_max, taps, l, name));
+        }
+    }
+    let m = mean_regret.iter().map(|r| r.0).fold(0.0, f64::max);
+    let w = worst_regret.iter().map(|r| r.0).fold(0.0, f64::max);
+    eprintln!(
+        "p4 selection: {} mean points (max regret {m:.3}), {} worst points (max regret {w:.3})",
+        mean_regret.len(),
+        worst_regret.len()
+    );
+    assert!(mean_regret.len() >= 20);
+    assert!(m <= 1.10, "mean regret {m:.3}: {mean_regret:?}");
+    assert!(w <= 1.15, "worst regret {w:.3}: {worst_regret:?}");
+}

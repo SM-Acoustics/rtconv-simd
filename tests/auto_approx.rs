@@ -109,12 +109,19 @@ fn filters_it_does_not_accept_keep_the_exact_engine_bit_for_bit() {
     }
 }
 
+/// Past 256 taps the approximate engine does not apply: the cost model's engines (the hybrid,
+/// then the non-uniform engine) take over, whatever the symmetry of the filter.
 #[test]
-fn long_filters_keep_the_non_uniform_engine() {
+fn long_filters_leave_the_direct_family() {
     let mut rng = Rng(0x10_46);
     let h = type1(&mut rng, 301, 0.9);
     let mut ws = vec![0i32; workspace_len_q31(301)];
     let c = AutoConvolver::prepare_q31_domain(301, |i| h[i], 0, &mut ws).unwrap();
+    assert!(matches!(c.info().engine, AutoEngine::FixedQ31Hybrid { .. }));
+    let long = type1(&mut rng, 8191, 0.9);
+    let hints = rtconv_simd::auto::AutoHints::DEFAULT.with_callback_len(32);
+    let mut ws = vec![0i32; rtconv_simd::auto::workspace_len_q31_with(8191, &hints)];
+    let c = AutoConvolver::prepare_q31_domain_with(8191, |i| long[i], 0, &mut ws, &hints).unwrap();
     assert_eq!(c.info().engine, AutoEngine::FixedQ31NonUniform);
 }
 
