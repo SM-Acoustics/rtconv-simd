@@ -24,6 +24,9 @@ static_cell = "2.1.1"
 # `AutoConvolver` selects the opt-in approximate Q1.31 direct engine for Type I filters, and the
 # firmware checks that dispatch on the device (`RTCONV|AUTOAPPROX|`). Off by default.
 approx-q31-direct = ["rtconv-simd/approx-q31-direct"]
+# Engine x taps cycle sweep for the auto-selection calibration (#24, #30): `RTCONV|SWEEP|` lines.
+# Adds about 30 s to a run and a larger static workspace; off by default.
+sweep = []
 
 [profile.release]
 opt-level = 3
