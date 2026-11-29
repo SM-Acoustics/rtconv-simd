@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+### `approx-q31-direct`: `AutoConvolver` selects the approximate engine (opt-in feature)
+
+- **New Cargo feature `approx-q31-direct`** (implies `auto` and `fixed-q31`; off by default): in the Q1.31 domain `AutoConvolver` runs `FixedQ31ApproxDirectConvolver` instead of the exact direct engine for filters of up to 256 taps that it accepts (odd length, exactly even-symmetric, `‖h‖₁` below about 4.0), through the new `FixedQ31ApproxDirectConvolver::check_filter`. **Not bit-exact**; every other filter and every build without the feature keep the exact engines (checked bit for bit).
+- **New `AutoEngine::FixedQ31ApproxDirect`** reports the choice in `info().engine` (only ever produced with the feature; the variant exists in every build). `select_q31` still answers by length only. `engine_len_q31` / `workspace_len_q31` grow with the feature so one workspace fits either engine; without it they are unchanged.
+- **Feature unification caveat**: enabling the feature anywhere in a dependency graph changes the numerics of every `AutoConvolver` in that build; only applications should enable it.
+- **Stack with the feature on** (device, firmware measuring closures inline the public dispatch): the measured peaks of the `AutoConvolver` paths are 16 B higher (Q1.31 native 496 B, Q1.15 compact 544 B); no library function with a symbol changed its frame, and the default build is identical (all 181 function frames). See `docs/Q31-APPROX-DIRECT.md`.
+- Tests: `tests/auto_approx.rs` (selection, bound, exact fallbacks bit for bit, sizing for every short length, WAV artifact path, saturation, reset) and `tests/auto_default_exact.rs` (default build unchanged); the sizing test of `tests/auto_convolver.rs` states the feature's exact sizing. On the device: firmware feature `approx-q31-direct` and `RTCONV|AUTOAPPROX|` check the production dispatch and its pinned hash. Details: [`docs/Q31-APPROX-DIRECT.md`](docs/Q31-APPROX-DIRECT.md).
+
 ### Opt-in approximate Q1.31 direct engine (`FixedQ31ApproxDirectConvolver`)
 
 - **New, opt-in and not bit-exact**: `FixedQ31ApproxDirectConvolver` for odd-length, even-symmetric (FIR Type I) filters. The input is pre-scaled to Q1.30, each tap pair costs one `mulh` and one 32-bit add (four outputs over two taps per iteration), and the output is **saturated** (counted) instead of wrapping. `FixedQ31DirectConvolver` stays the exact default and `AutoConvolver` never selects the new engine.

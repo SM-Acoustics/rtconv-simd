@@ -39,6 +39,43 @@ let mut lp = FixedQ31ApproxDirectConvolver::prepare(&taps_q31, cfg, &mut ws)?;
 lp.process_block(&input_q31, &mut output_q31)?;
 ```
 
+## Using it from `AutoConvolver`: feature `approx-q31-direct`
+
+With the Cargo feature `approx-q31-direct` (implies `auto` and `fixed-q31`), `AutoConvolver` in
+the Q1.31 domain runs this engine instead of the exact direct engine **when the filter qualifies**:
+at most 256 taps (`Q31_DIRECT_MAX_TAPS`) and accepted by
+`FixedQ31ApproxDirectConvolver::check_filter` (odd length, exactly even-symmetric, `‖h‖₁` below
+about 4.0). The choice depends on the tap values, so read it from `info().engine`
+(`AutoEngine::FixedQ31ApproxDirect`); `select_q31(taps)` keeps answering by length only.
+
+- Filters that do not qualify, filters above 256 taps and every build without the feature keep
+  the exact engines unchanged (`tests/auto_approx.rs` checks the exact output bit for bit;
+  `tests/auto_default_exact.rs` checks the default build).
+- `engine_len_q31` and `workspace_len_q31` grow with the feature so that one workspace fits
+  whichever engine is chosen (the approximate engine keeps its own history).
+- **Feature unification:** Cargo enables a feature for the whole dependency graph, so turning it
+  on anywhere changes the numerics of every `AutoConvolver` in that build. Only an application
+  should enable it, never a library on behalf of its users.
+- On the device the firmware feature `approx-q31-direct` checks the production dispatch:
+  `AutoConvolver::from_bytes` on a 255-tap Type I WAV artifact must report the approximate engine
+  and reproduce the pinned hash (`RTCONV|AUTOAPPROX|`).
+
+### Device check of the production dispatch and its stack cost (`measurements/2026-11-29-run4-auto-approx/`)
+
+Firmware built with the feature: `AutoConvolver::from_bytes` on the 255-tap Type I WAV artifact
+reports `FixedQ31ApproxDirect`, reproduces the pinned hash of the direct engine in all 3 runs and
+takes 62,574 cycles per 64-sample block (the direct engine alone: 62,492).
+
+**Stack with the feature on:** the measured peaks of every `AutoConvolver` path are 16 B higher
+(Q1.31 native `process_i32` 496 raw / 476 net; `process_i16` 624; `process_f32` 896; the Q1.15
+compact `process_i16` 544 raw / 524 net, which leaves the 512 B budget it met at 508 without the
+feature). Cause, from the disassembly of both builds: the library functions that carry a symbol
+did not change (`process_q31_engine` 64 B, static path bounds 448 / 576 / 848 B are identical); what
+grew is the frame of the firmware's measuring closures, 32 → 48 B, which inline the public
+`process_*` dispatch of `AutoConvolver`. Its own `process_block` frame went from 192 to 224 B.
+The default build (feature off) is unchanged: all 181 function frames are identical to the
+previous build. The scope of the 512 B budget is still an open owner decision.
+
 ## Measured on the ESP32-C6 (160 MHz, 213,317-cycle block budget; `measurements/2026-11-29-run3-approx/`)
 
 | 255-tap Type I crossover, 64-sample block | Cycles (mean) | % of budget | Per tap and sample |
@@ -71,9 +108,9 @@ saturation instead of wrap-around (equal to the exact engine's clipping); accumu
 ## Limits and what is not done
 
 - Type I filters only; no unfolded (asymmetric) variant, no complementary high-pass output
-  (`delayed input − low-pass` is one subtraction), no `AutoConvolver` integration or feature flag.
+  (`delayed input − low-pass` is one subtraction). `AutoStereoConvolver` inherits the choice per
+  channel through `AutoConvolver`.
 - Not bit-exact by design; the DC bias above is part of the contract.
 - One board, one boot; build-to-build code layout moves the numbers by about 2 %.
-- It is a prototype for the owner's decision on a non-exact fast path; whether to expose it
-  through `AutoConvolver` (for example behind a feature) and how to handle the 1 LSB (24-bit)
-  bias are open.
+- How to handle the 1 LSB (24-bit) bias is open, and whether a per-instance opt-in (instead of a
+  build-wide feature) is wanted for libraries.

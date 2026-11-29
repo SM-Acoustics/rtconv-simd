@@ -161,7 +161,17 @@ fn const_sizing_matches_engine_requirements_exactly() {
             use rtconv_simd::auto::{engine_len_q31, select_q31};
             let mut ws_f = vec![0i32; engine_len_q31(taps)];
             let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
-            assert_eq!(conv_f.info().engine, select_q31(taps));
+            let want = select_q31(taps);
+            // A constant IR is even-symmetric: with the opt-in `approx-q31-direct` feature the odd
+            // lengths up to the direct limit run the approximate engine (`select_q31` answers by
+            // length only); without it the engine is exactly `select_q31(taps)`.
+            #[cfg(feature = "approx-q31-direct")]
+            let want = if want == AutoEngine::FixedQ31Direct && taps % 2 == 1 {
+                AutoEngine::FixedQ31ApproxDirect
+            } else {
+                want
+            };
+            assert_eq!(conv_f.info().engine, want, "taps={taps}");
             assert_eq!(conv_f.info().domain, NumericDomain::FixedQ31);
         }
 
@@ -429,7 +439,10 @@ fn mono_artifact_feeds_both_stereo_channels_and_errors_are_typed() {
         AutoConvolver::from_bytes(text, 0, &mut tiny),
         Err(rtconv_simd::ConvError::WorkspaceTooSmall { .. })
     ));
-    let mut ws = vec![NativeElem::default(); 64];
+    // Ample workspace (64 words, or the minimum for the build when it is larger: the opt-in
+    // `approx-q31-direct` feature needs 69 words even for a 2-tap IR): the only error left is
+    // the missing channel.
+    let mut ws = vec![NativeElem::default(); 64.max(workspace_len(2))];
     assert!(matches!(
         AutoConvolver::from_bytes(text, 1, &mut ws),
         Err(rtconv_simd::ConvError::Artifact(_))
@@ -749,7 +762,20 @@ mod q31_domain {
         for taps in (1..=700).chain([1024, 2048, 4096, 9000, 16384]) {
             let len = engine_len_q31(taps);
             match select_q31(taps) {
-                AutoEngine::FixedQ31Direct => assert_eq!(len, 3 * taps, "taps={taps}"),
+                AutoEngine::FixedQ31Direct => {
+                    #[cfg(not(feature = "approx-q31-direct"))]
+                    assert_eq!(len, 3 * taps, "taps={taps}");
+                    // The opt-in approximate engine keeps its own history: exactly the larger of
+                    // the two needs, never less than the exact engine's `3 * taps`.
+                    #[cfg(feature = "approx-q31-direct")]
+                    assert_eq!(
+                        len,
+                        (3 * taps).max(rtconv_simd::FixedQ31ApproxDirectConvolver::workspace_len(
+                            taps
+                        )),
+                        "taps={taps}"
+                    );
+                }
                 _ => {
                     let max_b = auto_max_block_test(taps, 1024);
                     let mut sc =
