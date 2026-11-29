@@ -1,5 +1,5 @@
 //! Embedded `#![no_std]`, zero-allocation SIMD FFT backend (`SimdFixedFftBackend`)
-//! for `N = 64 ..= 16384` using `fearless_simd 1.2.0`.
+//! for `N = 64 ..= 16384` using `fearless_simd 1.3.0`.
 //!
 //! ## Design
 //! - Computes `N`-point RFFT and `N`-point normalized C2R IFFT via an inner
@@ -12,7 +12,7 @@
 //!   indexed with power-of-two stride across all sizes `N = 64 ..= 16384`.
 //! - Bit-reversal indices are computed via `usize::reverse_bits()` (`0 B` bitrev ROM).
 //! - Stages 1 & 2 (`half = 1, 2`) are fused into a multiplication-free radix-4 pass.
-//! - Stages `half = 4 ..= M/2` use explicit `fearless_simd 1.2.0` vector butterflies
+//! - Stages `half = 4 ..= M/2` use explicit `fearless_simd 1.3.0` vector butterflies
 //!   (`f32x4` for `half = 4` and native `S::f32s` for `half >= LEN`).
 //! - Falls back cleanly to scalar butterflies when `SimdBackend::scalar()` is
 //!   selected or when the target has no SIMD support (e.g. RISC-V).
@@ -825,7 +825,7 @@ impl FftBackend for SimdFixedFftBackend {
         if self.backend.is_scalar() || self.backend.level().is_fallback() {
             "simd_fixed_fft (no_std scalar)"
         } else {
-            "simd_fixed_fft (no_std fearless_simd 1.2)"
+            "simd_fixed_fft (no_std fearless_simd 1.3)"
         }
     }
 
