@@ -218,6 +218,34 @@ fn approx_error(ws32: &mut [i32]) -> u32 {
     u32::from(!ok)
 }
 
+/// Production dispatch: with `approx-q31-direct`, `AutoConvolver` on a 255-tap Type I WAV artifact
+/// must run the approximate engine and reproduce its pinned hash. Returns the failed checks.
+#[cfg(feature = "approx-q31-direct")]
+fn auto_approx_stage(wav: &mut [u8], ws32: &mut [i32]) -> u32 {
+    let mut failures = 0;
+    for run in 1..=TIMING_RUNS {
+        let clk = CycleClock::new();
+        match scenarios::run_auto_approx(&clk, wav, ws32) {
+            Ok(o) => {
+                let same = o.hash == scenarios::EXPECTED_APPROX && o.saturations == 0;
+                failures += u32::from(!same);
+                println!(
+                    "RTCONV|AUTOAPPROX|run={run} engine=FixedQ31ApproxDirect hash_equals_host={} \
+                     max_cycles={} mean_cycles={}",
+                    if same { "yes" } else { "NO" },
+                    o.max_us,
+                    o.total_us / BLOCKS as u64
+                );
+            }
+            Err(e) => {
+                failures += 1;
+                println!("RTCONV|AUTOAPPROX|run={run} error={e:?}");
+            }
+        }
+    }
+    failures
+}
+
 /// Cost of the approximate engine per length, comparable with `direct_stage`.
 fn approx_direct_stage(ws32: &mut [i32]) {
     for taps in [33usize, 65, 129, 255] {
@@ -309,6 +337,14 @@ fn plan_lines() {
 /// Runs the whole profile; the shared workspaces are reused as scratch. Returns the number of
 /// failed checks (counted as errors in the summary).
 pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) -> u32 {
+    println!(
+        "RTCONV|INFO|features approx_q31_direct={}",
+        if cfg!(feature = "approx-q31-direct") {
+            "on"
+        } else {
+            "off"
+        }
+    );
     let khz = clock_check();
     if let Some(khz) = khz {
         println!(
@@ -341,6 +377,8 @@ pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) -> u32 {
     plan_lines();
     direct_stage(ws32);
     let failures = approx_stage(ws32);
+    #[cfg(feature = "approx-q31-direct")]
+    let failures = failures + auto_approx_stage(wav, ws32);
     approx_direct_stage(ws32);
     fdl_stage(ws32);
     failures
