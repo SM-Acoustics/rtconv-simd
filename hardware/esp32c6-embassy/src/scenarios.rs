@@ -131,6 +131,16 @@ pub fn rephase_tap(len: usize, k: usize) -> i32 {
 /// Writes a mono 48 kHz 32-bit PCM WAV artifact holding `rephase_tap(taps, k)` into `out`
 /// (`out.len() == wav_bytes(taps)`), as a rePhase export would arrive in flash.
 pub fn write_rephase_wav(taps: usize, out: &mut [u8]) {
+    write_wav(taps, out, |k| rephase_tap(taps, k));
+}
+
+/// Same artifact format holding the 255 taps of [`type1_tap`] (the Type I crossover).
+#[allow(dead_code)]
+pub fn write_type1_wav(out: &mut [u8]) {
+    write_wav(XOVER_TAPS, out, type1_tap);
+}
+
+fn write_wav(taps: usize, out: &mut [u8], tap: impl Fn(usize) -> i32) {
     let data = 4 * taps as u32;
     let mut h = [0u8; 44];
     h[0..4].copy_from_slice(b"RIFF");
@@ -148,7 +158,7 @@ pub fn write_rephase_wav(taps: usize, out: &mut [u8]) {
     h[40..44].copy_from_slice(&data.to_le_bytes());
     out[..44].copy_from_slice(&h);
     for (k, sample) in out[44..].as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        *sample = rephase_tap(taps, k).to_le_bytes();
+        *sample = tap(k).to_le_bytes();
     }
 }
 
@@ -381,6 +391,30 @@ pub fn run_approx<C: Clock>(clock: &C, ws32: &mut [i32]) -> Result<Outcome, Conv
     let mut c = FixedQ31ApproxDirectConvolver::prepare(ir, cfg, ws)?;
     let mut out = drive_q31(clock, Scenario::XoverQ31Folded.seed(), |x, y| {
         c.process_block(x, y)
+    })?;
+    out.saturations += c.saturation_count();
+    Ok(out)
+}
+
+/// The same crossover through `AutoConvolver::from_bytes` with the `approx-q31-direct` feature:
+/// a 255-tap Type I WAV artifact must make the automatic layer pick the approximate engine
+/// (the production dispatch path), with the same filter and noise as [`run_approx`]. The artifact loader applies no gain shift to it, so the output hash must equal
+/// [`EXPECTED_APPROX`].
+#[cfg(feature = "approx-q31-direct")]
+#[allow(dead_code)]
+pub fn run_auto_approx<C: Clock>(
+    clock: &C,
+    wav: &mut [u8],
+    ws32: &mut [i32],
+) -> Result<Outcome, ConvError> {
+    let bytes = &mut wav[..wav_bytes(XOVER_TAPS)];
+    write_type1_wav(bytes);
+    let mut c = AutoConvolver::from_bytes(bytes, 0, ws32)?;
+    if c.info().engine != AutoEngine::FixedQ31ApproxDirect {
+        return Err(ConvError::InvalidStateTransition);
+    }
+    let mut out = drive_q31(clock, Scenario::XoverQ31Folded.seed(), |x, y| {
+        c.process_i32(x, y)
     })?;
     out.saturations += c.saturation_count();
     Ok(out)

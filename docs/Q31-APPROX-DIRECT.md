@@ -39,6 +39,27 @@ let mut lp = FixedQ31ApproxDirectConvolver::prepare(&taps_q31, cfg, &mut ws)?;
 lp.process_block(&input_q31, &mut output_q31)?;
 ```
 
+## Using it from `AutoConvolver`: feature `approx-q31-direct`
+
+With the Cargo feature `approx-q31-direct` (implies `auto` and `fixed-q31`), `AutoConvolver` in
+the Q1.31 domain runs this engine instead of the exact direct engine **when the filter qualifies**:
+at most 256 taps (`Q31_DIRECT_MAX_TAPS`) and accepted by
+`FixedQ31ApproxDirectConvolver::check_filter` (odd length, exactly even-symmetric, `‖h‖₁` below
+about 4.0). The choice depends on the tap values, so read it from `info().engine`
+(`AutoEngine::FixedQ31ApproxDirect`); `select_q31(taps)` keeps answering by length only.
+
+- Filters that do not qualify, filters above 256 taps and every build without the feature keep
+  the exact engines unchanged (`tests/auto_approx.rs` checks the exact output bit for bit;
+  `tests/auto_default_exact.rs` checks the default build).
+- `engine_len_q31` and `workspace_len_q31` grow with the feature so that one workspace fits
+  whichever engine is chosen (the approximate engine keeps its own history).
+- **Feature unification:** Cargo enables a feature for the whole dependency graph, so turning it
+  on anywhere changes the numerics of every `AutoConvolver` in that build. Only an application
+  should enable it, never a library on behalf of its users.
+- On the device the firmware feature `approx-q31-direct` checks the production dispatch:
+  `AutoConvolver::from_bytes` on a 255-tap Type I WAV artifact must report the approximate engine
+  and reproduce the pinned hash (`RTCONV|AUTOAPPROX|`).
+
 ## Measured on the ESP32-C6 (160 MHz, 213,317-cycle block budget; `measurements/2026-11-29-run3-approx/`)
 
 | 255-tap Type I crossover, 64-sample block | Cycles (mean) | % of budget | Per tap and sample |
@@ -71,9 +92,9 @@ saturation instead of wrap-around (equal to the exact engine's clipping); accumu
 ## Limits and what is not done
 
 - Type I filters only; no unfolded (asymmetric) variant, no complementary high-pass output
-  (`delayed input − low-pass` is one subtraction), no `AutoConvolver` integration or feature flag.
+  (`delayed input − low-pass` is one subtraction). `AutoStereoConvolver` inherits the choice per
+  channel through `AutoConvolver`.
 - Not bit-exact by design; the DC bias above is part of the contract.
 - One board, one boot; build-to-build code layout moves the numbers by about 2 %.
-- It is a prototype for the owner's decision on a non-exact fast path; whether to expose it
-  through `AutoConvolver` (for example behind a feature) and how to handle the 1 LSB (24-bit)
-  bias are open.
+- How to handle the 1 LSB (24-bit) bias is open, and whether a per-instance opt-in (instead of a
+  build-wide feature) is wanted for libraries.
