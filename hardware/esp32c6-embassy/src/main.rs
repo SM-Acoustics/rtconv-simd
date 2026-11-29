@@ -17,9 +17,11 @@
 #![no_std]
 #![no_main]
 
+mod cycles;
+mod profile;
 mod scenarios;
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
@@ -141,6 +143,9 @@ fn run_all(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &mut Sum
         }
     }
 
+    // Measured CPU clock, cycle-accurate timing and per-stage profile (cycle counter).
+    profile::run(wav, ws32, ws16);
+
     // 3: peak stack of each processing call (real high-water mark on the device).
     stack_reports(wav, ws32, ws16, summary);
     println!("RTCONV|END");
@@ -214,14 +219,21 @@ fn peak_stack_bytes(f: &mut dyn FnMut()) -> Option<usize> {
     })
 }
 
-fn report_stack(summary: &mut Summary, label: &str, bytes: Option<usize>, ok: bool) {
+/// Stack bytes of the measurement itself (frames of the measuring loop closure), measured with
+/// an empty block of the same shape and subtracted from every path.
+static STACK_BASELINE: AtomicUsize = AtomicUsize::new(0);
+
+fn report_stack(summary: &mut Summary, label: &str, bytes: Option<(usize, usize)>, ok: bool) {
     summary.stack_total += 1;
     match bytes {
-        Some(b) if ok => {
-            let within = b <= STACK_BUDGET;
+        Some((lo, hi)) if ok => {
+            let base = STACK_BASELINE.load(Ordering::Relaxed);
+            let net = hi.saturating_sub(base);
+            let within = net <= STACK_BUDGET;
             summary.stack_ok += within as u32;
             println!(
-                "RTCONV|STACK|{label}|peak_bytes={b} budget={STACK_BUDGET} within={}",
+                "RTCONV|STACK|{label}|peak_bytes={hi} min_bytes={lo} baseline={base} net_bytes={net} \
+                 budget={STACK_BUDGET} within={}",
                 if within { "yes" } else { "NO" }
             );
         }
@@ -232,15 +244,32 @@ fn report_stack(summary: &mut Summary, label: &str, bytes: Option<usize>, ok: bo
     }
 }
 
-/// Runs `BLOCKS` blocks of a processing call under [`peak_stack_bytes`].
-fn measure_blocks(mut block: impl FnMut() -> bool) -> (Option<usize>, bool) {
+/// Repetitions of every stack measurement (the report shows the spread).
+const STACK_REPEATS: usize = 3;
+
+/// Runs `BLOCKS` blocks of a processing call under [`peak_stack_bytes`], `STACK_REPEATS` times.
+/// Returns the (min, max) peak over the repeats and whether every call succeeded.
+fn measure_blocks(mut block: impl FnMut() -> bool) -> (Option<(usize, usize)>, bool) {
     let mut ok = true;
-    let peak = peak_stack_bytes(&mut || {
-        for _ in 0..scenarios::BLOCKS {
-            ok &= block();
-        }
-    });
-    (peak, ok)
+    let (mut lo, mut hi) = (usize::MAX, 0);
+    for _ in 0..STACK_REPEATS {
+        let peak = peak_stack_bytes(&mut || {
+            for _ in 0..scenarios::BLOCKS {
+                ok &= block();
+            }
+        });
+        let Some(p) = peak else { return (None, ok) };
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    (Some((lo, hi)), ok)
+}
+
+/// Empty processing call: a real (non-inlined) function, so the measuring closure has the same
+/// shape as for the real paths and its frame is what the baseline measures.
+#[inline(never)]
+fn empty_call(x: &[i32], y: &mut [i32]) -> bool {
+    core::hint::black_box(x.len() + y.len()) != 0
 }
 
 fn stack_reports(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &mut Summary) {
@@ -250,6 +279,14 @@ fn stack_reports(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &m
     let mut y16 = [0i16; BLOCK];
     x32[0] = 1 << 30;
     x16[0] = 1 << 14;
+
+    let baseline = measure_blocks(|| empty_call(&x32, &mut y32))
+        .0
+        .map_or(0, |(_, hi)| hi);
+    STACK_BASELINE.store(baseline, Ordering::Relaxed);
+    println!(
+        "RTCONV|STACK|baseline|peak_bytes={baseline} (empty call: the measurement's own frames)"
+    );
 
     scenarios::write_rephase_wav(LONG_TAPS, wav);
     // Native Q1.31 path (FPU-less default): AutoConvolver::process_i32, 2,048 taps.
@@ -280,9 +317,9 @@ fn stack_reports(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &m
         FixedQ31DirectConvolver::prepare_with(XOVER_TAPS, scenarios::type1_tap, cfg, &mut *ws32)
     {
         let (b, ok) = measure_blocks(|| c.process_block(&x32, &mut y32).is_ok());
-        report_stack(summary, "q31_direct_255_folded", b, ok);
+        report_stack(summary, "q31_direct_255_default", b, ok);
     } else {
-        report_stack(summary, "q31_direct_255_folded", None, false);
+        report_stack(summary, "q31_direct_255_default", None, false);
     }
     // Stereo I2S path: interleaved Q1.31 frames, 2 x 1,024 taps.
     scenarios::write_rephase_wav(MEDIUM_TAPS, &mut wav[..wav_bytes(MEDIUM_TAPS)]);
