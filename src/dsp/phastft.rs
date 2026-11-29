@@ -12,7 +12,7 @@
 //!   with caller-supplied reusable scratch (`N` floats = `N/2` re + `N/2` im),
 //!   guaranteeing zero heap allocations in the audio callback.
 //! - Dependency note: `phastft 0.4.1` depends internally on `fearless_simd 0.5.0`,
-//!   while `rtconv_simd` uses `fearless_simd 1.2.0`. Cargo compiles both semver-major
+//!   while `rtconv_simd` uses `fearless_simd 1.3.0`. Cargo compiles both semver-major
 //!   versions side-by-side cleanly when `--features phastft` is enabled.
 
 use crate::dsp::fft::{FftBackend, FftSize};
