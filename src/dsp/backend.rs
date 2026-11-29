@@ -1,5 +1,6 @@
 //! SIMD backend selection (`fearless_simd::Level`), made once at preparation time.
 
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 use crate::error::ConvError;
 use fearless_simd::Level;
 
