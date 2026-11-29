@@ -1,0 +1,79 @@
+# Opt-in approximate Q1.31 direct FIR (`FixedQ31ApproxDirectConvolver`)
+
+A separate, **opt-in and not bit-exact** engine for odd-length, even-symmetric (FIR Type I)
+filters such as a linear-phase crossover. `FixedQ31DirectConvolver` stays the exact default and
+`AutoConvolver` never selects this engine. Source: `src/fixed/q31_direct_approx.rs`; tests:
+`tests/fixed_q31_approx.rs`; device scenario: `hardware/esp32c6-embassy` (`run_approx`).
+
+Evidence labels: `HOST_TESTED` (tests below), `CROSS_COMPILE_VERIFIED` (RV32IMAC builds),
+`DEVICE_VERIFIED` for the hash and the cycle numbers on **one** ESP32-C6, one boot.
+
+## Why it exists
+
+On RV32IMAC an exact `i64` multiply-accumulate costs `mul` + `mulh` + a carry per product: the
+exact unfolded kernel needs 10.4 cycles per tap and sample, 169,579 cycles for 255 taps in a
+64-sample block (79.5 % of the 48 kHz budget of 213.3k cycles, the whole core). An older C
+firmware reached about 56k cycles for the same filter with a `mulh`-only kernel in Q1.29; this
+engine is that idea with a documented error bound, saturation instead of wrap-around and typed
+refusals.
+
+## Contract
+
+- Input `x` (Q1.31) → `p = x >> 1` (Q1.30), so the pair sum `p_a + p_b` fits `i32`.
+- Per tap pair: `mulh(p_a + p_b, h_k)` (high 32 bits, floor, Q1.29); centre tap `mulh(p, h_c)`;
+  accumulation in `i32` (Q1.29); output `acc << 2` **saturated** symmetrically to `±(2^31 − 1)`
+  and counted by `saturation_count()` (the C kernel it derives from wrapped silently).
+- Error against the exact engine, while nothing saturates:
+  `|Δ| ≤ error_bound_lsb = 4·(L/2 + 1) + ⌈‖h‖₁⌉ + 1` Q1.31 LSB, reported by `capabilities()`.
+  The floors bias the output downward by about `2·(L/2 + 1)` LSB (256 LSB = one 24-bit LSB for
+  255 taps) once a signal is present; silence stays exactly 0.
+- `prepare` **refuses** with `ConvError::UnsupportedFilter` an even length, a filter that is not
+  exactly even-symmetric, and a filter with `‖h‖₁` of about 4.0 or more (it could overflow the
+  accumulator). It never degrades silently.
+- The result does not depend on how the stream is split into blocks.
+
+```rust,ignore
+let cfg = FixedQ31ApproxDirectConfig { max_ir_len: 255 };
+let mut ws = [0i32; FixedQ31ApproxDirectConvolver::workspace_len(255)];
+let mut lp = FixedQ31ApproxDirectConvolver::prepare(&taps_q31, cfg, &mut ws)?;
+lp.process_block(&input_q31, &mut output_q31)?;
+```
+
+## Measured on the ESP32-C6 (160 MHz, 213,317-cycle block budget; `measurements/2026-11-29-run3-approx/`)
+
+| 255-tap Type I crossover, 64-sample block | Cycles (mean) | % of budget | Per tap and sample |
+| :--- | ---: | ---: | ---: |
+| exact, unfolded (the default path on RV32) | 169,579 | 79.5 % | 10.4 |
+| exact, folded (`prepare_folded`) | 261,675 | 122.7 % | 16.0 |
+| **approximate (this engine)** | **62,508** | **29.3 %** | **3.8** |
+
+- Speed-up over the exact default: **2.7×**. About 12 % above the 56k-cycle figure of the old C
+  kernel (safe Rust, code in flash through the cache; the C code ran from IRAM).
+- The hash of its output is pinned on the host (`0xef9a53990c2be59b`) and the device reproduced
+  it in all 3 runs (`hash_equals_host=yes`).
+- Error measured **on the device** against the exact engine on 6,144 noise samples: max 307 LSB,
+  mean −253.6 LSB (bound 514, `within=yes`, no saturation). The same bias (−256 LSB) and a maximum
+  of 316 LSB were measured on the host for the C kernel with the factory filter.
+- Cost per length (cycles per 64-sample block): 33 taps 10,241; 65 taps 17,789; 129 taps 32,893;
+  255 taps 62,500 (`RTCONV|STAGE|direct_approx|`).
+- Stack: `process_block` has a static bound of **208 B** (`scripts/riscv-stack-depth.py` on the
+  flashed ELF); it was not measured dynamically.
+- The exact unfolded kernel measured 173,351 cycles in the previous build and 169,579 here: a 2 %
+  build-to-build difference at the same source.
+
+## Host tests (`tests/fixed_q31_approx.rs`, debug build, overflow checks on)
+
+Error within the reported bound against an independent `i128` oracle for lengths 1 to 255; the
+documented downward bias; silence stays 0; identical output for 10 block sizes; symmetric
+saturation instead of wrap-around (equal to the exact engine's clipping); accumulator headroom at
+`‖h‖₁ = 3.99` with constant full-scale input of both signs; typed refusals; `reset`.
+
+## Limits and what is not done
+
+- Type I filters only; no unfolded (asymmetric) variant, no complementary high-pass output
+  (`delayed input − low-pass` is one subtraction), no `AutoConvolver` integration or feature flag.
+- Not bit-exact by design; the DC bias above is part of the contract.
+- One board, one boot; build-to-build code layout moves the numbers by about 2 %.
+- It is a prototype for the owner's decision on a non-exact fast path; whether to expose it
+  through `AutoConvolver` (for example behind a feature) and how to handle the 1 LSB (24-bit)
+  bias are open.
