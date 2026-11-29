@@ -1,6 +1,6 @@
 //! Standalone `#![no_std]` ESP32-C6 (`riscv32imac-unknown-none-elf`) synthetic DSP harness.
 //!
-//! Exercises `FixedQ15DirectConvolver`, `FixedQ15PartitionedConvolver`, and the
+//! Exercises `FixedQ15DirectConvolver`, `FixedQ15UniformConvolver`, and the
 //! zero-configuration `AutoConvolver` loading a raw `f32` `.bin` FIR artifact, using
 //! caller-supplied buffers with zero heap allocation and zero I2S dependency. On this FPU-less
 //! target `AutoConvolver` runs in its native Q1.31 domain (`FixedQ31NonUniformConvolver`,
@@ -28,8 +28,8 @@ use rtconv_simd::auto::{
 #[cfg(feature = "soft-float-baseline")]
 use rtconv_simd::{DirectConfig, DirectConvolver, SimdBackend};
 use rtconv_simd::{
-    FixedQ15DirectConfig, FixedQ15DirectConvolver, FixedQ15PartitionedConfig,
-    FixedQ15PartitionedConvolver, HAS_HARDWARE_FPU,
+    FixedQ15DirectConfig, FixedQ15DirectConvolver, FixedQ15UniformConfig,
+    FixedQ15UniformConvolver, HAS_HARDWARE_FPU,
 };
 
 /// Taps of the embedded synthetic FIR artifact (`> Q31_DIRECT_MAX_TAPS` and
@@ -134,13 +134,13 @@ pub fn run_synthetic_suite() -> HarnessReport {
     soft_float_baseline(&mut impulse_ok);
 
     // 3. Q15 BFP Partitioned FDL (B = 32 / N64, 64 taps = 2 partitions)
-    let pcfg = FixedQ15PartitionedConfig {
+    let pcfg = FixedQ15UniformConfig {
         block_size: 32,
         max_ir_len: 64,
     };
     let mut pws = [0i16; 1024];
     let mut q15_fdl_sats = 0u64;
-    if let Ok(mut pconv) = FixedQ15PartitionedConvolver::prepare(&ir_q15, pcfg, &mut pws) {
+    if let Ok(mut pconv) = FixedQ15UniformConvolver::prepare(&ir_q15, pcfg, &mut pws) {
         if pconv.process_block(&in_q15, &mut out_q15).is_ok() {
             if (out_q15[0] - 8192).abs() > 8 || (out_q15[15] + 4096).abs() > 8 {
                 impulse_ok = false;

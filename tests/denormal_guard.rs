@@ -4,8 +4,8 @@
 
 use rtconv_simd::simd_kernels::{DENORMAL_GUARD, flush_tiny};
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, PartitionedConfig,
-    PartitionedConvolver, SimdBackend, SimdFixedFftBackend,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend,
+    UniformConfig, UniformConvolver,
 };
 
 #[test]
@@ -78,13 +78,13 @@ fn partitioned_flushes_inputs_and_coefficients() {
     let backend = SimdBackend::detect_or_baseline();
     run_all(|ir, x| {
         let fft = SimdFixedFftBackend::new(backend);
-        let cfg = PartitionedConfig {
+        let cfg = UniformConfig {
             block_size: 128,
             max_ir_len: ir.len(),
         };
-        let req = PartitionedConvolver::memory_requirements(cfg, &fft).unwrap();
+        let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
-        let mut c = PartitionedConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
+        let mut c = UniformConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
         let mut y = vec![0.0f32; x.len()];
         for (xi, yo) in x.chunks(128).zip(y.chunks_mut(128)) {
             c.process_block(xi, yo).unwrap();
@@ -155,8 +155,8 @@ fn large_ffts_n512_to_n16384_flush_subnormals_on_simd_and_microfft() {
         let last_nz = x_flushed.iter().rposition(|v| *v != 0.0).unwrap();
         let drained = (last_nz + ir_len + 2 * b + 1).min(x_len);
 
-        // PartitionedConvolver (SimdFixedFftBackend & MicroFftBackend)
-        let pcfg = PartitionedConfig {
+        // UniformConvolver (SimdFixedFftBackend & MicroFftBackend)
+        let pcfg = UniformConfig {
             block_size: b,
             max_ir_len: ir_len,
         };
@@ -164,18 +164,18 @@ fn large_ffts_n512_to_n16384_flush_subnormals_on_simd_and_microfft() {
             let run_p = |h: &[f32], inp: &[f32]| -> Vec<f32> {
                 let mut y = vec![0.0f32; inp.len()];
                 if is_simd {
-                    let req = PartitionedConvolver::memory_requirements(pcfg, &simd_fft).unwrap();
+                    let req = UniformConvolver::memory_requirements(pcfg, &simd_fft).unwrap();
                     let mut ws = vec![0.0f32; req.total_f32];
                     let mut c =
-                        PartitionedConvolver::prepare(h, pcfg, &mut ws, backend, simd_fft).unwrap();
+                        UniformConvolver::prepare(h, pcfg, &mut ws, backend, simd_fft).unwrap();
                     for (xi, yo) in inp.chunks_exact(b).zip(y.chunks_exact_mut(b)) {
                         c.process_block(xi, yo).unwrap();
                     }
                 } else {
-                    let req = PartitionedConvolver::memory_requirements(pcfg, &micro_fft).unwrap();
+                    let req = UniformConvolver::memory_requirements(pcfg, &micro_fft).unwrap();
                     let mut ws = vec![0.0f32; req.total_f32];
-                    let mut c = PartitionedConvolver::prepare(h, pcfg, &mut ws, backend, micro_fft)
-                        .unwrap();
+                    let mut c =
+                        UniformConvolver::prepare(h, pcfg, &mut ws, backend, micro_fft).unwrap();
                     for (xi, yo) in inp.chunks_exact(b).zip(y.chunks_exact_mut(b)) {
                         c.process_block(xi, yo).unwrap();
                     }

@@ -15,8 +15,8 @@
 //!     and recording per-stage BFP degradation across `log2(N)` stages.
 
 use rtconv_simd::{
-    FftBackend, FftSize, MicroFftBackend, PartitionedConfig, PartitionedConvolver, SimdBackend,
-    SimdFixedFftBackend,
+    FftBackend, FftSize, MicroFftBackend, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    UniformConvolver,
 };
 use std::f64::consts::PI;
 
@@ -132,7 +132,7 @@ fn aes17_metrics(reference: &[f64], actual: &[f64], skip: usize) -> (f64, f64, f
     (snr_db, thd_n_db, dr_aes17_db, max_abs)
 }
 
-/// Evaluates `PartitionedConvolver` (`f32`) for all new large FFT sizes `N512..=N16384`
+/// Evaluates `UniformConvolver` (`f32`) for all new large FFT sizes `N512..=N16384`
 /// at `-60 dBFS` (DR), `-1 dBFS` (THD+N), and `0 dBFS` (no overflow/clipping).
 fn run_f32_aes17_for_backend<F: FftBackend + Clone>(label: &str, fft: F) {
     let backend = SimdBackend::detect_or_baseline();
@@ -168,14 +168,14 @@ fn run_f32_aes17_for_backend<F: FftBackend + Clone>(label: &str, fft: F) {
             let x_exact: Vec<f64> = x_f32.iter().map(|&v| v as f64).collect();
             let reference = oracle_convolve_f64(&ir_exact, &x_exact);
 
-            let cfg = PartitionedConfig {
+            let cfg = UniformConfig {
                 block_size: b,
                 max_ir_len: ir_len,
             };
-            let req = PartitionedConvolver::memory_requirements(cfg, &fft).unwrap();
+            let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
             let mut ws = vec![0.0f32; req.total_f32];
             let mut conv =
-                PartitionedConvolver::prepare(&ir_f32, cfg, &mut ws, backend, fft.clone()).unwrap();
+                UniformConvolver::prepare(&ir_f32, cfg, &mut ws, backend, fft.clone()).unwrap();
 
             let mut out_f32 = vec![0.0f32; total_samples];
             for (ib, ob) in x_f32.chunks_exact(b).zip(out_f32.chunks_exact_mut(b)) {
@@ -227,7 +227,7 @@ fn aes17_f32_large_ffts_simd_and_microfft() {
 #[test]
 fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
     use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
-    use rtconv_simd::{FixedQ15PartitionedConfig, FixedQ15PartitionedConvolver};
+    use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
 
     // Theoretical 16-bit signed (Q1.15, B = 15) quantization ceiling for a sine wave:
     // SNR_q = 6.02 * 15 + 10.8 - 20 * log10(sqrt(2)) = 90.3 + 10.8 - 3.01 = 98.09 dB (FS sine).
@@ -274,13 +274,13 @@ fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
                     .collect();
                 let (ceil_snr, _, ceil_dr, _) = aes17_metrics(&reference, &ideal_q15, skip);
 
-                let cfg = FixedQ15PartitionedConfig {
+                let cfg = FixedQ15UniformConfig {
                     block_size: b,
                     max_ir_len: ir_use.len(),
                 };
-                let req = FixedQ15PartitionedConvolver::memory_requirements(cfg).unwrap();
+                let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
                 let mut ws = vec![0i16; req.total_i16];
-                let mut conv = FixedQ15PartitionedConvolver::prepare(ir_use, cfg, &mut ws).unwrap();
+                let mut conv = FixedQ15UniformConvolver::prepare(ir_use, cfg, &mut ws).unwrap();
 
                 let mut out_q15 = vec![0i16; total_samples];
                 for (ib, ob) in x_q15.chunks_exact(b).zip(out_q15.chunks_exact_mut(b)) {
@@ -436,7 +436,7 @@ fn aes17_q15_nonuniform_with_n512_n1024_n2048_stages() {
 fn aes17_q31_engines_dr_and_thdn_above_115_db() {
     use rtconv_simd::{
         FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31NonUniformConvolver,
-        FixedQ31PartitionedConfig, FixedQ31PartitionedConvolver, NonUniformPlan,
+        FixedQ31UniformConfig, FixedQ31UniformConvolver, NonUniformPlan,
     };
     const Q31: f64 = 2_147_483_648.0;
     let to_q31 = |v: f64| (v * Q31).round().clamp(-(i32::MAX as f64), i32::MAX as f64) as i32;
@@ -470,13 +470,13 @@ fn aes17_q31_engines_dr_and_thdn_above_115_db() {
                     c.saturation_count()
                 }
                 "partitioned" => {
-                    let cfg = FixedQ31PartitionedConfig {
+                    let cfg = FixedQ31UniformConfig {
                         block_size: 64,
                         max_ir_len: ir_len,
                     };
-                    let req = FixedQ31PartitionedConvolver::memory_requirements(cfg).unwrap();
+                    let req = FixedQ31UniformConvolver::memory_requirements(cfg).unwrap();
                     let mut ws = vec![0i32; req.total_i32];
-                    let mut c = FixedQ31PartitionedConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+                    let mut c = FixedQ31UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
                     for (xi, yo) in x.chunks(64).zip(y.chunks_mut(64)) {
                         c.process_block(xi, yo).unwrap();
                     }

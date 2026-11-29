@@ -22,6 +22,10 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
+      - name: Layering rules (docs/ARCHITECTURE.md)
+        run: |
+          python3 scripts/check-layering.py --self-test
+          python3 scripts/check-layering.py
       - run: cargo clippy --lib --no-default-features -- -D warnings
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo doc --no-deps --all-features

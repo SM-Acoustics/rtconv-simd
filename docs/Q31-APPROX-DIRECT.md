@@ -2,7 +2,7 @@
 
 A separate, **opt-in and not bit-exact** engine for odd-length, even-symmetric (FIR Type I)
 filters such as a linear-phase crossover. `FixedQ31DirectConvolver` stays the exact default and
-`AutoConvolver` never selects this engine. Source: `src/fixed/q31_direct_approx.rs`; tests:
+`AutoConvolver` never selects this engine. Source: `src/engine/direct/q31_approx.rs`; tests:
 `tests/fixed_q31_approx.rs`; device scenario: `hardware/esp32c6-embassy` (`run_approx`).
 
 Evidence labels: `HOST_TESTED` (tests below), `CROSS_COMPILE_VERIFIED` (RV32IMAC builds),
