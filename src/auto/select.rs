@@ -382,13 +382,13 @@ impl SelectionProfile {
         let mut i = 0;
         while i < BLOCKS.len() {
             let b = BLOCKS[i];
-            if b <= max_block && b <= cap {
-                if let Some(c) = self.hybrid(taps, b, l, spread) {
-                    if Self::better(c, best_cost, objective) {
-                        best_cost = c;
-                        best = Candidate::Hybrid(b);
-                    }
-                }
+            if b <= max_block
+                && b <= cap
+                && let Some(c) = self.hybrid(taps, b, l, spread)
+                && Self::better(c, best_cost, objective)
+            {
+                best_cost = c;
+                best = Candidate::Hybrid(b);
             }
             i += 1;
         }
