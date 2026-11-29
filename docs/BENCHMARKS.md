@@ -316,3 +316,40 @@ Every sliding `H`-sample callback window across `lcm(B_max, H)` samples was trac
 
 - **Real tail-latency & RAM wins at `H = 32`**: Staged execution plus bitmask `2 * B_s` rings cut `p99` by **`16.3%–37.1%`** on large 6-stage Gardner NUPC schedules and `−21` to `−37 KiB` workspace RAM (`−56.9%` delay-ring RAM on high-offset `f32` plans; `−75.2%` on `Q1.15`). On `65,536` taps SSE2, `NUPC optimized (Strategy1)` (`8.78 ± 0.30 µs`, `p95 = 15.12 µs`, `p99 = 39.79 µs`) now beats `Hybrid(H512/T512) SPREAD` (`8.84 ± 0.20 µs`, `p95 = 17.59 µs`) on mean, median, and `p95` simultaneously. On `16,384` taps AVX2, `NUPC Strategy1` achieves **`p99 = 15.25 µs` (`2.29%` of budget)**, beating `Hybrid(H512/T512)` (`15.62 µs`).
 - **Honest mean-cost tradeoff at `H = 64` (`optimizer_prediction_bench`)**: Re-running `optimizer_prediction_bench` (`H = 64`) under PR-C showed `p95` on `64k AVX2 Strategy1` dropping by **`2.0×`** (`48.45 → 24.34 µs`), `p99` on `16k SSE2 Strategy1` dropping to `41.82 µs`, and `p99` on `64k AVX2 Strategy2` dropping from `86.99 → 78.43 µs`. However, mean `ns/smp` on `H = 64` increased modestly (`248.8 → 297.6 ns/smp` AVX2 64k Strategy1, `221.4 → 302.6 ns/smp` Strategy2; note the unmodified `Hybrid(H256)` reference in the same run also shifted `242.7 → 295 ± 16 ns/smp` due to shared-VM scheduling jitter). Beyond VM noise, splitting each `N`-point transform into `log2(N) - 1` separate calls interleaved with other stages trades a real microarchitectural cost — L1/L2 cache reload of the spectrum buffer and repeated `fearless_simd::dispatch!` overhead on tiny stages like `N = 64` — in exchange for guaranteed worst-case callback peak flattening (`1.21×–1.76×` peak/mean ops). Coalescing all steps of small FFTs (`N <= 128`) or caching SIMD dispatch tokens across steps is a natural future optimization (outside PR-C scope).
+
+## 5. `AutoConvolver` selection: measured cost model (#30, #24)
+
+**Provenance**: the ESP32-C6 numbers are `DEVICE_VERIFIED` for the board and build they were read from; the x86 numbers are `HOST_ONLY` (one CPU under WSL2). Neither is a WCET proof. Raw data, with the exact commands and toolchains: `hardware/esp32c6-embassy/measurements/2026-11-29-run5-sweep` and `run6-sweep-lens` (cycles per callback of every Q1.31 candidate, 64-4096 taps, callbacks of 32, 64 and 128 samples; feature `sweep` of the firmware) and `docs/measurements/auto_selection_ryzen2300u_sse2.csv` (`benches/auto_selection_bench.rs`: 27 filter lengths x callbacks of 32, 64 and 128 samples, per-callback mean/p50/p99/p99.9/max, median of 5 runs, process pinned, timer overhead subtracted). The repository's `tests/auto_cost_model.rs` checks the profiles against those recorded rows (no timing), `tests/auto_hints.rs` the hints and the workspace bounds.
+
+### 5.1 What was wrong
+
+The operation-count model chose the non-uniform engine from 5,121 taps. Measured on the Ryzen (callbacks of 32 samples, mean, 5,121-16,384 taps): the best hybrid is 40-60 % cheaper than the non-uniform engine, and its p99 callback is lower by about a factor of two (reproduces the Xeon measurement reported in #30). On the ESP32-C6 the Q1.31 hybrid (which `AutoConvolver` did not know) beats the non-uniform engine at every length from 256 to 4,096 taps with 64-sample callbacks:
+
+| Taps | Direct | Hybrid `B = 64` | NUPC (the old choice above 256 taps) |
+| ---: | ---: | ---: | ---: |
+| 256 | 168.6k | 156.8k | 276.8k |
+| 512 | 328.4k | **187.8k** | 343.0k |
+| 1,024 | 647.9k | **245.8k** | 463.4k |
+| 2,048 | n/a | 345.9k | 462.1k |
+| 4,096 | n/a | 481.5k | 494.8k |
+
+(cycles per 64-sample block, mean, ESP32-C6 at 160 MHz; budget at 48 kHz is 213,299). The hybrid's cost grows with the filter length, the NUPC's does not, so the NUPC wins again above about 4,400 taps (mean) or 5,600 (worst callback) at 64-sample callbacks, and earlier for 32-sample ones.
+
+### 5.2 Accuracy of the new model against its own data
+
+| Profile | Rows | Mean error | Largest error | Choice vs measured best |
+| :--- | ---: | ---: | ---: | :--- |
+| ESP32-C6 Q1.31 (cycles) | 99 (direct and hybrid means) | 3.1 % | 17 % | worst callback: 24 of 24 points within 10 %, largest regret 1.046 |
+| x86-64 SSE2 (ns), hybrid means | 336 | 6.2 % (98.8 % of rows within 25 %) | n/a | mean objective: 98.7 % of 78 points within 10 %, largest regret 1.155 |
+| x86-64 SSE2, worst-callback objective (judged on p99) | 78 points | n/a | n/a | median regret 1.000, 87 % of points within 10 % |
+
+The p99 of a single candidate on a shared virtual machine is noisy: in a few rows one hybrid block (for instance `B = 128` at 8,192 taps with 64-sample callbacks) sits two to three times above its neighbours with no structural cause, which is why the worst-callback regret on the host is looser than the mean one. The AVX2 profile reuses the engine-level terms of the SSE2 one (`HOST_ONLY`, not measured separately), and the ESP32-P4 and Cortex-M profiles are `ESTIMATE`: nothing was measured on them.
+
+### 5.3 Reproduce
+
+```text
+cargo bench --bench auto_selection_bench -- --runs 5 > auto_bench.csv     # host (pin the process: taskset -c N)
+cd hardware/esp32c6-embassy && FEATURES=sweep flash-run.sh <dir>          # device (feature `sweep`)
+cargo test --release --test auto_cost_model --test auto_hints             # model vs the recorded rows
+```
+

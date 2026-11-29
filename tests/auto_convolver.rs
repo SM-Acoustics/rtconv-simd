@@ -4,8 +4,9 @@
 #![cfg(feature = "auto")]
 
 use rtconv_simd::auto::{
-    AutoConvolver, AutoEngine, AutoStereoConvolver, NumericDomain, engine_len_f32, engine_len_q15,
-    select_f32, select_q15, workspace_len_f32, workspace_len_q15,
+    AutoConvolver, AutoEngine, AutoHints, AutoObjective, AutoStereoConvolver, NumericDomain,
+    engine_len_f32, engine_len_f32_with, engine_len_q15, select_f32, select_f32_with, select_q15,
+    workspace_len_f32, workspace_len_q15,
 };
 use rtconv_simd::fixed::{FixedQ15DirectConfig, FixedQ15DirectConvolver};
 use rtconv_simd::{
@@ -213,9 +214,21 @@ fn const_generic_workspace_len_evaluates_at_131072_taps() {
     let _check_q15 = CheckConst::<{ workspace_len_q15(131_072) }>;
     let _ = core::mem::size_of::<AutoWorkspace<{ workspace_len(131_072) }>>();
 
-    // Exhaustively verify O(1) `worst_engine_len_f32` matches brute-force scan up to 131_072.
+    // Exhaustively verify that the O(1) `worst_engine_len_f32` bounds the brute-force maximum up
+    // to 131_072 taps. It is not tight there: the default objective picks the hybrid
+    // (528,894 words) but another callback length picks the non-uniform engine, whose bound is
+    // larger, and the workspace has to hold either. Below the non-uniform gate (49,152 taps) the
+    // bound is exactly the selected engine's need.
     let brute_max = (1..=131_072usize).map(engine_len_f32).max().unwrap();
-    assert_eq!(workspace_len_f32(131_072), brute_max + 131_072);
+    let bound = workspace_len_f32(131_072) - 131_072;
+    assert!(
+        bound >= brute_max,
+        "bound {bound} < brute-force maximum {brute_max}"
+    );
+    assert!(
+        bound * 5 <= brute_max * 8,
+        "bound {bound} is more than 8/5 of the brute-force maximum {brute_max}"
+    );
 }
 
 #[test]
@@ -224,10 +237,29 @@ fn selection_follows_cost_model() {
     assert_eq!(select_f32(32), AutoEngine::Direct);
     assert!(matches!(select_f32(512), AutoEngine::Hybrid { .. }));
     assert!(matches!(select_f32(1024), AutoEngine::Hybrid { .. }));
-    // Long IRs switch to cost-optimized NonUniform on all targets (SSE2, AVX2, P4, theoretical).
-    assert_eq!(select_f32(16384), AutoEngine::NonUniform);
-    assert_eq!(select_f32(65536), AutoEngine::NonUniform);
-    assert_eq!(select_f32(262_144), AutoEngine::NonUniform);
+    // Medium and long IRs stay on the hybrid, whose worst callback is far below the non-uniform
+    // engine's up to tens of thousands of taps (measured, #30); the block grows with the length.
+    // The non-uniform engine takes over only for very long filters.
+    #[cfg(any(
+        all(
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(target_feature = "avx2")
+        ),
+        not(any(target_arch = "x86", target_arch = "x86_64"))
+    ))]
+    {
+        assert_eq!(select_f32(16384), AutoEngine::Hybrid { block_size: 256 });
+        assert_eq!(select_f32(262_144), AutoEngine::NonUniform);
+    }
+    assert!(matches!(select_f32(8192), AutoEngine::Hybrid { .. }));
+    assert!(matches!(select_f32(16384), AutoEngine::Hybrid { .. }));
+    // With the mean-load objective the non-uniform engine wins from about 64k taps.
+    let mean = AutoHints::DEFAULT.with_objective(AutoObjective::MeanLoad);
+    assert!(matches!(
+        select_f32_with(16384, &mean),
+        AutoEngine::Hybrid { .. }
+    ));
+    assert_eq!(select_f32_with(262_144, &mean), AutoEngine::NonUniform);
     assert_eq!(select_q15(128), AutoEngine::FixedDirect);
     assert_eq!(select_q15(129), AutoEngine::FixedNonUniform);
 }
@@ -491,16 +523,19 @@ fn esp32c6_harness_scenario_on_host() {
 #[cfg(not(rtconv_no_fpu))]
 #[test]
 fn f32_auto_selects_optimized_nonuniform_on_long_ir_oracle_snr() {
-    let taps = 16_384usize;
+    // The non-uniform engine is the mean-load choice for very long filters (the default
+    // objective keeps the hybrid up to about 128k taps).
+    let taps = 98_304usize;
+    let hints = AutoHints::DEFAULT.with_objective(AutoObjective::MeanLoad);
     let h = fir(taps, 42, 0.75);
     let hf: Vec<f32> = h.iter().map(|&v| v as f32).collect();
-    let mut ws = vec![0.0f32; engine_len_f32(taps)];
-    let mut conv = AutoConvolver::prepare_f32(&hf, &mut ws).unwrap();
+    let mut ws = vec![0.0f32; engine_len_f32_with(taps, &hints)];
+    let mut conv = AutoConvolver::prepare_f32_with(&hf, &mut ws, &hints).unwrap();
     assert_eq!(conv.info().domain, NumericDomain::Float32);
     assert_eq!(conv.info().engine, AutoEngine::NonUniform);
     assert_eq!(conv.info().latency_samples, 0);
 
-    let x = signal(20_000, 99, 0.4);
+    let x = signal(6_000, 99, 0.4);
     let xf: Vec<f32> = x.iter().map(|&v| v as f32).collect();
     let mut y = vec![0.0f32; xf.len()];
     let mut pos = 0usize;
@@ -651,7 +686,7 @@ fn no_fpu_prepare_f32_rejects_non_finite_and_empty() {
 #[cfg(rtconv_q31)]
 mod q31_domain {
     use super::*;
-    use rtconv_simd::auto::{engine_len_q31, select_q31, workspace_len_q31};
+    use rtconv_simd::auto::{engine_len_q31, select_q31, select_q31_with, workspace_len_q31};
     use rtconv_simd::{FixedQ31NonUniformConvolver, NonUniformPlan};
 
     /// Stereo 48 kHz 32-bit PCM WAV with different pseudo-random IRs per channel.
@@ -737,7 +772,12 @@ mod q31_domain {
         }
         let mut ws = vec![0i32; workspace_len_q31(300)];
         let mut conv = AutoConvolver::from_bytes(&bin, 0, &mut ws).unwrap();
-        assert_eq!(conv.info().engine, AutoEngine::FixedQ31NonUniform);
+        // 300 taps at 64-sample callbacks: past the direct engine (about 230 taps on the C6),
+        // well inside the hybrid's range.
+        assert!(matches!(
+            conv.info().engine,
+            AutoEngine::FixedQ31Hybrid { .. }
+        ));
         let mut x = [0i32; 32];
         let mut y = [0i32; 32];
         x[0] = 1 << 30;
@@ -776,6 +816,18 @@ mod q31_domain {
                         "taps={taps}"
                     );
                 }
+                AutoEngine::FixedQ31Hybrid { block_size } => {
+                    let exact = rtconv_simd::FixedQ31HybridConvolver::memory_requirements(
+                        rtconv_simd::FixedQ31HybridConfig {
+                            head_len: block_size,
+                            tail_block_size: block_size,
+                            max_ir_len: taps,
+                        },
+                    )
+                    .unwrap()
+                    .total_i32;
+                    assert_eq!(len, exact, "hybrid taps={taps} B={block_size}");
+                }
                 _ => {
                     let max_b = auto_max_block_test(taps, 1024);
                     let mut sc =
@@ -802,9 +854,24 @@ mod q31_domain {
                 assert!(engine_len_q31(taps) + taps <= w, "max={max} taps={taps}");
             }
         }
-        assert_eq!(select_q31(255), AutoEngine::FixedQ31Direct);
-        assert_eq!(select_q31(256), AutoEngine::FixedQ31Direct);
-        assert_eq!(select_q31(257), AutoEngine::FixedQ31NonUniform);
+        // Direct up to about 230 taps (the ESP32-C6 measurement), then the hybrid; with the
+        // opt-in approximate engine the direct family keeps its 256 taps.
+        assert_eq!(select_q31(224), AutoEngine::FixedQ31Direct);
+        #[cfg(not(feature = "approx-q31-direct"))]
+        assert!(matches!(select_q31(256), AutoEngine::FixedQ31Hybrid { .. }));
+        #[cfg(feature = "approx-q31-direct")]
+        {
+            assert_eq!(select_q31(256), AutoEngine::FixedQ31Direct);
+            assert!(matches!(select_q31(257), AutoEngine::FixedQ31Hybrid { .. }));
+        }
+        assert!(matches!(
+            select_q31(1024),
+            AutoEngine::FixedQ31Hybrid { .. }
+        ));
+        assert_eq!(
+            select_q31_with(8192, &AutoHints::DEFAULT),
+            AutoEngine::FixedQ31NonUniform
+        );
     }
 
     /// 24-bit-class end-to-end: f32 stereo WAV (gain above unity) loaded into an `i32`
