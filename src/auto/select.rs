@@ -7,6 +7,11 @@
 //! - the **mean** cost of a callback, and
 //! - the **worst** callback of the schedule, which is what a real-time deadline sees.
 //!
+//! Costs are integers in `1 / COST_SCALE` of that unit and every factor is per-mille: the selection runs on
+//! integer arithmetic only (the `f64` kernel tables are converted at compile time), so a target
+//! without an FPU links no soft-float routine for it (checked by the binary guard of the ESP32-C6
+//! harness).
+//!
 //! The objective ([`AutoObjective`]) decides which of the two is minimized. The default is the
 //! worst callback: a partitioned engine that is cheaper on average but concentrates its FFTs in a
 //! few callbacks (non-uniform partitions, a hybrid whose tail block is longer than the callback)
@@ -126,40 +131,94 @@ pub enum Provenance {
     Estimate,
 }
 
-/// Costs of the engines as wholes, beyond the isolated kernels of [`CostModel`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Fixed-point scale of every cost and every factor of a profile: costs are integers in
+/// `1 / COST_SCALE` of the profile's time unit (nanoseconds on a host profile, CPU cycles on a
+/// microcontroller profile), factors are per-mille. The selection runs on integers only, so a
+/// target without an FPU links no soft-float routine for it.
+pub const COST_SCALE: u64 = 10_000;
+
+/// Kernel costs per block size `32, 64, ..., 8192` in `1 / COST_SCALE` of the time unit: the
+/// integer image of a [`CostModel`], computed at compile time by [`Self::from_model`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KernelCosts {
+    /// Forward real FFT of `2B` points.
+    pub fft: [u64; 9],
+    /// Inverse real FFT of `2B` points.
+    pub ifft: [u64; 9],
+    /// First-partition spectral multiply.
+    pub cmul: [u64; 9],
+    /// Further-partition spectral multiply-accumulate.
+    pub cmac: [u64; 9],
+    /// Overlap-add or output commit of `B` samples.
+    pub add: [u64; 9],
+    /// One multiply-accumulate of the direct engine.
+    pub direct_mac: u64,
+}
+
+const fn scaled(v: f64) -> u64 {
+    (v * COST_SCALE as f64 + 0.5) as u64
+}
+
+const fn scaled_table(t: &[f64; 9]) -> [u64; 9] {
+    let mut out = [0u64; 9];
+    let mut k = 0;
+    while k < 9 {
+        out[k] = scaled(t[k]);
+        k += 1;
+    }
+    out
+}
+
+impl KernelCosts {
+    /// Integer image of `model`, evaluated at compile time (the conversion uses `f64`, the
+    /// selection that reads the result does not).
+    pub const fn from_model(model: &CostModel) -> Self {
+        Self {
+            fft: scaled_table(&model.t_fft),
+            ifft: scaled_table(&model.t_ifft),
+            cmul: scaled_table(&model.t_cmul),
+            cmac: scaled_table(&model.t_cmac),
+            add: scaled_table(&model.t_add),
+            direct_mac: scaled(model.t_direct_mac),
+        }
+    }
+}
+
+/// Costs of the engines as wholes, beyond the isolated kernels. Times are in `1 / COST_SCALE` of
+/// the profile's unit, factors are per-mille (`1000` = 1.0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EngineCosts {
     /// Fixed cost of one direct-engine call (per callback).
-    pub direct_call: f64,
+    pub direct_call: u64,
     /// Cost per output sample of the direct engine beyond its multiply-accumulates (history
     /// write, loop control): the direct cost of a callback is
-    /// `direct_call + L * (direct_sample + taps * t_direct_mac)`.
-    pub direct_sample: f64,
-    /// Worst callback / mean ratio of the direct engine (measurement jitter on a host, `1.0` on
+    /// `direct_call + L * (direct_sample + taps * direct_mac)`.
+    pub direct_sample: u64,
+    /// Worst callback / mean ratio of the direct engine (measurement jitter on a host, `1000` on
     /// a core without an operating system).
-    pub w_direct: f64,
+    pub w_direct: u64,
     /// Fixed cost of one hybrid callback beyond its head and tail (staging, bookkeeping).
-    pub hybrid_call: f64,
+    pub hybrid_call: u64,
     /// Fixed cost of one NUPC callback.
-    pub nupc_call: f64,
+    pub nupc_call: u64,
     /// Cost per output sample of the NUPC scheduler and rings (not in the isolated kernels).
-    pub nupc_sample: f64,
+    pub nupc_sample: u64,
     /// Ratio of the measured NUPC cost to the closed-form template cost (kernel-level costs
-    /// miss integration effects; `1.0` when the kernels already account for them).
-    pub nupc_scale: f64,
+    /// miss integration effects; `1000` when the kernels already account for them).
+    pub nupc_scale: u64,
     /// Worst / predicted-worst ratio of the hybrid engines (jitter the structure does not show).
-    pub w_hybrid: f64,
+    pub w_hybrid: u64,
     /// Correction of the hybrid tail cost per block size (`32, 64, ..., 8192`), for what the
     /// kernel table of one block size gets wrong inside the whole engine.
-    pub b_scale: [f64; 9],
+    pub b_scale: [u64; 9],
     /// Worst callback / mean ratio of the NUPC with two and with three FDL stages.
-    pub w_nupc: [f64; 2],
+    pub w_nupc: [u64; 2],
     /// Correction of the spectral multiply-accumulate cost of a hybrid tail with `P` partitions,
     /// indexed by `floor(log2 P)` (`P >= 1`; larger `P` use the last entry). The kernel tables
     /// are measured at a few partitions; the cost per partition is not constant over thousands
     /// of them (it falls on the ESP32-C6 as the per-bin overhead amortizes, and rises on a host
     /// as the spectra outgrow the caches).
-    pub p_scale: [f64; 14],
+    pub p_scale: [u64; 14],
     /// Shortest filter for which the non-uniform engine is a candidate, under the
     /// worst-callback and the mean-load objective. Below it the closed-form templates and the
     /// measurements agree that its per-sample overhead cannot pay off (for any callback length);
@@ -173,26 +232,40 @@ pub struct EngineCosts {
 }
 
 /// The cost model of one target.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionProfile {
     /// Short label (appears in documentation and test output).
     pub name: &'static str,
     /// How far the constants can be trusted.
     pub provenance: Provenance,
     /// Kernel costs per block size (FFT, IFFT, spectral multiply-accumulate, overlap-add,
-    /// direct MAC), the same table the NUPC optimizer uses.
-    pub kernels: CostModel,
+    /// direct MAC): the integer image of the table the NUPC optimizer uses.
+    pub kernels: KernelCosts,
     /// Engine-level terms.
     pub engine: EngineCosts,
 }
 
-/// Predicted cost of one candidate, per callback of `L` samples.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Predicted cost of one candidate, per callback of `L` samples, in `1 / COST_SCALE` of the
+/// profile's time unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cost {
     /// Mean cost of a callback.
-    pub mean: f64,
+    pub mean: u64,
     /// Cost of the worst callback of the schedule.
-    pub worst: f64,
+    pub worst: u64,
+}
+
+impl Cost {
+    /// Mean cost in the profile's time unit (for reports and tests; the selection does not use
+    /// floating point).
+    pub fn mean_units(&self) -> f64 {
+        self.mean as f64 / COST_SCALE as f64
+    }
+
+    /// Worst-callback cost in the profile's time unit.
+    pub fn worst_units(&self) -> f64 {
+        self.worst as f64 / COST_SCALE as f64
+    }
 }
 
 const BLOCKS: [usize; 9] = [32, 64, 128, 256, 512, 1024, 2048, 4096, 8192];
@@ -227,8 +300,17 @@ const fn min_usize(a: usize, b: usize) -> usize {
     if a < b { a } else { b }
 }
 
+const fn max_u64(a: u64, b: u64) -> u64 {
+    if a > b { a } else { b }
+}
+
 const fn ceil_div(a: usize, b: usize) -> usize {
     a.div_ceil(b)
+}
+
+/// `x * per_mille / 1000`, rounded to nearest.
+const fn pm(x: u64, per_mille: u64) -> u64 {
+    (x * per_mille + 500) / 1000
 }
 
 impl SelectionProfile {
@@ -236,16 +318,17 @@ impl SelectionProfile {
     pub const fn direct(&self, taps: usize, l: usize) -> Cost {
         let e = &self.engine;
         let c =
-            e.direct_call + l as f64 * (e.direct_sample + taps as f64 * self.kernels.t_direct_mac);
+            e.direct_call + l as u64 * (e.direct_sample + taps as u64 * self.kernels.direct_mac);
         Cost {
             mean: c,
-            worst: c * e.w_direct,
+            worst: pm(c, e.w_direct),
         }
     }
 
     /// Hybrid with `head_len = tail_block_size = b`. `spread` is the `f32` engine's tail
     /// spreading; without it the tail runs as one burst per `b` samples. `None` if `b` is not a
     /// supported block size or `taps <= b` (that filter is the direct engine).
+    #[inline(never)]
     pub const fn hybrid(&self, taps: usize, b: usize, l: usize, spread: bool) -> Option<Cost> {
         if taps <= b {
             return None;
@@ -256,16 +339,15 @@ impl SelectionProfile {
         let k_ = &self.kernels;
         let e = &self.engine;
         let p = ceil_div(taps - b, b);
-        let scale = e.p_scale[min_usize(p.ilog2() as usize, 13)] * e.b_scale[k];
-        let fixed = k_.t_fft[k] + k_.t_ifft[k] + k_.t_add[k];
-        let rep = k_.t_cmac[k] * scale;
+        let scale = pm(e.p_scale[min_usize(p.ilog2() as usize, 13)], e.b_scale[k]);
+        let fixed = k_.fft[k] + k_.ifft[k] + k_.add[k];
+        let rep = pm(k_.cmac[k], scale);
         // Transforms plus the first partition (`cmul`) plus the other `p - 1` partitions.
-        let open = fixed + k_.t_cmul[k] * scale;
-        let step = open + (p - 1) as f64 * rep;
-        let head = e.direct_call
-            + e.hybrid_call
-            + l as f64 * (e.direct_sample + b as f64 * k_.t_direct_mac);
-        let mean = head + (l as f64 / b as f64) * step;
+        let open = fixed + pm(k_.cmul[k], scale);
+        let step = open + (p as u64 - 1) * rep;
+        let head =
+            e.direct_call + e.hybrid_call + l as u64 * (e.direct_sample + b as u64 * k_.direct_mac);
+        let mean = head + l as u64 * step / b as u64;
         let worst_structure = if l >= b {
             // Every callback runs `l / b` whole tail steps: nothing to hide or spread.
             mean
@@ -274,38 +356,51 @@ impl SelectionProfile {
             // block of `n = ceil(b / l)` callbacks and the transforms plus the first partition
             // in the last one, so the worst callback is the larger of the two.
             let n = ceil_div(b, l);
-            let slice = ceil_div(p - 1, n - 1) as f64 * rep;
-            head + if open > slice { open } else { slice }
+            let slice = ceil_div(p - 1, n - 1) as u64 * rep;
+            head + max_u64(open, slice)
         } else {
             head + step
         };
-        let worst = worst_structure * e.w_hybrid;
+        let worst = pm(worst_structure, e.w_hybrid);
         Some(Cost {
             mean,
-            worst: if worst > mean { worst } else { mean },
+            worst: max_u64(worst, mean),
         })
     }
 
-    /// Cost per output sample and FDL stage count of the better of the two Strategy-2 NUPC
-    /// templates (`D64 | 32 x P1 | 256 x P2` and `D64 | 32 x P1 | 256 x 16 | last x P3`), with
-    /// the first-stage partition count `P1` taken from the clearance for callbacks of `l`
-    /// samples. `None` if no template applies to `taps`.
-    const fn nupc_template(&self, taps: usize, l: usize) -> Option<(f64, usize)> {
+    /// Cost of one FDL segment of `b` samples with `p` partitions, per callback of `l` samples
+    /// (`l / b` runs of: transforms, first partition, `p - 1` more partitions).
+    const fn segment(&self, b: usize, p: usize, l: usize) -> Option<u64> {
+        let Some(k) = block_index(b) else {
+            return None;
+        };
+        if p == 0 {
+            return Some(0);
+        }
         let k_ = &self.kernels;
-        let d64 = k_.direct_cost_per_sample(64);
+        let step = k_.fft[k] + k_.cmul[k] + k_.ifft[k] + k_.add[k] + (p as u64 - 1) * k_.cmac[k];
+        Some(l as u64 * step / b as u64)
+    }
+
+    /// Cost per callback and FDL stage count of the better of the two Strategy-2 NUPC templates
+    /// (`D64 | 32 x P1 | 256 x P2` and `D64 | 32 x P1 | 256 x 16 | last x P3`), with the
+    /// first-stage partition count `P1` taken from the clearance for callbacks of `l` samples.
+    /// `None` if no template applies to `taps`.
+    const fn nupc_template(&self, taps: usize, l: usize) -> Option<(u64, usize)> {
+        let d64 = l as u64 * 64 * self.kernels.direct_mac;
         let min_off_256 = crate::plan::ClearancePolicy::Strategy2.min_offset_samples(256, l);
         if min_off_256 <= 64 {
             return None;
         }
         let p1 = ceil_div(min_off_256 - 64, 32);
         let offset = 64 + 32 * p1;
-        let Some(s32) = k_.segment_cost_per_sample(32, p1) else {
+        let Some(s32) = self.segment(32, p1, l) else {
             return None;
         };
-        let mut best: Option<(f64, usize)> = None;
+        let mut best: Option<(u64, usize)> = None;
         if taps > offset {
             let p2 = ceil_div(taps - offset, 256);
-            if let Some(s256) = k_.segment_cost_per_sample(256, p2) {
+            if let Some(s256) = self.segment(256, p2, l) {
                 best = Some((d64 + s32 + s256, 2));
             }
         }
@@ -313,10 +408,9 @@ impl SelectionProfile {
         if taps > mid {
             let last = self.engine.nupc_last_block;
             let p3 = ceil_div(taps - mid, last);
-            if let (Some(s256), Some(s_last)) = (
-                k_.segment_cost_per_sample(256, 16),
-                k_.segment_cost_per_sample(last, p3),
-            ) {
+            if let (Some(s256), Some(s_last)) =
+                (self.segment(256, 16, l), self.segment(last, p3, l))
+            {
                 let c = d64 + s32 + s256 + s_last;
                 let better = match best {
                     Some((b, _)) => c < b,
@@ -331,15 +425,16 @@ impl SelectionProfile {
     }
 
     /// Cost-optimized non-uniform engine, from the closed-form templates.
+    #[inline(never)]
     pub const fn nupc(&self, taps: usize, l: usize) -> Option<Cost> {
-        let Some((per_sample, stages)) = self.nupc_template(taps, l) else {
+        let Some((per_callback, stages)) = self.nupc_template(taps, l) else {
             return None;
         };
         let e = &self.engine;
-        let mean = e.nupc_call + l as f64 * (per_sample * e.nupc_scale + e.nupc_sample);
+        let mean = e.nupc_call + pm(per_callback, e.nupc_scale) + l as u64 * e.nupc_sample;
         Some(Cost {
             mean,
-            worst: mean * e.w_nupc[stages - 2],
+            worst: pm(mean, e.w_nupc[stages - 2]),
         })
     }
 
@@ -352,7 +447,7 @@ impl SelectionProfile {
     }
 
     /// Score of a candidate under `objective`.
-    const fn score(c: Cost, objective: AutoObjective) -> f64 {
+    const fn score(c: Cost, objective: AutoObjective) -> u64 {
         match objective {
             AutoObjective::WorstCallback => c.worst,
             AutoObjective::MeanLoad => c.mean,
@@ -369,6 +464,7 @@ impl SelectionProfile {
         self.select(taps, hints, Domain::Q31)
     }
 
+    #[inline(never)]
     const fn select(&self, taps: usize, hints: &AutoHints, domain: Domain) -> AutoEngine {
         let l = hints.callback();
         let objective = hints.objective;
@@ -408,14 +504,14 @@ impl SelectionProfile {
         }
     }
 
-    /// `c` replaces `incumbent` if it is clearly better under `objective`, or, within the noise of
-    /// the predictions (5 %), if it has the lower mean load.
+    /// `c` replaces `incumbent` if it is clearly better under `objective` (more than 5 %), or,
+    /// within the noise of the predictions (5 %), if it has the lower mean load.
     const fn better(c: Cost, incumbent: Cost, objective: AutoObjective) -> bool {
         let (sc, si) = (Self::score(c, objective), Self::score(incumbent, objective));
-        if sc < si * 0.95 {
+        if sc * 100 < si * 95 {
             return true;
         }
-        sc <= si * 1.05 && c.mean < incumbent.mean
+        sc * 100 <= si * 105 && c.mean < incumbent.mean
     }
 }
 
@@ -437,18 +533,18 @@ enum Candidate {
 // ------------------------------------------------------------------------------------------
 
 /// [`EngineCosts::p_scale`] of the host profiles, fitted to the Ryzen sweep.
-const HOST_P_SCALE: [f64; 14] = [
-    1.02, 1.05, 1.04, 1.09, 1.08, 1.08, 1.11, 1.13, 1.17, 1.27, 1.1, 1.1, 1.1, 1.1,
+const HOST_P_SCALE: [u64; 14] = [
+    1020, 1050, 1040, 1090, 1080, 1080, 1110, 1130, 1170, 1270, 1100, 1100, 1100, 1100,
 ];
 
 /// [`EngineCosts::b_scale`] of the host profiles, fitted jointly with [`HOST_P_SCALE`]; entries
-/// for blocks of 1,024 and above stay `1.0` (too few measurements).
-const HOST_B_SCALE: [f64; 9] = [0.94, 0.94, 1.01, 1.14, 1.23, 1.0, 1.0, 1.0, 1.0];
+/// for blocks of 1,024 and above stay `1000` (too few measurements).
+const HOST_B_SCALE: [u64; 9] = [940, 940, 1010, 1140, 1230, 1000, 1000, 1000, 1000];
 
 /// [`EngineCosts::p_scale`] of the ESP32-C6, fitted to the device sweep (the cost per partition
 /// of the Q1.31 tail falls from 1.36 times the fitted value at one partition to 0.7 at 64).
-const ESP32_C6_P_SCALE: [f64; 14] = [
-    1.36, 1.17, 1.07, 1.01, 0.93, 0.76, 0.7, 0.65, 0.65, 0.65, 0.65, 0.65, 0.65, 0.65,
+const ESP32_C6_P_SCALE: [u64; 14] = [
+    1360, 1170, 1070, 1010, 930, 760, 700, 650, 650, 650, 650, 650, 650, 650,
 ];
 
 /// Q1.31 kernel costs of the ESP32-C6 in CPU cycles, per FDL block size. `fixed` is the cost of one
@@ -458,37 +554,29 @@ const ESP32_C6_P_SCALE: [f64; 14] = [
 /// Blocks of 512 and above are extrapolated (`N log N` for the transforms, linear for the
 /// multiply-accumulate): the hybrid and the planner never reach them with the callback lengths
 /// of an MCU, and the profile says so in its provenance.
-const fn esp32_c6_q31_kernels() -> CostModel {
-    const FIXED: [f64; 9] = [
-        37_734.0,
-        81_251.0,
-        176_154.0,
-        393_742.0,
-        866_000.0,
-        1_890_000.0,
-        4_100_000.0,
-        8_800_000.0,
-        18_800_000.0,
+const fn esp32_c6_q31_kernels() -> KernelCosts {
+    const FIXED: [u64; 9] = [
+        37_734, 81_251, 176_154, 393_742, 866_000, 1_890_000, 4_100_000, 8_800_000, 18_800_000,
     ];
-    const PER_PARTITION: [f64; 9] = [
-        3_902.0, 7_705.0, 15_050.0, 26_742.0, 52_000.0, 104_000.0, 208_000.0, 416_000.0, 832_000.0,
+    const PER_PARTITION: [u64; 9] = [
+        3_902, 7_705, 15_050, 26_742, 52_000, 104_000, 208_000, 416_000, 832_000,
     ];
-    let mut t_fft = [0.0; 9];
-    let mut t_ifft = [0.0; 9];
+    let mut fft = [0u64; 9];
+    let mut cmac = [0u64; 9];
     let mut k = 0;
     while k < 9 {
-        // `segment_open_cost_per_sample` adds one multiply-accumulate to the transforms.
-        t_fft[k] = FIXED[k] / 2.0;
-        t_ifft[k] = FIXED[k] / 2.0;
+        // `segment` adds one multiply-accumulate to the transforms of a block.
+        fft[k] = FIXED[k] * COST_SCALE / 2;
+        cmac[k] = PER_PARTITION[k] * COST_SCALE;
         k += 1;
     }
-    CostModel {
-        t_fft,
-        t_ifft,
-        t_cmul: PER_PARTITION,
-        t_cmac: PER_PARTITION,
-        t_add: [0.0; 9],
-        t_direct_mac: 9.75,
+    KernelCosts {
+        fft,
+        ifft: fft,
+        cmul: cmac,
+        cmac,
+        add: [0; 9],
+        direct_mac: 97_500, // 9.75 cycles per tap and sample
     }
 }
 
@@ -496,29 +584,30 @@ impl SelectionProfile {
     /// x86-64 with SSE2: the baseline of every x86-64 build, and what
     /// `SimdBackend::detect_or_baseline()` returns without the `std` feature.
     ///
-    /// Kernel tables of [`CostModel::x86_sse2_calibrated`]; the direct term and the engine-level
-    /// terms fitted to `docs/measurements/auto_selection_ryzen2300u_sse2.csv` (AMD Ryzen 3 PRO
-    /// 2300U, Zen 1, WSL2): the hybrid means are predicted within about 20 % over 48..131,072
+    /// Kernel tables of [`CostModel::x86_sse2_calibrated`] (the direct term replaced by the
+    /// measured one); the engine-level terms fitted to
+    /// `docs/measurements/auto_selection_ryzen2300u_sse2.csv` (AMD Ryzen 3 PRO 2300U, Zen 1,
+    /// WSL2): the hybrid means are predicted within about 6 % on average over 48..131,072
     /// taps. Another CPU shifts the constants (a Xeon in #30 measured about half the direct cost
     /// per MAC) and, by less, the choice near a crossover.
     pub const X86_SSE2: Self = Self {
         name: "x86-64 SSE2",
         provenance: Provenance::HostOnly,
-        kernels: CostModel {
+        kernels: KernelCosts::from_model(&CostModel {
             t_direct_mac: 0.1755,
             ..CostModel::x86_sse2_calibrated()
-        },
+        }),
         engine: EngineCosts {
-            direct_call: 0.0,
-            direct_sample: 13.7,
-            w_direct: 1.5,
-            hybrid_call: 0.0,
-            nupc_call: 0.0,
-            nupc_sample: 81.0,
-            nupc_scale: 1.0,
-            w_hybrid: 1.65,
+            direct_call: 0,
+            direct_sample: 137_000,
+            w_direct: 1500,
+            hybrid_call: 0,
+            nupc_call: 0,
+            nupc_sample: 810_000,
+            nupc_scale: 1000,
+            w_hybrid: 1650,
             b_scale: HOST_B_SCALE,
-            w_nupc: [3.0, 4.3],
+            w_nupc: [3000, 4300],
             p_scale: HOST_P_SCALE,
             nupc_min_taps: [49_152, 24_576],
             nupc_last_block: 4096,
@@ -531,32 +620,32 @@ impl SelectionProfile {
     pub const X86_AVX2: Self = Self {
         name: "x86-64 AVX2",
         provenance: Provenance::HostOnly,
-        kernels: CostModel {
+        kernels: KernelCosts::from_model(&CostModel {
             t_direct_mac: 0.1755,
             ..CostModel::x86_avx2_calibrated()
-        },
+        }),
         engine: Self::X86_SSE2.engine,
     };
 
     /// Targets with an FPU for which nothing was measured (ESP32-P4, Cortex-M4F/M7, AArch64,
-    /// WebAssembly, RISC-V with `F`): the ESP32-P4 scalar estimate for the kernels and the x86
+    /// WebAssembly, RISC-V with `F`): the ESP32-P4 scalar estimate for the kernels and no
     /// engine-level terms. `Estimate`: replace with a measurement (#24).
     pub const GENERIC_F32: Self = Self {
         name: "generic f32 (estimate)",
         provenance: Provenance::Estimate,
-        kernels: CostModel::esp32_p4_f32_estimate(),
+        kernels: KernelCosts::from_model(&CostModel::esp32_p4_f32_estimate()),
         engine: EngineCosts {
-            direct_call: 0.0,
-            direct_sample: 0.0,
-            w_direct: 1.0,
-            hybrid_call: 0.0,
-            nupc_call: 0.0,
-            nupc_sample: 0.0,
-            nupc_scale: 1.0,
-            w_hybrid: 1.0,
-            b_scale: [1.0; 9],
-            w_nupc: [1.6, 3.4],
-            p_scale: [1.0; 14],
+            direct_call: 0,
+            direct_sample: 0,
+            w_direct: 1000,
+            hybrid_call: 0,
+            nupc_call: 0,
+            nupc_sample: 0,
+            nupc_scale: 1000,
+            w_hybrid: 1000,
+            b_scale: [1000; 9],
+            w_nupc: [1600, 3400],
+            p_scale: [1000; 14],
             nupc_min_taps: [49_152, 24_576],
             nupc_last_block: 4096,
         },
@@ -572,16 +661,16 @@ impl SelectionProfile {
         provenance: Provenance::DeviceVerified,
         kernels: esp32_c6_q31_kernels(),
         engine: EngineCosts {
-            direct_call: 0.0,
-            direct_sample: 138.0,
-            w_direct: 1.0,
-            hybrid_call: 200.0,
-            nupc_call: 0.0,
-            nupc_sample: 1_750.0,
-            nupc_scale: 1.0,
-            w_hybrid: 1.0,
-            b_scale: [1.0; 9],
-            w_nupc: [1.3, 1.5],
+            direct_call: 0,
+            direct_sample: 1_380_000,
+            w_direct: 1000,
+            hybrid_call: 2_000_000,
+            nupc_call: 0,
+            nupc_sample: 17_500_000,
+            nupc_scale: 1000,
+            w_hybrid: 1000,
+            b_scale: [1000; 9],
+            w_nupc: [1300, 1500],
             p_scale: ESP32_C6_P_SCALE,
             nupc_min_taps: [2048, 4096],
             nupc_last_block: 1024,
@@ -613,5 +702,36 @@ impl SelectionProfile {
     /// Profile of the compilation target for the Q1.31 domain.
     pub const fn for_target_q31() -> Self {
         Self::ESP32_C6_Q31
+    }
+}
+
+/// The kernel costs the non-uniform optimizer uses for the `f32` engines on this target, as the
+/// `f64` [`CostModel`] it takes (the direct term replaced by the measured one on x86-64). Only
+/// targets with an FPU run the `f32` planner, so this is the one place the profile needs `f64`.
+#[cfg(not(rtconv_no_fpu))]
+pub(crate) fn planner_model_f32() -> CostModel {
+    #[cfg(all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        target_feature = "avx2"
+    ))]
+    {
+        CostModel {
+            t_direct_mac: 0.1755,
+            ..CostModel::x86_avx2_calibrated()
+        }
+    }
+    #[cfg(all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        not(target_feature = "avx2")
+    ))]
+    {
+        CostModel {
+            t_direct_mac: 0.1755,
+            ..CostModel::x86_sse2_calibrated()
+        }
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        CostModel::esp32_p4_f32_estimate()
     }
 }
