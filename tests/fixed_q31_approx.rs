@@ -96,7 +96,7 @@ fn error_stays_within_the_reported_bound_against_the_oracle() {
 fn error_is_a_small_downward_bias_for_the_255_tap_crossover() {
     // Triangular Type I low-pass of the device scenario: sum 1.0.
     let h: Vec<i32> = (0..255)
-        .map(|k| (((if k <= 127 { k } else { 254 - k }) as i32) + 1) << 17)
+        .map(|k: i32| ((if k <= 127 { k } else { 254 - k }) + 1) << 17)
         .collect();
     let mut rng = Rng(0xBEEF);
     let x: Vec<i32> = (0..4000).map(|_| rng.q31(0.5)).collect();
