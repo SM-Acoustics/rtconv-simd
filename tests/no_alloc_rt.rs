@@ -563,11 +563,13 @@ fn verify_fixed_q31() {
     });
     assert_zero_alloc("fixed_q31_nonuniform::reset", || nconv.reset());
 
-    // AutoConvolver in the Q1.31 domain: integer planner in the caller's i32 workspace.
+    // AutoConvolver in the Q1.31 domain, both engines the cost model can pick for a long filter:
+    // the hybrid (default hints, 2,048 taps) and the integer-planned non-uniform engine (32-sample
+    // callbacks, 4,096 taps), each in the caller's i32 workspace.
     #[cfg(feature = "auto")]
-    {
-        use rtconv_simd::auto::{AutoConvolver, AutoEngine, workspace_len_q31};
-        let taps = 2048usize;
+    for (taps, callback, hybrid) in [(2048usize, 64usize, true), (4096, 32, false)] {
+        use rtconv_simd::auto::{AutoConvolver, AutoHints, workspace_len_q31_with};
+        let hints = AutoHints::DEFAULT.with_callback_len(callback);
         let bytes: Vec<u8> = (0..taps)
             .flat_map(|k| {
                 (if k == 7 {
@@ -578,13 +580,21 @@ fn verify_fixed_q31() {
                 .to_le_bytes()
             })
             .collect();
-        let mut ws = vec![0i32; workspace_len_q31(taps)];
+        let mut ws = vec![0i32; workspace_len_q31_with(taps, &hints)];
         let mut a = None;
         assert_zero_alloc("auto::q31::from_bytes", || {
-            a = Some(AutoConvolver::from_bytes(&bytes, 0, &mut ws).unwrap());
+            a = Some(AutoConvolver::from_bytes_with(&bytes, 0, &mut ws, &hints).unwrap());
         });
         let a = a.as_mut().unwrap();
-        assert_eq!(a.info().engine, AutoEngine::FixedQ31NonUniform);
+        assert_eq!(
+            matches!(
+                a.info().engine,
+                rtconv_simd::auto::AutoEngine::FixedQ31Hybrid { .. }
+            ),
+            hybrid,
+            "{:?}",
+            a.info().engine
+        );
         let fin = [0.25f32; 37];
         let mut fout = [0.0f32; 37];
         let iin = [1i32 << 28; 37];
@@ -965,23 +975,30 @@ fn verify_nupc_optimizer(backend: SimdBackend) {
     });
     assert_zero_alloc("nupc_optimizer::convolver_reset", || nu.reset());
 
-    // AutoConvolver selecting cost-optimized AutoEngine::NonUniform (16,384 taps, in-place DP)
+    // AutoConvolver selecting cost-optimized AutoEngine::NonUniform (98,304 taps, in-place DP):
+    // the mean-load objective sends very long filters there, the default one keeps the hybrid.
     #[cfg(all(feature = "auto", not(rtconv_no_fpu)))]
     {
-        use rtconv_simd::auto::{AutoConvolver, AutoEngine, engine_len_f32};
-        let mut auto_ws = vec![0.0f32; engine_len_f32(ir_len)];
+        use rtconv_simd::auto::{
+            AutoConvolver, AutoEngine, AutoHints, AutoObjective, engine_len_f32_with,
+        };
+        let hints = AutoHints::DEFAULT.with_objective(AutoObjective::MeanLoad);
+        let long: Vec<f32> = (0..98_304)
+            .map(|k| 0.01 * ((k as f32) * 0.37).sin() * (-(k as f32) / 30_000.0).exp())
+            .collect();
+        let mut auto_ws = vec![0.0f32; engine_len_f32_with(long.len(), &hints)];
         let mut aconv = None;
-        assert_zero_alloc("auto::nonuniform_16k::prepare_f32", || {
-            aconv = Some(AutoConvolver::prepare_f32(&ir, &mut auto_ws).unwrap());
+        assert_zero_alloc("auto::nonuniform_96k::prepare_f32", || {
+            aconv = Some(AutoConvolver::prepare_f32_with(&long, &mut auto_ws, &hints).unwrap());
         });
         let aconv = aconv.as_mut().unwrap();
         assert_eq!(aconv.info().engine, AutoEngine::NonUniform);
-        assert_zero_alloc("auto::nonuniform_16k::process_f32", || {
+        assert_zero_alloc("auto::nonuniform_96k::process_f32", || {
             for _ in 0..32 {
                 aconv.process_f32(&inp, &mut out).unwrap();
             }
         });
-        assert_zero_alloc("auto::nonuniform_16k::reset", || aconv.reset());
+        assert_zero_alloc("auto::nonuniform_96k::reset", || aconv.reset());
     }
 
     // Compact Q1.15 profile: `prepare_f32` quantizes from the IEEE bits (integer-only) and runs
