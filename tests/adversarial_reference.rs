@@ -6,7 +6,7 @@
 
 use rtconv_simd::{
     DirectConfig, DirectConvolver, FftBackend, HybridConfig, HybridConvolver, MicroFftBackend,
-    PartitionedConfig, PartitionedConvolver, SimdBackend, SimdFixedFftBackend,
+    SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver,
 };
 
 struct Rng(u64);
@@ -130,13 +130,13 @@ fn run_partitioned<F: FftBackend + Copy>(fft: F, backend: SimdBackend, b: usize)
         let n_blocks = 40;
         let x = rng.vec(b * n_blocks, 1.0);
         let reference = oracle(&ir, &x);
-        let cfg = PartitionedConfig {
+        let cfg = UniformConfig {
             block_size: b,
             max_ir_len: len + 3,
         };
-        let req = PartitionedConvolver::memory_requirements(cfg, &fft).unwrap();
+        let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
-        let mut conv = PartitionedConvolver::prepare(&ir, cfg, &mut ws, backend, fft).unwrap();
+        let mut conv = UniformConvolver::prepare(&ir, cfg, &mut ws, backend, fft).unwrap();
         let mut out = vec![0.0f32; x.len()];
         for blk in 0..n_blocks {
             conv.process_block(&x[blk * b..(blk + 1) * b], &mut out[blk * b..(blk + 1) * b])
@@ -295,7 +295,7 @@ fn large_ir_sweep_up_to_131k_taps_matches_f64_oracle_over_100db() {
     let simd_fft = SimdFixedFftBackend::new(backend);
     let micro_fft = MicroFftBackend::new();
 
-    // 1. PartitionedConvolver across all new large block sizes B = 256..=8192 up to 131_072 taps.
+    // 1. UniformConvolver across all new large block sizes B = 256..=8192 up to 131_072 taps.
     for &(ir_len, b) in &[
         (16_384usize, 256usize),
         (32_769, 512),
@@ -312,25 +312,25 @@ fn large_ir_sweep_up_to_131k_taps_matches_f64_oracle_over_100db() {
         let x = rng.vec(x_len, 0.8);
         let reference = oracle_fast_f64(&ir, &x);
 
-        let cfg = PartitionedConfig {
+        let cfg = UniformConfig {
             block_size: b,
             max_ir_len: ir_len,
         };
         for is_simd in [true, false] {
             let mut out = vec![0.0f32; x_len];
             if is_simd {
-                let req = PartitionedConvolver::memory_requirements(cfg, &simd_fft).unwrap();
+                let req = UniformConvolver::memory_requirements(cfg, &simd_fft).unwrap();
                 let mut ws = vec![0.0f32; req.total_f32];
                 let mut conv =
-                    PartitionedConvolver::prepare(&ir, cfg, &mut ws, backend, simd_fft).unwrap();
+                    UniformConvolver::prepare(&ir, cfg, &mut ws, backend, simd_fft).unwrap();
                 for (ib, ob) in x.chunks_exact(b).zip(out.chunks_exact_mut(b)) {
                     conv.process_block(ib, ob).unwrap();
                 }
             } else {
-                let req = PartitionedConvolver::memory_requirements(cfg, &micro_fft).unwrap();
+                let req = UniformConvolver::memory_requirements(cfg, &micro_fft).unwrap();
                 let mut ws = vec![0.0f32; req.total_f32];
                 let mut conv =
-                    PartitionedConvolver::prepare(&ir, cfg, &mut ws, backend, micro_fft).unwrap();
+                    UniformConvolver::prepare(&ir, cfg, &mut ws, backend, micro_fft).unwrap();
                 for (ib, ob) in x.chunks_exact(b).zip(out.chunks_exact_mut(b)) {
                     conv.process_block(ib, ob).unwrap();
                 }
@@ -563,7 +563,7 @@ mod fixed {
     use super::*;
     use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
     use rtconv_simd::{
-        FixedQ15NonUniformConvolver, FixedQ15PartitionedConfig, FixedQ15PartitionedConvolver,
+        FixedQ15NonUniformConvolver, FixedQ15UniformConfig, FixedQ15UniformConvolver,
         NonUniformPlan,
     };
 
@@ -681,13 +681,13 @@ mod fixed {
                 .collect();
             let reference = oracle_q15(&ir, &x);
 
-            let cfg = FixedQ15PartitionedConfig {
+            let cfg = FixedQ15UniformConfig {
                 block_size: 64,
                 max_ir_len: len,
             };
-            let req = FixedQ15PartitionedConvolver::memory_requirements(cfg).unwrap();
+            let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
             let mut ws = vec![0i16; req.total_i16];
-            let mut conv = FixedQ15PartitionedConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+            let mut conv = FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
             let mut out = vec![0i16; x.len()];
             for (xi, yo) in x.chunks(64).zip(out.chunks_mut(64)) {
                 if xi.len() == 64 {

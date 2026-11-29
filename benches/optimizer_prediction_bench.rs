@@ -3,7 +3,7 @@
 //!
 //! Compares `CostModel` predictions (`ns/sample`) against measured wall-clock execution time
 //! (`ns/sample` and per-callback `us`) for:
-//! 1. Uniform Partitioned Convolution (`PartitionedConvolver`, `B = 128..=4096`, Fig. 7.5 analogue).
+//! 1. Uniform Partitioned Convolution (`UniformConvolver`, `B = 128..=4096`, Fig. 7.5 analogue).
 //! 2. Cost-optimized NUPC (`NonUniformPlan::optimize`, `MinLoad` / `Strategy1` / `Strategy2`) vs
 //!    `default_profile` and `HybridConvolver` at `4k`, `16k`, and `64k` taps (Fig. 7.6 analogue).
 //!
@@ -18,8 +18,8 @@ use rtconv_simd::nonuniform::{
     optimizer_scratch_len,
 };
 use rtconv_simd::{
-    HybridConfig, HybridConvolver, PartitionedConfig, PartitionedConvolver, SimdBackend,
-    SimdFixedFftBackend,
+    HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    UniformConvolver,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -87,13 +87,13 @@ fn summarize_ns_per_sample(label: &str, pred_ns: f64, block_ns: &[f64], block_le
 
 fn bench_upols(ir: &[f32], block_size: usize, model: &CostModel, backend: SimdBackend) {
     let fft = SimdFixedFftBackend::new(backend);
-    let cfg = PartitionedConfig {
+    let cfg = UniformConfig {
         block_size,
         max_ir_len: ir.len(),
     };
-    let req = PartitionedConvolver::memory_requirements(cfg, &fft).unwrap();
+    let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
-    let mut conv = PartitionedConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
+    let mut conv = UniformConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
 
     let inp = vec![0.25f32; block_size];
     let mut out = vec![0.0f32; block_size];

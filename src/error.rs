@@ -1,6 +1,6 @@
 //! Typed errors for configuration, preparation, and boundary validation.
 
-use crate::artifact::ArtifactError;
+use crate::formats::artifact::ArtifactError;
 use core::fmt;
 
 /// Error returned during convolver configuration, preparation, or contract-checked calls.
@@ -25,7 +25,7 @@ pub enum ConvError {
         /// Requested block size.
         block_size: usize,
     },
-    /// FFT size is unsupported by the selected [`crate::FftBackend`].
+    /// FFT size is unsupported by the selected [`crate::dsp::fft::FftBackend`].
     UnsupportedFftSize {
         /// Requested FFT size in samples.
         fft_size: usize,

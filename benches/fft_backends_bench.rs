@@ -8,8 +8,8 @@
 
 use rtconv_simd::fft::{FftBackend, FftSize, MicroFftBackend};
 use rtconv_simd::{
-    HybridConfig, HybridConvolver, PartitionedConfig, PartitionedConvolver, SimdBackend,
-    SimdFixedFftBackend,
+    HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    UniformConvolver,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -159,13 +159,13 @@ fn bench_partitioned<F: FftBackend + Clone>(
     let ir = make_signal(ir_len, 700 + ir_len as u64);
     let input = make_signal(block_size, 800);
     let mut out = vec![0.0f32; block_size];
-    let cfg = PartitionedConfig {
+    let cfg = UniformConfig {
         block_size,
         max_ir_len: ir_len,
     };
-    let req = PartitionedConvolver::memory_requirements(cfg, &fft).unwrap();
+    let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
-    let mut conv = PartitionedConvolver::prepare(&ir, cfg, &mut ws, cmac_backend, fft).unwrap();
+    let mut conv = UniformConvolver::prepare(&ir, cfg, &mut ws, cmac_backend, fft).unwrap();
 
     let st = measure(
         || {
@@ -368,8 +368,8 @@ fn main() {
         );
     }
 
-    // 2. Full PartitionedConvolver Comparison (IR = 256, 2048, 16383; B = 32, 64, 128)
-    println!("--- 2. Full PartitionedConvolver FDL Comparison (48 kHz) ---");
+    // 2. Full UniformConvolver Comparison (IR = 256, 2048, 16383; B = 32, 64, 128)
+    println!("--- 2. Full UniformConvolver FDL Comparison (48 kHz) ---");
     println!(
         "{:<24} {:<6} {:<5} {:<8} {:<8} {:<8} {:<10} {:<8}",
         "FFT Backend", "IR", "Blk", "Med(us)", "p99(us)", "Max(us)", "p99/Dead%", "Mem(KiB)"

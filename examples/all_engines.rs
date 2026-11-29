@@ -1,9 +1,9 @@
-//! Example demonstrating `DirectConvolver`, `PartitionedConvolver`, and `HybridConvolver`
+//! Example demonstrating `DirectConvolver`, `UniformConvolver`, and `HybridConvolver`
 //! using purely static/stack buffers (zero heap allocation, `no_std`-compatible pattern).
 
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFftBackend,
-    PartitionedConfig, PartitionedConvolver, SimdBackend,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFftBackend, SimdBackend,
+    UniformConfig, UniformConvolver,
 };
 
 fn main() {
@@ -23,15 +23,15 @@ fn main() {
     let mut out_direct = [0.0f32; 64];
     direct.process_block(&input, &mut out_direct).unwrap();
 
-    // 2. PartitionedConvolver with static workspace (B=32, FFT=64)
+    // 2. UniformConvolver with static workspace (B=32, FFT=64)
     let fft = MicroFftBackend::new();
-    let p_cfg = PartitionedConfig {
+    let p_cfg = UniformConfig {
         block_size: 32,
         max_ir_len: 64,
     };
     let mut part_ws = [0.0f32; 512];
     let mut part =
-        PartitionedConvolver::prepare(&ir, p_cfg, &mut part_ws, SimdBackend::baseline(), fft)
+        UniformConvolver::prepare(&ir, p_cfg, &mut part_ws, SimdBackend::baseline(), fft)
             .expect("partitioned prepare");
     let mut out_part = [0.0f32; 64];
     part.process_block(&input[..32], &mut out_part[..32])
