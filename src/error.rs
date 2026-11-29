@@ -61,6 +61,13 @@ pub enum ConvError {
     /// Non-uniform partitioned configuration violates causality, contiguity, stage count,
     /// or per-callback deadline/budget constraints.
     InvalidNonUniformConfig,
+    /// The filter cannot be handled by the selected engine without silently losing accuracy
+    /// (for example the approximate Q1.31 engine needs an odd-length, even-symmetric FIR whose
+    /// sum of magnitudes fits its 32-bit accumulator); the engine refuses instead of degrading.
+    UnsupportedFilter {
+        /// What the engine requires and the filter does not meet.
+        reason: &'static str,
+    },
     /// A FIR artifact (WAV / raw / text) could not be parsed or decoded.
     Artifact(ArtifactError),
 }
@@ -130,6 +137,9 @@ impl fmt::Display for ConvError {
                     f,
                     "invalid non-uniform partitioned configuration (causality, contiguity, stage count, or budget violation)"
                 )
+            }
+            Self::UnsupportedFilter { reason } => {
+                write!(f, "filter not supported by this engine: {reason}")
             }
             Self::Artifact(e) => write!(f, "FIR artifact error: {e}"),
         }

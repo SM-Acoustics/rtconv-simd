@@ -22,6 +22,8 @@ pub mod q15;
 #[cfg(rtconv_q31)]
 pub mod q31_direct;
 #[cfg(rtconv_q31)]
+pub mod q31_direct_approx;
+#[cfg(rtconv_q31)]
 pub mod q31_nonuniform;
 #[cfg(rtconv_q31)]
 pub mod q31_partitioned;
@@ -57,6 +59,10 @@ pub use q15::{
 pub use q31_direct::{
     FixedQ31DirectCapabilities, FixedQ31DirectConfig, FixedQ31DirectConvolver,
     FixedQ31DirectMemoryRequirements, FixedQ31Symmetry,
+};
+#[cfg(rtconv_q31)]
+pub use q31_direct_approx::{
+    FixedQ31ApproxDirectCapabilities, FixedQ31ApproxDirectConfig, FixedQ31ApproxDirectConvolver,
 };
 #[cfg(rtconv_q31)]
 pub use q31_nonuniform::{

@@ -144,7 +144,7 @@ fn run_all(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &mut Sum
     }
 
     // Measured CPU clock, cycle-accurate timing and per-stage profile (cycle counter).
-    profile::run(wav, ws32, ws16);
+    summary.errors += profile::run(wav, ws32, ws16);
 
     // 3: peak stack of each processing call (real high-water mark on the device).
     stack_reports(wav, ws32, ws16, summary);
