@@ -89,6 +89,9 @@ jobs:
       - name: Build the firmware with the approximate auto dispatch (compile check only)
         working-directory: hardware/esp32c6-embassy
         run: cargo build --release --locked --features approx-q31-direct
+      - name: Build the firmware with the engine x taps cycle sweep (compile check only)
+        working-directory: hardware/esp32c6-embassy
+        run: cargo build --release --locked --features sweep
       - name: Build opt-in soft-float baseline (compile check only)
         working-directory: hardware/esp32c6
         run: cargo build --release --features soft-float-baseline

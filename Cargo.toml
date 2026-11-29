@@ -122,3 +122,8 @@ required-features = ["fixed-q15"]
 name = "optimizer_prediction_bench"
 harness = false
 required-features = ["nonuniform"]
+
+[[bench]]
+name = "auto_selection_bench"
+harness = false
+required-features = ["auto"]

@@ -77,7 +77,7 @@ fn clock_check() -> Option<u64> {
 }
 
 /// Mean and worst cycles of `calls` calls of `f(x, y)` on `b`-sample noise blocks.
-fn bench(
+pub(crate) fn bench(
     b: usize,
     calls: usize,
     mut f: impl FnMut(&[i32], &mut [i32]) -> Result<(), ConvError>,
@@ -381,5 +381,7 @@ pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) -> u32 {
     let failures = failures + auto_approx_stage(wav, ws32);
     approx_direct_stage(ws32);
     fdl_stage(ws32);
+    #[cfg(feature = "sweep")]
+    crate::sweep::run(wav, ws32);
     failures
 }

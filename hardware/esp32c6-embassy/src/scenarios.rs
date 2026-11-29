@@ -301,7 +301,9 @@ pub fn run<C: Clock>(
         Scenario::AutoQ31Long => {
             write_rephase_wav(LONG_TAPS, wav);
             let mut c = AutoConvolver::from_bytes(wav, 0, ws32)?;
-            if c.info().engine != AutoEngine::FixedQ31NonUniform {
+            // 2,048 taps at 64-sample blocks: the cost model of the C6 (measured) picks the
+            // hybrid with `B = 64` (346k cycles per block against the NUPC's 462k).
+            if c.info().engine != (AutoEngine::FixedQ31Hybrid { block_size: 64 }) {
                 return Err(ConvError::InvalidStateTransition);
             }
             let mut out = drive_q31(clock, seed, |x, y| c.process_i32(x, y))?;
@@ -426,7 +428,7 @@ pub const EXPECTED_APPROX: u64 = 0xef9a_5399_0c2b_e59b;
 /// Output hashes computed on the host (`tests/esp32c6_device_scenarios.rs` asserts them), in
 /// the order of [`SCENARIOS`]. The device must reproduce every one.
 pub const EXPECTED: [u64; 8] = [
-    0x42427f3f54e58b2f, // auto_q31_2048_i32
+    0xd5a049248c1516a2, // auto_q31_2048_i32 (FixedQ31Hybrid B = 64, selected by the C6 cost model)
     0x66954853c73d3a85, // auto_q15_2048_i16
     0xdb93a6d007741614, // xover_q31_255_folded
     0xdb93a6d007741614, // xover_q31_255_unfolded (identical by construction)
