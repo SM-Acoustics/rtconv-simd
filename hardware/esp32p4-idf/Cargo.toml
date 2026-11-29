@@ -1,0 +1,22 @@
+[package]
+name = "rtconv-esp32p4-idf"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "On-device calibration of rtconv-simd on ESP32-P4 (esp-idf-sys, std on ESP-IDF): f32 engines, cycle sweep"
+
+[dependencies]
+# Default features: `AutoConvolver` in its native `f32` domain (the P4 has a hardware FPU; the
+# `riscv32imafc` target selects the scalar `f32` backend: no PIE SIMD is used by the crate).
+rtconv-simd = { path = "../..", default-features = false, features = ["auto"] }
+esp-idf-sys = { version = "0.39", features = ["binstart"] }
+
+[build-dependencies]
+embuild = { version = "0.33", features = ["espidf"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = 1
