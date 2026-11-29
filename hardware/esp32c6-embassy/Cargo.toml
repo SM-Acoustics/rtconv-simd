@@ -1,8 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 [package]
 name = "rtconv-esp32c6-embassy"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "MPL-2.0"
 publish = false
 description = "On-device verification of rtconv-simd on ESP32-C6 (esp-hal + embassy, pure Rust)"
 

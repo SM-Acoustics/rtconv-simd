@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Former module paths and the former `partitioned` names keep compiling and mean the same
 //! types as their canonical replacements (docs/ARCHITECTURE.md, "Migration map").
 //!

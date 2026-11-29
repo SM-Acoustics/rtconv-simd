@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 # WSL helper for the ESP32-P4 calibration firmware: builds it, makes the application image with
 # espflash, writes it at 0x10000 (the factory app partition of the default layout: nvs 0x9000,
 # phy_init 0xf000, factory 0x10000) with the Windows espflash (the board's COM port lives on

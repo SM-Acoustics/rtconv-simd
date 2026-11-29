@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 name: Feature Request
 description: Propose a new FFT backend, architecture optimization, or API enhancement
 title: "[Feature]: "

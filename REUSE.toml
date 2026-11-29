@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
+version = 1
+SPDX-PackageName = "rtconv-simd"
+SPDX-PackageSupplier = "SM Acoustics"
+SPDX-PackageDownloadLocation = "https://github.com/SM-Acoustics/rtconv-simd"
+
+# Files that cannot carry a comment header without changing what they are or what reads them:
+# the license text, lockfiles, recorded device logs and hashes, measurement data parsed by
+# `tests/auto_cost_model.rs`, ignore/attribute files, the CODEOWNERS file, the PR template (whose
+# text is copied into every pull request) and the ESP-IDF defaults file.
+[[annotations]]
+path = [
+    "LICENSE",
+    ".gitattributes",
+    ".github/CODEOWNERS",
+    ".github/pull_request_template.md",
+    "hardware/esp32p4-idf/sdkconfig.defaults",
+    "**/.gitignore",
+    "**/.gitkeep",
+    "**/Cargo.lock",
+    "**/*.log",
+    "**/*.sha256",
+    "**/*.txt",
+    "**/*.csv",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors"
+SPDX-License-Identifier = "MPL-2.0"

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Q1.31 uniform partitioned overlap-save convolver (`FixedQ31UniformConvolver`) on the
 //! 32-bit-mantissa BFP real FFT core (`crate::dsp::fixed::fft_q31`).
 //!

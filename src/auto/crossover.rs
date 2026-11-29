@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Single-input crossover from a multi-channel FIR artifact.
 
 use crate::dsp::backend::SimdBackend;

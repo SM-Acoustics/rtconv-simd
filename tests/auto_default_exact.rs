@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Without the `approx-q31-direct` feature nothing changes: a Type I filter that the cost model
 //! sends to the direct engine (up to about 230 taps on the ESP32-C6 profile) still runs the exact
 //! engine, bit for bit; past that length the hybrid takes over (`tests/auto_convolver.rs`).

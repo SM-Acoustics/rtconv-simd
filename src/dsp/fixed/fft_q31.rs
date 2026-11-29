@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! 32-bit-mantissa block-floating-point (BFP) real FFT core for `N = 64 ..= 2048`
 //! (`fft_q31_bfp`), shared by the Q1.15 engines and usable by a Q1.31 engine family.
 //!

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Real-Time Contract (`docs/REALTIME_CONTRACT.md`)
 
 Aligned with `SM-ENG-002` (*Proposed v1*): `prepare()` belongs to **Class B** (off-callback bounded preparation); `process_sample()`, `process_block()`, and `reset()` belong to **Class A** (hard-deadline audio processing).

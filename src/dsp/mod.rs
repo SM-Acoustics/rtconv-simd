@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Transforms and kernels the engines are built on; no algorithmic policy lives here.
 //!
 //! - [`backend`]: [`backend::SimdBackend`], the SIMD level chosen once at preparation time.

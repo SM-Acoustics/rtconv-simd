@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Frequency-domain MIMO convolution with shared transforms (issue #18): outputs equal those of
 //! independent instances, the transform count is `P` forward plus `Q` inverse per block, errors
 //! are typed, and the crossover helper loads one way per artifact channel.

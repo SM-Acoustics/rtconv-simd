@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Memory Model (`docs/MEMORY_MODEL.md`)
 
 All core convolvers operate exclusively inside a single caller-owned workspace slice (`&mut [f32]` for floating-point engines, `&mut [i16]` for Q1.15/BFP engines) sized via checked arithmetic (`memory_requirements`).

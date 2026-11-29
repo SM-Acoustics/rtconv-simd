@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Roadmap (`docs/ROADMAP.md`)
 
 Evolution plan for `rtconv-simd` after `0.2.0`. Status labels keep three things apart: what is implemented on `main`, what is open, and what still needs physical hardware verification. Tracking issue: [#13](https://github.com/SM-Acoustics/rtconv-simd/issues/13).

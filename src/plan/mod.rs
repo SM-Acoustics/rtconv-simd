@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Partition planning for the non-uniform engines (`#![no_std]`, zero-alloc, integer-only).
 //!
 //! This layer decides *how* a filter is split and *when* each piece of work runs; it never

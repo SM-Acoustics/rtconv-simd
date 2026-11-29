@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Demonstrates explicit SIMD and FFT backend selection and capability inspection.
 
 #[cfg(feature = "phastft")]

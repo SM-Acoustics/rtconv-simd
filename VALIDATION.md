@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Validation & Benchmark Report (`VALIDATION.md`) — WO-RTCONV-002
 
 ## 1. Origin Commit & Acceptance Status
