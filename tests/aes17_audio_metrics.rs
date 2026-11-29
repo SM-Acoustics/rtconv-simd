@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! AES17 & ITU-R BS.1770-5 digital audio verification suite (`997 Hz` @ `48 kHz`).
 //!
 //! - Reference frequency: `997 Hz` (IEC 61606 / ITU-R BS.1770-5 Annex 1 Note 2, prime

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! CPU cycle counter of the ESP32-C6 HP core: the Espressif machine performance counter.
 //!
 //! CSR `mpccr` (0x7E2) counts the event selected by `mpcer` (0x7E0, bit 0 = cycles) while

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Integrated Fixed-Point Q1.15/BFP Non-Uniform Partitioned Convolver (`FixedQ15NonUniformConvolver`).
 //!
 //! Shares the exact representation-independent `Planning Plane` ([`NonUniformPlan`],

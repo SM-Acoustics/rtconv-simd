@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # WO-RTCONV-004F — ESP32-C6 Hardware Validation Harness
 
 **Work Order**: `RTCONV-004F`  

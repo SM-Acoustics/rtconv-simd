@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Comprehensive WO-RTCONV-002 validation suite comparing:
 //! - `MicroFftBackend` (baseline)
 //! - `SimdFixedFftBackend` (no_std SIMD: Scalar, SSE2, AVX2)

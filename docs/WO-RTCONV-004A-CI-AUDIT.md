@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # WO-RTCONV-004A — CI, macOS Zero-Allocation Harness & Dependabot Audit
 
 **Work Order**: `RTCONV-004A` (Priority P0)  

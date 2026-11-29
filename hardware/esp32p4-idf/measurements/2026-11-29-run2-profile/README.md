@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # ESP32-P4 run 2: the sweep after the P4 profile (2026-11-29)
 
 Same board, firmware, procedure and toolchains as [run 1](../2026-11-29-run1-sweep/README.md) (chip

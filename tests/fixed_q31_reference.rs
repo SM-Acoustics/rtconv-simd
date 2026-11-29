@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Q1.31 engine family (`fixed-q31`) against an exact `f64` convolution oracle.
 //!
 //! Every engine is fed Q1.31 noise at 0 dBFS and −40 dBFS through IRs with `‖h‖₁ <= 0.85` (no

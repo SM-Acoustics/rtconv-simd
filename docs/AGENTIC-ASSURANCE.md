@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Agentic assurance — RTConv SIMD
 
 Adopts the proposed [SM-ENG-005 organization standard](https://github.com/SM-Acoustics/.github/blob/main/standards/SM-ENG-005-AGENTIC-ASSURANCE.md) after maintainer acceptance. Before that merge, this file provides a review proposal and does not override accepted baseline/ADRs.

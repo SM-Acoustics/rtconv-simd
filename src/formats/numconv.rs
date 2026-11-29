@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Integer-only numeric conversions shared by the artifact decoder and the automatic layer.
 //!
 //! Nothing in this module executes a floating-point operation: IEEE 754 values are decomposed

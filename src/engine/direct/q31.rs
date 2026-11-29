@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Q1.31 direct time-domain FIR convolver (`FixedQ31DirectConvolver`) for 24/32-bit audio on
 //! FPU-less MCUs (ESP32-C6 `riscv32imac`, Cortex-M0).
 //!

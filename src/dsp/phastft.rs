@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Optional desktop SIMD FFT backend powered by `phastft 0.4.1` (`default-features = false`).
 //!
 //! ## Real-Time & Dependency Notes

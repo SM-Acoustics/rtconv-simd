@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Zero-configuration `AutoConvolver`: const workspace sizing matches the engines exactly,
 //! engine selection follows the cost model, and artifacts decode + convolve correctly in both
 //! the `f32` and the Q1.15 domain, mono and stereo, with `f32` and `i16` I/O.

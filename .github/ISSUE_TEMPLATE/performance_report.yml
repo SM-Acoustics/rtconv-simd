@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 name: Performance / Hardware Evidence Report
 description: Share reproducible benchmarks, SIMD disassembly, or target hardware measurements
 title: "[Perf]: "

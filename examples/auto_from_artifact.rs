@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Zero-configuration convolution from a FIR artifact (as exported by rePhase).
 //!
 //! Synthesizes a stereo 24-bit PCM WAV FIR in memory (stand-in for

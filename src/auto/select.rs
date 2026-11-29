@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Engine selection of the automatic layer: one cost model per target, evaluated in `const fn`.
 //!
 //! For a filter of `taps` coefficients and a host callback of `L` samples, every candidate engine
