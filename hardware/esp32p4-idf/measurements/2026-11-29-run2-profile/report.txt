@@ -1,0 +1,233 @@
+RTCONV|BEGIN|rtconv-simd on-device calibration (ESP32-P4 v1.3, ESP-IDF)
+RTCONV|INFO|domain=f32 backend=fearless_simd::Fallback max_taps=8192 ws_words=65536
+RTCONV|CLOCK|run=1 cycles=3599871 us=10001 khz=359951
+RTCONV|CLOCK|run=2 cycles=3599902 us=10005 khz=359810
+RTCONV|CLOCK|run=3 cycles=3600031 us=10001 khz=359967
+RTCONV|CLOCK|measured_khz=359951
+RTCONV|SWEEP|begin lens=3 samples=6144
+RTCONV|SWEEP|engine=direct taps=64 block=64 mean_cycles=30653 max_cycles=90266 ws_words=128
+RTCONV|SWEEP|engine=hybrid_32 taps=64 block=64 mean_cycles=52205 max_cycles=238802 ws_words=486
+RTCONV|SWEEP|auto_engine taps=64 block=64 selected=Direct
+RTCONV|SWEEP|engine=auto taps=64 block=64 mean_cycles=30855 max_cycles=102462 ws_words=128
+RTCONV|SWEEP|engine=direct taps=128 block=64 mean_cycles=51055 max_cycles=51813 ws_words=256
+RTCONV|SWEEP|engine=hybrid_32 taps=128 block=64 mean_cycles=53332 max_cycles=59873 ws_words=750
+RTCONV|SWEEP|engine=hybrid_64 taps=128 block=64 mean_cycles=62142 max_cycles=63419 ws_words=966
+RTCONV|SWEEP|auto_engine taps=128 block=64 selected=Direct
+RTCONV|SWEEP|engine=auto taps=128 block=64 mean_cycles=51115 max_cycles=51981 ws_words=256
+RTCONV|SWEEP|engine=direct taps=192 block=64 mean_cycles=71627 max_cycles=72922 ws_words=384
+RTCONV|SWEEP|engine=hybrid_32 taps=192 block=64 mean_cycles=55957 max_cycles=57361 ws_words=1014
+RTCONV|SWEEP|engine=hybrid_64 taps=192 block=64 mean_cycles=63601 max_cycles=64914 ws_words=1226
+RTCONV|SWEEP|engine=hybrid_128 taps=192 block=64 mean_cycles=84771 max_cycles=118911 ws_words=1926
+RTCONV|SWEEP|engine=nupc_preset taps=192 block=64 mean_cycles=88186 max_cycles=459688 ws_words=979
+RTCONV|SWEEP|auto_engine taps=192 block=64 selected=Hybrid { block_size: 32 }
+RTCONV|SWEEP|engine=auto taps=192 block=64 mean_cycles=56531 max_cycles=113429 ws_words=1014
+RTCONV|SWEEP|engine=direct taps=256 block=64 mean_cycles=92195 max_cycles=93965 ws_words=512
+RTCONV|SWEEP|engine=hybrid_32 taps=256 block=64 mean_cycles=58613 max_cycles=60013 ws_words=1278
+RTCONV|SWEEP|engine=hybrid_64 taps=256 block=64 mean_cycles=64911 max_cycles=66247 ws_words=1486
+RTCONV|SWEEP|engine=hybrid_128 taps=256 block=64 mean_cycles=84756 max_cycles=116211 ws_words=1926
+RTCONV|SWEEP|engine=nupc_preset taps=256 block=64 mean_cycles=87584 max_cycles=88320 ws_words=1243
+RTCONV|SWEEP|auto_engine taps=256 block=64 selected=Hybrid { block_size: 32 }
+RTCONV|SWEEP|engine=auto taps=256 block=64 mean_cycles=58639 max_cycles=63148 ws_words=1278
+RTCONV|SWEEP|engine=direct taps=384 block=64 mean_cycles=133220 max_cycles=136025 ws_words=768
+RTCONV|SWEEP|engine=hybrid_32 taps=384 block=64 mean_cycles=63949 max_cycles=65537 ws_words=1806
+RTCONV|SWEEP|engine=hybrid_64 taps=384 block=64 mean_cycles=67411 max_cycles=68867 ws_words=2006
+RTCONV|SWEEP|engine=hybrid_128 taps=384 block=64 mean_cycles=86081 max_cycles=116087 ws_words=2442
+RTCONV|SWEEP|engine=hybrid_256 taps=384 block=64 mean_cycles=127889 max_cycles=226769 ws_words=3846
+RTCONV|SWEEP|engine=nupc_preset taps=384 block=64 mean_cycles=94185 max_cycles=94930 ws_words=1771
+RTCONV|SWEEP|auto_engine taps=384 block=64 selected=Hybrid { block_size: 32 }
+RTCONV|SWEEP|engine=auto taps=384 block=64 mean_cycles=64012 max_cycles=73467 ws_words=1806
+RTCONV|SWEEP|engine=direct taps=512 block=64 mean_cycles=174265 max_cycles=178008 ws_words=1024
+RTCONV|SWEEP|engine=hybrid_32 taps=512 block=64 mean_cycles=69285 max_cycles=71033 ws_words=2334
+RTCONV|SWEEP|engine=hybrid_64 taps=512 block=64 mean_cycles=69934 max_cycles=71471 ws_words=2526
+RTCONV|SWEEP|engine=hybrid_128 taps=512 block=64 mean_cycles=87277 max_cycles=116075 ws_words=2958
+RTCONV|SWEEP|engine=hybrid_256 taps=512 block=64 mean_cycles=127879 max_cycles=226819 ws_words=3846
+RTCONV|SWEEP|engine=nupc_preset taps=512 block=64 mean_cycles=100800 max_cycles=101692 ws_words=2299
+RTCONV|SWEEP|auto_engine taps=512 block=64 selected=Hybrid { block_size: 32 }
+RTCONV|SWEEP|engine=auto taps=512 block=64 mean_cycles=69325 max_cycles=74155 ws_words=2334
+RTCONV|SWEEP|engine=direct taps=768 block=64 mean_cycles=256436 max_cycles=261970 ws_words=1536
+RTCONV|SWEEP|engine=hybrid_32 taps=768 block=64 mean_cycles=79998 max_cycles=82053 ws_words=3390
+RTCONV|SWEEP|engine=hybrid_64 taps=768 block=64 mean_cycles=75032 max_cycles=76739 ws_words=3566
+RTCONV|SWEEP|engine=hybrid_128 taps=768 block=64 mean_cycles=89755 max_cycles=116063 ws_words=3990
+RTCONV|SWEEP|engine=hybrid_256 taps=768 block=64 mean_cycles=129144 max_cycles=226607 ws_words=4874
+RTCONV|SWEEP|engine=hybrid_512 taps=768 block=64 mean_cycles=212183 max_cycles=457929 ws_words=7686
+RTCONV|SWEEP|engine=nupc_preset taps=768 block=64 mean_cycles=113793 max_cycles=114781 ws_words=3355
+RTCONV|SWEEP|auto_engine taps=768 block=64 selected=Hybrid { block_size: 64 }
+RTCONV|SWEEP|engine=auto taps=768 block=64 mean_cycles=75121 max_cycles=85473 ws_words=3566
+RTCONV|SWEEP|engine=direct taps=1024 block=64 mean_cycles=338623 max_cycles=348395 ws_words=2048
+RTCONV|SWEEP|engine=hybrid_32 taps=1024 block=64 mean_cycles=90760 max_cycles=93067 ws_words=4446
+RTCONV|SWEEP|engine=hybrid_64 taps=1024 block=64 mean_cycles=80132 max_cycles=81967 ws_words=4606
+RTCONV|SWEEP|engine=hybrid_128 taps=1024 block=64 mean_cycles=92208 max_cycles=116067 ws_words=5022
+RTCONV|SWEEP|engine=hybrid_256 taps=1024 block=64 mean_cycles=130389 max_cycles=226655 ws_words=5902
+RTCONV|SWEEP|engine=hybrid_512 taps=1024 block=64 mean_cycles=212183 max_cycles=457953 ws_words=7686
+RTCONV|SWEEP|engine=nupc_preset taps=1024 block=64 mean_cycles=124700 max_cycles=126156 ws_words=4411
+RTCONV|SWEEP|auto_engine taps=1024 block=64 selected=Hybrid { block_size: 64 }
+RTCONV|SWEEP|engine=auto taps=1024 block=64 mean_cycles=80212 max_cycles=90719 ws_words=4606
+RTCONV|SWEEP|engine=direct taps=1536 block=64 mean_cycles=503295 max_cycles=516364 ws_words=3072
+RTCONV|SWEEP|engine=hybrid_32 taps=1536 block=64 mean_cycles=112172 max_cycles=115171 ws_words=6558
+RTCONV|SWEEP|engine=hybrid_64 taps=1536 block=64 mean_cycles=90339 max_cycles=92537 ws_words=6686
+RTCONV|SWEEP|engine=hybrid_128 taps=1536 block=64 mean_cycles=97115 max_cycles=116067 ws_words=7086
+RTCONV|SWEEP|engine=hybrid_256 taps=1536 block=64 mean_cycles=132859 max_cycles=226660 ws_words=7958
+RTCONV|SWEEP|engine=hybrid_512 taps=1536 block=64 mean_cycles=213648 max_cycles=458801 ws_words=9738
+RTCONV|SWEEP|engine=nupc_preset taps=1536 block=64 mean_cycles=146841 max_cycles=148774 ws_words=6523
+RTCONV|SWEEP|auto_engine taps=1536 block=64 selected=Hybrid { block_size: 64 }
+RTCONV|SWEEP|engine=auto taps=1536 block=64 mean_cycles=90470 max_cycles=101399 ws_words=6686
+RTCONV|SWEEP|engine=direct taps=2048 block=64 mean_cycles=668410 max_cycles=692296 ws_words=4096
+RTCONV|SWEEP|engine=hybrid_32 taps=2048 block=64 mean_cycles=133779 max_cycles=140083 ws_words=8670
+RTCONV|SWEEP|engine=hybrid_64 taps=2048 block=64 mean_cycles=100651 max_cycles=103523 ws_words=8766
+RTCONV|SWEEP|engine=hybrid_128 taps=2048 block=64 mean_cycles=102235 max_cycles=116362 ws_words=9150
+RTCONV|SWEEP|engine=hybrid_256 taps=2048 block=64 mean_cycles=135562 max_cycles=227231 ws_words=10014
+RTCONV|SWEEP|engine=hybrid_512 taps=2048 block=64 mean_cycles=215046 max_cycles=459397 ws_words=11790
+RTCONV|SWEEP|engine=nupc_preset taps=2048 block=64 mean_cycles=168660 max_cycles=171216 ws_words=8635
+RTCONV|SWEEP|auto_engine taps=2048 block=64 selected=Hybrid { block_size: 64 }
+RTCONV|SWEEP|engine=auto taps=2048 block=64 mean_cycles=100733 max_cycles=113593 ws_words=8766
+RTCONV|SWEEP|engine=hybrid_32 taps=3072 block=64 mean_cycles=178468 max_cycles=192455 ws_words=12894
+RTCONV|SWEEP|engine=hybrid_64 taps=3072 block=64 mean_cycles=122126 max_cycles=126979 ws_words=12926
+RTCONV|SWEEP|engine=hybrid_128 taps=3072 block=64 mean_cycles=112706 max_cycles=116433 ws_words=13278
+RTCONV|SWEEP|engine=hybrid_256 taps=3072 block=64 mean_cycles=140658 max_cycles=227203 ws_words=14126
+RTCONV|SWEEP|engine=hybrid_512 taps=3072 block=64 mean_cycles=217630 max_cycles=459361 ws_words=15894
+RTCONV|SWEEP|engine=nupc_preset taps=3072 block=64 mean_cycles=146103 max_cycles=195608 ws_words=15448
+RTCONV|SWEEP|auto_engine taps=3072 block=64 selected=Hybrid { block_size: 128 }
+RTCONV|SWEEP|engine=auto taps=3072 block=64 mean_cycles=112951 max_cycles=125722 ws_words=13278
+RTCONV|SWEEP|engine=hybrid_32 taps=4096 block=64 mean_cycles=224649 max_cycles=239601 ws_words=17118
+RTCONV|SWEEP|engine=hybrid_64 taps=4096 block=64 mean_cycles=144334 max_cycles=150143 ws_words=17086
+RTCONV|SWEEP|engine=hybrid_128 taps=4096 block=64 mean_cycles=123676 max_cycles=139296 ws_words=17406
+RTCONV|SWEEP|engine=hybrid_256 taps=4096 block=64 mean_cycles=146416 max_cycles=228625 ws_words=18238
+RTCONV|SWEEP|engine=hybrid_512 taps=4096 block=64 mean_cycles=220749 max_cycles=461401 ws_words=19998
+RTCONV|SWEEP|engine=nupc_preset taps=4096 block=64 mean_cycles=152257 max_cycles=209144 ws_words=19560
+RTCONV|SWEEP|auto_engine taps=4096 block=64 selected=Hybrid { block_size: 128 }
+RTCONV|SWEEP|engine=auto taps=4096 block=64 mean_cycles=123869 max_cycles=145092 ws_words=17406
+RTCONV|SWEEP|engine=hybrid_32 taps=6144 block=64 mean_cycles=338546 max_cycles=348055 ws_words=25566
+RTCONV|SWEEP|engine=hybrid_64 taps=6144 block=64 mean_cycles=198591 max_cycles=200973 ws_words=25406
+RTCONV|SWEEP|engine=hybrid_128 taps=6144 block=64 mean_cycles=149645 max_cycles=186996 ws_words=25662
+RTCONV|SWEEP|engine=hybrid_256 taps=6144 block=64 mean_cycles=158972 max_cycles=228807 ws_words=26462
+RTCONV|SWEEP|engine=hybrid_512 taps=6144 block=64 mean_cycles=226748 max_cycles=462175 ws_words=28206
+RTCONV|SWEEP|engine=nupc_preset taps=6144 block=64 mean_cycles=164589 max_cycles=234992 ws_words=27784
+RTCONV|SWEEP|auto_engine taps=6144 block=64 selected=Hybrid { block_size: 128 }
+RTCONV|SWEEP|engine=auto taps=6144 block=64 mean_cycles=149852 max_cycles=192666 ws_words=25662
+RTCONV|SWEEP|engine=hybrid_32 taps=8192 block=64 mean_cycles=436703 max_cycles=448521 ws_words=34014
+RTCONV|SWEEP|engine=hybrid_64 taps=8192 block=64 mean_cycles=245741 max_cycles=248483 ws_words=33726
+RTCONV|SWEEP|engine=hybrid_128 taps=8192 block=64 mean_cycles=172632 max_cycles=234484 ws_words=33918
+RTCONV|SWEEP|engine=hybrid_256 taps=8192 block=64 mean_cycles=170195 max_cycles=229589 ws_words=34686
+RTCONV|SWEEP|engine=hybrid_512 taps=8192 block=64 mean_cycles=232408 max_cycles=463201 ws_words=36414
+RTCONV|SWEEP|engine=nupc_preset taps=8192 block=64 mean_cycles=175737 max_cycles=258088 ws_words=36008
+RTCONV|SWEEP|auto_engine taps=8192 block=64 selected=Hybrid { block_size: 128 }
+RTCONV|SWEEP|engine=auto taps=8192 block=64 mean_cycles=172830 max_cycles=240120 ws_words=33918
+RTCONV|SWEEP|engine=direct taps=128 block=32 mean_cycles=25615 max_cycles=31418 ws_words=256
+RTCONV|SWEEP|engine=hybrid_32 taps=128 block=32 mean_cycles=26789 max_cycles=30092 ws_words=750
+RTCONV|SWEEP|engine=hybrid_64 taps=128 block=32 mean_cycles=31158 max_cycles=46193 ws_words=966
+RTCONV|SWEEP|auto_engine taps=128 block=32 selected=Direct
+RTCONV|SWEEP|engine=auto taps=128 block=32 mean_cycles=25658 max_cycles=28874 ws_words=256
+RTCONV|SWEEP|engine=direct taps=256 block=32 mean_cycles=46139 max_cycles=47096 ws_words=512
+RTCONV|SWEEP|engine=hybrid_32 taps=256 block=32 mean_cycles=29452 max_cycles=30688 ws_words=1278
+RTCONV|SWEEP|engine=hybrid_64 taps=256 block=32 mean_cycles=32539 max_cycles=46053 ws_words=1486
+RTCONV|SWEEP|engine=hybrid_128 taps=256 block=32 mean_cycles=42503 max_cycles=89211 ws_words=1926
+RTCONV|SWEEP|engine=nupc_preset taps=256 block=32 mean_cycles=43839 max_cycles=49479 ws_words=1243
+RTCONV|SWEEP|auto_engine taps=256 block=32 selected=Hybrid { block_size: 32 }
+RTCONV|SWEEP|engine=auto taps=256 block=32 mean_cycles=29441 max_cycles=33637 ws_words=1278
+RTCONV|SWEEP|engine=direct taps=512 block=32 mean_cycles=87174 max_cycles=89231 ws_words=1024
+RTCONV|SWEEP|engine=hybrid_32 taps=512 block=32 mean_cycles=34773 max_cycles=36173 ws_words=2334
+RTCONV|SWEEP|engine=hybrid_64 taps=512 block=32 mean_cycles=35077 max_cycles=46013 ws_words=2526
+RTCONV|SWEEP|engine=hybrid_128 taps=512 block=32 mean_cycles=43797 max_cycles=89017 ws_words=2958
+RTCONV|SWEEP|engine=hybrid_256 taps=512 block=32 mean_cycles=64049 max_cycles=179373 ws_words=3846
+RTCONV|SWEEP|engine=nupc_preset taps=512 block=32 mean_cycles=50441 max_cycles=54665 ws_words=2299
+RTCONV|SWEEP|auto_engine taps=512 block=32 selected=Hybrid { block_size: 32 }
+RTCONV|SWEEP|engine=auto taps=512 block=32 mean_cycles=34774 max_cycles=38744 ws_words=2334
+RTCONV|SWEEP|engine=direct taps=1024 block=32 mean_cycles=169357 max_cycles=173223 ws_words=2048
+RTCONV|SWEEP|engine=hybrid_32 taps=1024 block=32 mean_cycles=45477 max_cycles=47179 ws_words=4446
+RTCONV|SWEEP|engine=hybrid_64 taps=1024 block=32 mean_cycles=40163 max_cycles=46001 ws_words=4606
+RTCONV|SWEEP|engine=hybrid_128 taps=1024 block=32 mean_cycles=46292 max_cycles=89016 ws_words=5022
+RTCONV|SWEEP|engine=hybrid_256 taps=1024 block=32 mean_cycles=65322 max_cycles=179255 ws_words=5902
+RTCONV|SWEEP|engine=hybrid_512 taps=1024 block=32 mean_cycles=106199 max_cycles=369623 ws_words=7686
+RTCONV|SWEEP|engine=nupc_preset taps=1024 block=32 mean_cycles=62353 max_cycles=73854 ws_words=4411
+RTCONV|SWEEP|auto_engine taps=1024 block=32 selected=Hybrid { block_size: 64 }
+RTCONV|SWEEP|engine=auto taps=1024 block=32 mean_cycles=40214 max_cycles=47835 ws_words=4606
+RTCONV|SWEEP|engine=direct taps=2048 block=32 mean_cycles=334205 max_cycles=343804 ws_words=4096
+RTCONV|SWEEP|engine=hybrid_32 taps=2048 block=32 mean_cycles=67004 max_cycles=69959 ws_words=8670
+RTCONV|SWEEP|engine=hybrid_64 taps=2048 block=32 mean_cycles=50439 max_cycles=57685 ws_words=8766
+RTCONV|SWEEP|engine=hybrid_128 taps=2048 block=32 mean_cycles=51320 max_cycles=89288 ws_words=9150
+RTCONV|SWEEP|engine=hybrid_256 taps=2048 block=32 mean_cycles=67950 max_cycles=179791 ws_words=10014
+RTCONV|SWEEP|engine=hybrid_512 taps=2048 block=32 mean_cycles=107624 max_cycles=371051 ws_words=11790
+RTCONV|SWEEP|engine=nupc_preset taps=2048 block=32 mean_cycles=84376 max_cycles=97024 ws_words=8635
+RTCONV|SWEEP|auto_engine taps=2048 block=32 selected=Hybrid { block_size: 64 }
+RTCONV|SWEEP|engine=auto taps=2048 block=32 mean_cycles=50476 max_cycles=63476 ws_words=8766
+RTCONV|SWEEP|engine=hybrid_32 taps=4096 block=32 mean_cycles=112477 max_cycles=123169 ws_words=17118
+RTCONV|SWEEP|engine=hybrid_64 taps=4096 block=32 mean_cycles=72227 max_cycles=103822 ws_words=17086
+RTCONV|SWEEP|engine=hybrid_128 taps=4096 block=32 mean_cycles=61986 max_cycles=90072 ws_words=17406
+RTCONV|SWEEP|engine=hybrid_256 taps=4096 block=32 mean_cycles=73395 max_cycles=181149 ws_words=18238
+RTCONV|SWEEP|engine=hybrid_512 taps=4096 block=32 mean_cycles=110491 max_cycles=373081 ws_words=19998
+RTCONV|SWEEP|engine=nupc_preset taps=4096 block=32 mean_cycles=76195 max_cycles=117678 ws_words=19560
+RTCONV|SWEEP|auto_engine taps=4096 block=32 selected=Hybrid { block_size: 128 }
+RTCONV|SWEEP|engine=auto taps=4096 block=32 mean_cycles=62094 max_cycles=91473 ws_words=17406
+RTCONV|SWEEP|engine=hybrid_32 taps=8192 block=32 mean_cycles=218481 max_cycles=228893 ws_words=34014
+RTCONV|SWEEP|engine=hybrid_64 taps=8192 block=32 mean_cycles=122942 max_cycles=202082 ws_words=33726
+RTCONV|SWEEP|engine=hybrid_128 taps=8192 block=32 mean_cycles=86544 max_cycles=90572 ws_words=33918
+RTCONV|SWEEP|engine=hybrid_256 taps=8192 block=32 mean_cycles=85277 max_cycles=182167 ws_words=34686
+RTCONV|SWEEP|engine=hybrid_512 taps=8192 block=32 mean_cycles=116395 max_cycles=374737 ws_words=36414
+RTCONV|SWEEP|engine=nupc_preset taps=8192 block=32 mean_cycles=87929 max_cycles=136630 ws_words=36008
+RTCONV|SWEEP|auto_engine taps=8192 block=32 selected=Hybrid { block_size: 128 }
+RTCONV|SWEEP|engine=auto taps=8192 block=32 mean_cycles=86635 max_cycles=93824 ws_words=33918
+RTCONV|SWEEP|engine=direct taps=128 block=128 mean_cycles=102107 max_cycles=107838 ws_words=256
+RTCONV|SWEEP|engine=hybrid_32 taps=128 block=128 mean_cycles=106225 max_cycles=109683 ws_words=750
+RTCONV|SWEEP|engine=hybrid_64 taps=128 block=128 mean_cycles=123921 max_cycles=125256 ws_words=966
+RTCONV|SWEEP|auto_engine taps=128 block=128 selected=Direct
+RTCONV|SWEEP|engine=auto taps=128 block=128 mean_cycles=102100 max_cycles=105784 ws_words=256
+RTCONV|SWEEP|engine=direct taps=256 block=128 mean_cycles=184089 max_cycles=186917 ws_words=512
+RTCONV|SWEEP|engine=hybrid_32 taps=256 block=128 mean_cycles=116910 max_cycles=118434 ws_words=1278
+RTCONV|SWEEP|engine=hybrid_64 taps=256 block=128 mean_cycles=129514 max_cycles=130939 ws_words=1486
+RTCONV|SWEEP|engine=hybrid_128 taps=256 block=128 mean_cycles=169520 max_cycles=173587 ws_words=1926
+RTCONV|SWEEP|engine=nupc_preset taps=256 block=128 mean_cycles=174992 max_cycles=175860 ws_words=1243
+RTCONV|SWEEP|auto_engine taps=256 block=128 selected=Hybrid { block_size: 32 }
+RTCONV|SWEEP|engine=auto taps=256 block=128 mean_cycles=116873 max_cycles=121490 ws_words=1278
+RTCONV|SWEEP|engine=direct taps=512 block=128 mean_cycles=348359 max_cycles=355387 ws_words=1024
+RTCONV|SWEEP|engine=hybrid_32 taps=512 block=128 mean_cycles=138291 max_cycles=140457 ws_words=2334
+RTCONV|SWEEP|engine=hybrid_64 taps=512 block=128 mean_cycles=139623 max_cycles=141385 ws_words=2526
+RTCONV|SWEEP|engine=hybrid_128 taps=512 block=128 mean_cycles=174336 max_cycles=176489 ws_words=2958
+RTCONV|SWEEP|engine=hybrid_256 taps=512 block=128 mean_cycles=255606 max_cycles=322127 ws_words=3846
+RTCONV|SWEEP|engine=nupc_preset taps=512 block=128 mean_cycles=201293 max_cycles=202275 ws_words=2299
+RTCONV|SWEEP|auto_engine taps=512 block=128 selected=Hybrid { block_size: 32 }
+RTCONV|SWEEP|engine=auto taps=512 block=128 mean_cycles=138239 max_cycles=143088 ws_words=2334
+RTCONV|SWEEP|engine=direct taps=1024 block=128 mean_cycles=677139 max_cycles=691265 ws_words=2048
+RTCONV|SWEEP|engine=hybrid_32 taps=1024 block=128 mean_cycles=181099 max_cycles=184455 ws_words=4446
+RTCONV|SWEEP|engine=hybrid_64 taps=1024 block=128 mean_cycles=160019 max_cycles=162389 ws_words=4606
+RTCONV|SWEEP|engine=hybrid_128 taps=1024 block=128 mean_cycles=184360 max_cycles=186361 ws_words=5022
+RTCONV|SWEEP|engine=hybrid_256 taps=1024 block=128 mean_cycles=260626 max_cycles=322441 ws_words=5902
+RTCONV|SWEEP|engine=hybrid_512 taps=1024 block=128 mean_cycles=424248 max_cycles=635543 ws_words=7686
+RTCONV|SWEEP|engine=nupc_preset taps=1024 block=128 mean_cycles=249010 max_cycles=251388 ws_words=4411
+RTCONV|SWEEP|auto_engine taps=1024 block=128 selected=Hybrid { block_size: 64 }
+RTCONV|SWEEP|engine=auto taps=1024 block=128 mean_cycles=160021 max_cycles=168550 ws_words=4606
+RTCONV|SWEEP|engine=direct taps=2048 block=128 mean_cycles=1336507 max_cycles=1365284 ws_words=4096
+RTCONV|SWEEP|engine=hybrid_32 taps=2048 block=128 mean_cycles=267223 max_cycles=273371 ws_words=8670
+RTCONV|SWEEP|engine=hybrid_64 taps=2048 block=128 mean_cycles=200946 max_cycles=204879 ws_words=8766
+RTCONV|SWEEP|engine=hybrid_128 taps=2048 block=128 mean_cycles=204218 max_cycles=208007 ws_words=9150
+RTCONV|SWEEP|engine=hybrid_256 taps=2048 block=128 mean_cycles=270722 max_cycles=322517 ws_words=10014
+RTCONV|SWEEP|engine=hybrid_512 taps=2048 block=128 mean_cycles=429816 max_cycles=636559 ws_words=11790
+RTCONV|SWEEP|engine=nupc_preset taps=2048 block=128 mean_cycles=337140 max_cycles=341638 ws_words=8635
+RTCONV|SWEEP|auto_engine taps=2048 block=128 selected=Hybrid { block_size: 64 }
+RTCONV|SWEEP|engine=auto taps=2048 block=128 mean_cycles=201093 max_cycles=211746 ws_words=8766
+RTCONV|SWEEP|engine=hybrid_32 taps=4096 block=128 mean_cycles=448778 max_cycles=464361 ws_words=17118
+RTCONV|SWEEP|engine=hybrid_64 taps=4096 block=128 mean_cycles=288224 max_cycles=295605 ws_words=17086
+RTCONV|SWEEP|engine=hybrid_128 taps=4096 block=128 mean_cycles=247362 max_cycles=253641 ws_words=17406
+RTCONV|SWEEP|engine=hybrid_256 taps=4096 block=128 mean_cycles=292495 max_cycles=324131 ws_words=18238
+RTCONV|SWEEP|engine=hybrid_512 taps=4096 block=128 mean_cycles=441131 max_cycles=638637 ws_words=19998
+RTCONV|SWEEP|engine=nupc_preset taps=4096 block=128 mean_cycles=304493 max_cycles=403548 ws_words=19560
+RTCONV|SWEEP|auto_engine taps=4096 block=128 selected=Hybrid { block_size: 128 }
+RTCONV|SWEEP|engine=auto taps=4096 block=128 mean_cycles=247653 max_cycles=262365 ws_words=17406
+RTCONV|SWEEP|engine=hybrid_32 taps=8192 block=128 mean_cycles=873018 max_cycles=889025 ws_words=34014
+RTCONV|SWEEP|engine=hybrid_64 taps=8192 block=128 mean_cycles=491092 max_cycles=495807 ws_words=33726
+RTCONV|SWEEP|engine=hybrid_128 taps=8192 block=128 mean_cycles=345001 max_cycles=351569 ws_words=33918
+RTCONV|SWEEP|engine=hybrid_256 taps=8192 block=128 mean_cycles=339914 max_cycles=361492 ws_words=34686
+RTCONV|SWEEP|engine=hybrid_512 taps=8192 block=128 mean_cycles=464399 max_cycles=640417 ws_words=36414
+RTCONV|SWEEP|engine=nupc_preset taps=8192 block=128 mean_cycles=351412 max_cycles=501198 ws_words=36008
+RTCONV|SWEEP|auto_engine taps=8192 block=128 selected=Hybrid { block_size: 128 }
+RTCONV|SWEEP|engine=auto taps=8192 block=128 mean_cycles=345344 max_cycles=357721 ws_words=33918
+RTCONV|SWEEP|end
+RTCONV|P4|agree engine=hybrid_64_spread taps=2048 max_abs_diff_e9=40 rel_to_peak_ppm=0 within=yes
+RTCONV|P4|agree engine=nupc_preset taps=2048 max_abs_diff_e9=46 rel_to_peak_ppm=0 within=yes
+RTCONV|P4|agree engine=auto taps=2048 max_abs_diff_e9=40 rel_to_peak_ppm=0 within=yes
+RTCONV|P4|subnormal loop=normal macs=65536 cycles=1247406 cycles_per_mac_x100=1903
+RTCONV|P4|subnormal loop=subnormal macs=65536 cycles=1378392 cycles_per_mac_x100=2103
+RTCONV|P4|subnormal loop=zero macs=65536 cycles=1182943 cycles_per_mac_x100=1805
+RTCONV|P4|subnormal engine=direct_normal taps=255 block=64 mean_cycles=91959 max_cycles=94689
+RTCONV|P4|subnormal engine=direct_subnormal taps=255 block=64 mean_cycles=94103 max_cycles=96606
+RTCONV|END
+RTCONV|SUMMARY|run=1 errors=0 RESULT=PASS

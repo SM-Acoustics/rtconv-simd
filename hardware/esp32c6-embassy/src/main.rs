@@ -20,6 +20,8 @@
 mod cycles;
 mod profile;
 mod scenarios;
+#[cfg(feature = "sweep")]
+mod sweep;
 
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
@@ -49,7 +51,20 @@ const STACK_BUDGET: usize = 512;
 
 static WAV: ConstStaticCell<[u8; wav_bytes(LONG_TAPS)]> =
     ConstStaticCell::new([0; wav_bytes(LONG_TAPS)]);
-static WS32: ConstStaticCell<[i32; WS_I32_WORDS]> = ConstStaticCell::new([0; WS_I32_WORDS]);
+/// Longest filter of the optional `sweep` feature (engine x taps cycle sweep, #24 / #30).
+#[cfg(feature = "sweep")]
+pub const SWEEP_MAX_TAPS: usize = 4096;
+/// Words of the shared `i32` workspace: the scenarios' need, or the sweep's when that is larger.
+const WS32_WORDS: usize = if cfg!(feature = "sweep") && WS_I32_WORDS < SWEEP_WORDS {
+    SWEEP_WORDS
+} else {
+    WS_I32_WORDS
+};
+#[cfg(feature = "sweep")]
+const SWEEP_WORDS: usize = rtconv_simd::auto::workspace_len_q31(SWEEP_MAX_TAPS);
+#[cfg(not(feature = "sweep"))]
+const SWEEP_WORDS: usize = 0;
+static WS32: ConstStaticCell<[i32; WS32_WORDS]> = ConstStaticCell::new([0; WS32_WORDS]);
 static WS16: ConstStaticCell<[i16; WS_I16_WORDS]> = ConstStaticCell::new([0; WS_I16_WORDS]);
 
 /// Report run counter (the report repeats).
@@ -122,7 +137,7 @@ fn run_all(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &mut Sum
     );
     println!(
         "RTCONV|INFO|static_bytes ws_i32={} ws_i16={} wav={}",
-        4 * WS_I32_WORDS,
+        4 * WS32_WORDS,
         2 * WS_I16_WORDS,
         wav_bytes(LONG_TAPS)
     );

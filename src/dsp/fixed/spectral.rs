@@ -129,10 +129,14 @@ pub(crate) const fn q31_storage_bits(partitions: usize) -> u32 {
 
 /// Forward-transforms Q1.31 taps `ir[start..start + len]` (zero-padded to `n`) and stores the
 /// spectrum as `i32` BFP with `|mant| <= 2^bits`, returning the exponent (`X ≈ mant·2^e`).
+///
+/// Takes the tap source as `&dyn Fn` so that the engines (uniform, hybrid, non-uniform) share one
+/// copy of this function instead of one per closure type: this is preparation (Class B), and the
+/// code is the largest generic function of the Q1.31 stack.
 #[cfg(rtconv_q31)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare_partition_q31<F: Fn(usize) -> i32>(
-    tap: &F,
+pub(crate) fn prepare_partition_q31(
+    tap: &dyn Fn(usize) -> i32,
     start: usize,
     len: usize,
     n: usize,

@@ -68,6 +68,15 @@ pub enum ConvError {
         /// What the engine requires and the filter does not meet.
         reason: &'static str,
     },
+    /// The FIR artifact declares a sample rate different from the real-time stream it is to be run
+    /// on (`AutoHints::stream_rate`). A filter designed at one rate and run at another has every
+    /// frequency feature scaled by the ratio of the rates.
+    SampleRateMismatch {
+        /// Sample rate declared by the artifact, in Hz.
+        artifact_hz: u32,
+        /// Sample rate of the stream, in Hz.
+        stream_hz: u32,
+    },
     /// A FIR artifact (WAV / raw / text) could not be parsed or decoded.
     Artifact(ArtifactError),
 }
@@ -141,6 +150,13 @@ impl fmt::Display for ConvError {
             Self::UnsupportedFilter { reason } => {
                 write!(f, "filter not supported by this engine: {reason}")
             }
+            Self::SampleRateMismatch {
+                artifact_hz,
+                stream_hz,
+            } => write!(
+                f,
+                "FIR artifact is declared at {artifact_hz} Hz but the stream runs at {stream_hz} Hz"
+            ),
             Self::Artifact(e) => write!(f, "FIR artifact error: {e}"),
         }
     }
