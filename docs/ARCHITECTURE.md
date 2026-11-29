@@ -60,7 +60,7 @@ src/
 ├── engine/               ALGORITHM x NUMERIC DOMAIN
 │   ├── mod.rs            EngineKind, Capabilities
 │   ├── direct/           f32.rs  q15.rs  q31.rs  q31_approx.rs
-│   ├── uniform/          f32.rs  q15.rs  q31.rs
+│   ├── uniform/          f32.rs  mimo.rs  q15.rs  q31.rs
 │   ├── hybrid/           f32.rs  q31.rs
 │   └── nonuniform/       f32.rs  stages.rs  q15.rs  q31.rs
 ├── plan/                 spec.rs  optimizer.rs  scheduler.rs  memory.rs
@@ -83,6 +83,7 @@ The two axes of the crate are the **algorithm** (the folder under `engine/`) and
 - `dsp/phastft.rs` (feature `phastft`): desktop `PhastFftBackend` over `phastft`.
 - `dsp/fixed/` (feature `fixed-q15`): Q1.15 conversion and rounding (`q15.rs`); block-floating-point FFT core: `fft_q31.rs` (`i32` mantissas x Q1.31 twiddles, one RNE per product, per-pass headroom detection, real-input packing per Sorensen et al. 1987, staged in `log2(N)` steps, generic over `[i32]` and packed `[i16]`), `spectral.rs` (shared partition transform, guard-bit exact `i64` CMAC, in-place accumulator normalization), `fft_q15.rs` (the earlier public Q1.15 FFT API) and `block_float.rs` (block-floating-point primitives and per-partition tap quantization).
 - `engine/direct/`: `f32` reverse-indexed circular buffer with unit-stride SIMD dot product; `q15` with an `i64` accumulator; `q31` exact (FIR Type I folding only where it is faster, not on `riscv32`); `q31_approx` opt-in, not bit-exact (`docs/Q31-APPROX-DIRECT.md`).
+- `engine/uniform/mimo.rs` (`f32`): the same FDL generalized to `P` inputs and `Q` outputs, one spectral delay line per input and one spectrum set per path, so every input block is transformed once and every output block once (a single-input crossover is bit-identical to independent instances); `MimoConfig::workspace_len` is the `const fn` sizing.
 - `engine/uniform/`: 50 % overlap-save uniform FDL, `block_size` in `32..=8192` (`f32`) or `32..=1024` (fixed point); the time-distributed helpers are what the non-uniform engines build on.
 - `engine/hybrid/`: direct head plus uniform FFT tail with `head_len == tail_block_size`, 0-sample latency. `f32` has optional tail spreading; `q31` (feature `fixed-q31`) is burst-only and each of head and tail is rounded once, so the sum is within 1 LSB of the uniform engine's own error. There is deliberately no `q15` hybrid (16-bit resolution), and `auto` does not select the Q1.31 hybrid until it is measured on the target.
 - `plan/` (feature `nonuniform`): see the three planes below.
