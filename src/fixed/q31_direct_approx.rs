@@ -161,6 +161,37 @@ impl<'a> FixedQ31ApproxDirectConvolver<'a> {
             .saturating_add(CHUNK)
     }
 
+    /// Checks, without preparing anything, that `len` taps supplied by `tap(i)` are a filter this
+    /// engine accepts (what [`Self::prepare_with`] checks about the filter itself): an odd
+    /// length, exactly even-symmetric taps and `‖h‖₁` within the accumulator headroom.
+    ///
+    /// # Errors
+    /// [`ConvError::EmptyIr`] for `len == 0`, [`ConvError::UnsupportedFilter`] otherwise.
+    pub fn check_filter<F: Fn(usize) -> i32>(len: usize, tap: F) -> Result<(), ConvError> {
+        Self::filter_l1(len, &tap).map(|_| ())
+    }
+
+    /// Validates the filter and returns `‖h‖₁` in Q1.31 units.
+    fn filter_l1<F: Fn(usize) -> i32>(len: usize, tap: &F) -> Result<u64, ConvError> {
+        if len == 0 {
+            return Err(ConvError::EmptyIr);
+        }
+        if len.is_multiple_of(2) || !(0..len / 2).all(|k| tap(k) == tap(len - 1 - k)) {
+            return Err(ConvError::UnsupportedFilter {
+                reason: "needs an odd-length, even-symmetric (FIR Type I) filter",
+            });
+        }
+        let m = len / 2;
+        let l1: u64 = (0..len).map(|k| i64::from(tap(k)).unsigned_abs()).sum();
+        // |acc| <= ‖h‖₁/4 + (m + 1) (the floors push at most one LSB per product downward).
+        if l1 > 4 * (i32::MAX as u64 - m as u64 - 1) {
+            return Err(ConvError::UnsupportedFilter {
+                reason: "sum of |h| (about 4.0 or more) can overflow the 32-bit accumulator",
+            });
+        }
+        Ok(l1)
+    }
+
     /// Prepares the convolver from Q1.31 taps (`tap / 2^31`).
     pub fn prepare(
         ir: &[i32],
@@ -182,28 +213,14 @@ impl<'a> FixedQ31ApproxDirectConvolver<'a> {
         config: FixedQ31ApproxDirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
-        if len == 0 {
-            return Err(ConvError::EmptyIr);
-        }
         if len > config.max_ir_len {
             return Err(ConvError::IrTooLong {
                 ir_len: len,
                 max_ir_len: config.max_ir_len,
             });
         }
-        if len.is_multiple_of(2) || !(0..len / 2).all(|k| tap(k) == tap(len - 1 - k)) {
-            return Err(ConvError::UnsupportedFilter {
-                reason: "needs an odd-length, even-symmetric (FIR Type I) filter",
-            });
-        }
+        let l1 = Self::filter_l1(len, &tap)?;
         let m = len / 2;
-        let l1: u64 = (0..len).map(|k| i64::from(tap(k)).unsigned_abs()).sum();
-        // |acc| <= ‖h‖₁/4 + (m + 1) (the floors push at most one LSB per product downward).
-        if l1 > 4 * (i32::MAX as u64 - m as u64 - 1) {
-            return Err(ConvError::UnsupportedFilter {
-                reason: "sum of |h| (about 4.0 or more) can overflow the 32-bit accumulator",
-            });
-        }
         let required = Self::workspace_len(config.max_ir_len);
         if workspace.len() < required {
             return Err(ConvError::WorkspaceTooSmall {
