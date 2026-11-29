@@ -1,0 +1,13 @@
+# The Waveshare ESP32-P4-WIFI6-POE-ETH carries a chip revision v1.3. ESP-IDF supports revisions
+# below 3.0 and from 3.0 on as mutually exclusive builds ("huge hardware difference").
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
+# The sweep runs for seconds without yielding.
+CONFIG_ESP_TASK_WDT_INIT=n
+CONFIG_FREERTOS_HZ=100
+# ESP-IDF 6.x defaults to picolibc; the `libc` crate's `espidf` constants (O_CREAT, O_TRUNC, ...)
+# are newlib's, and `esp-idf-sys` checks them at compile time.
+CONFIG_LIBC_NEWLIB=y
