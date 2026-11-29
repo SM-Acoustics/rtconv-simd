@@ -77,6 +77,13 @@ pub enum ConvError {
         /// Sample rate of the stream, in Hz.
         stream_hz: u32,
     },
+    /// A MIMO path names an input or output that the convolver does not have.
+    PathOutOfRange {
+        /// Requested input index.
+        input: usize,
+        /// Requested output index.
+        output: usize,
+    },
     /// A FIR artifact (WAV / raw / text) could not be parsed or decoded.
     Artifact(ArtifactError),
 }
@@ -157,6 +164,12 @@ impl fmt::Display for ConvError {
                 f,
                 "FIR artifact is declared at {artifact_hz} Hz but the stream runs at {stream_hz} Hz"
             ),
+            Self::PathOutOfRange { input, output } => {
+                write!(
+                    f,
+                    "path {input} -> {output} is outside the convolver's inputs and outputs"
+                )
+            }
             Self::Artifact(e) => write!(f, "FIR artifact error: {e}"),
         }
     }

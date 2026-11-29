@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+### `MimoConvolver`: frequency-domain MIMO with shared transforms (#18, first part)
+
+- **New `MimoConvolver` as a runtime `P x Q` engine** (`engine::uniform::mimo`, with `MimoConfig`, `MimoMemoryRequirements`, the `const fn` `MimoConfig::workspace_len`, and the new `ConvError::PathOutOfRange`): `P` inputs and `Q` outputs joined by up to `P x Q` FIR paths, one spectral delay line per input, one accumulator reused per output, caller-owned workspace, no allocation. Each input block is transformed **once** and each output block **once** (independent instances need `P x Q` of each); only the spectral multiply-accumulates are per path. `set_path` / `set_path_with` (Class B) load a filter; `auto::crossover_from_artifact` (feature `auto`, the engine layer does not read files) builds the single-input crossover from a multi-channel artifact (one way per channel). True stereo is the `2 x 2` configuration.
+- **Tests** (`tests/mimo.rs`, plus a case in `tests/no_alloc_rt.rs`): a single input with three ways of different lengths is **bit-identical** to independent `UniformConvolver`s; `2 x 2` matches the exact `f64` sum of its paths above 100 dB SNR; a counting FFT backend shows exactly `P` forward and `Q` inverse transforms per block; typed errors; reset; `const` sizing equals the checked requirements; the crossover helper against the `f64` oracle. Example: `examples/mimo_crossover.rs`.
+- **Not done (still open in #18)**: the non-uniform (NUPC) MIMO with a common partition and per-segment frequency-domain accumulation, the Q1.15/Q1.31 counterparts, and the dual-channel single-complex-FFT fast path of `AutoStereoConvolver` (it needs a complex FFT kernel the crate does not have, and the thesis' gain is 1.56x at `N <= 128` falling to 1.03x at `N >= 16k`).
+
 ### `AutoConvolver`: measured, engine-level selection with worst-callback objective and hints (#30, #24)
 
 - **Why**: on the measured host the old operation-count model sent filters of 5,121 to 16,384 taps to the non-uniform engine, 50-80 % slower on average and about twice as slow in the p99 callback than the best hybrid (reproduced on an AMD Ryzen 3 PRO 2300U; reported on a Xeon in #30). On the ESP32-C6 the Q1.31 hybrid, which `AutoConvolver` did not know, beats the non-uniform engine at every length from 256 to 4,096 taps.

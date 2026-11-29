@@ -2,9 +2,11 @@
 //! per numeric domain. The non-uniform counterpart is [`crate::engine::nonuniform`].
 
 pub mod f32;
+pub mod mimo;
 #[cfg(feature = "fixed-fft")]
 pub mod q15;
 #[cfg(rtconv_q31)]
 pub mod q31;
 
 pub use f32::{UniformConfig, UniformConvolver, UniformMemoryRequirements};
+pub use mimo::{MimoConfig, MimoConvolver, MimoMemoryRequirements};
