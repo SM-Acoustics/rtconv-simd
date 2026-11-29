@@ -353,3 +353,21 @@ cd hardware/esp32c6-embassy && FEATURES=sweep flash-run.sh <dir>          # devi
 cargo test --release --test auto_cost_model --test auto_hints             # model vs the recorded rows
 ```
 
+### 5.4 ESP32-P4 (`f32`, scalar), measured
+
+**Provenance**: `DEVICE_VERIFIED` for **one chip, revision v1.3 at 359,958 kHz** (Waveshare ESP32-P4-WIFI6-POE-ETH; a revision 3 chip at 400 MHz is another part). Firmware `hardware/esp32p4-idf` (Rust `std` on ESP-IDF v6.1: `esp-hal` supports only revision 3.0 and later), interrupts masked around every timed callback, `hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep` (sweep) and `run2-profile` (the same sweep after the P4 profile was added, with `AutoConvolver` told the callback length).
+
+Cycles per 64-sample block, mean (budget at 48 kHz: 480,000):
+
+| Taps | Direct | Hybrid `B = 32` | `B = 64` | `B = 128` | `B = 256` | NUPC (preset) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 92.2k | **58.6k** | 64.9k | 84.8k | n/a | 87.6k |
+| 1,024 | 338k | 90.1k | **80.2k** | 91.9k | 130k | 125k |
+| 2,048 | 668k | 133k | **100k** | 102k | 135k | 169k |
+| 4,096 | n/a | 224k | 144k | **123k** | 146k | 152k |
+| 8,192 | n/a | 436k | 245k | 172k | **170k** | 175k |
+
+An 8,192-tap filter costs 35 % of one core's 48 kHz budget with the hybrid, where the direct engine needs 139 % at 2,048 taps. The cost model fits the P4 closely: direct `155.8 + 5.02 * taps` cycles per sample (0.1 % mean error), and the hybrid tail `F(B) + P * c(B)` per block with `F = 14.2k, 29.8k, 63.8k, 136k, 291k` and `c = 705, 1,374, 2,732, 5,577, 11,595` cycles for `B = 32 ... 512` (0.3 % to 2.6 % residual). `tests/auto_cost_model.rs`: 135 rows, mean error 1.0 % (largest 6.6 %); the profile's choice is within 1.015 of the best measured mean at 28 points and within 1.009 of the best measured worst call (from 512 taps) at 19. On the board (run 2), `AutoConvolver` is within 1.016 of the best measured candidate's mean at all 28 rows.
+
+Subnormals (issue #24): a multiply-accumulate loop costs 19.0 cycles per MAC on normal operands and 21.0 on subnormal ones (+10 %); the crate's direct engine, which flushes subnormals, costs 91.9k cycles per block of 255 taps on normal input and 94.1k (+2.3 %) on subnormal input. The P4 FPU has no large subnormal penalty, and the engines do not depend on it.
+

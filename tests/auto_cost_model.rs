@@ -6,6 +6,8 @@
 //!
 //! - ESP32-C6, Q1.31, cycles per callback: `hardware/esp32c6-embassy/measurements/
 //!   2026-11-29-run6-sweep-lens` (`DEVICE_VERIFIED`).
+//! - ESP32-P4 (rev v1.3, 360 MHz), `f32`, cycles per callback:
+//!   `hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep` (`DEVICE_VERIFIED`).
 //! - x86-64 SSE2, nanoseconds per callback: `docs/measurements/auto_selection_ryzen2300u_sse2.csv`
 //!   (`HOST_ONLY`, AMD Ryzen 3 PRO 2300U under WSL2).
 #![cfg(feature = "auto")]
@@ -15,14 +17,22 @@ use std::collections::HashMap;
 
 const DEVICE_REPORT: &str =
     include_str!("../hardware/esp32c6-embassy/measurements/2026-11-29-run6-sweep-lens/report.txt");
+const P4_REPORT: &str =
+    include_str!("../hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep/report.txt");
 const HOST_CSV: &str = include_str!("../docs/measurements/auto_selection_ryzen2300u_sse2.csv");
 
 /// `(candidate, taps, callback) -> (mean, worst)` in the unit of the source.
 type Measured = HashMap<(String, usize, usize), (f64, f64)>;
 
 fn device_rows() -> Measured {
+    parse_report(DEVICE_REPORT)
+}
+
+/// Rows of a firmware report: `RTCONV|SWEEP|engine=<e> taps=<n> block=<L> mean_cycles=<..>
+/// max_cycles=<..>`.
+fn parse_report(report: &str) -> Measured {
     let mut m = Measured::new();
-    for line in DEVICE_REPORT.lines() {
+    for line in report.lines() {
         if !line.contains("RTCONV|SWEEP|engine=") || line.contains("error") {
             continue;
         }
@@ -317,4 +327,83 @@ fn host_worst_objective_is_within_the_regret_bound() {
     );
     assert!(median <= 1.01, "median regret {median:.3}");
     assert!(within10 >= 0.80, "within 10 %: {within10:.3}: {r:?}");
+}
+
+// ------------------------------------------------------------------------------------------
+// ESP32-P4, f32
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn p4_profile_predicts_the_measured_means() {
+    let p = SelectionProfile::ESP32_P4_F32;
+    let rows = parse_report(P4_REPORT);
+    assert!(rows.len() > 150, "p4 rows: {}", rows.len());
+    let mut errs = Vec::new();
+    for ((e, taps, l), &(mean, _)) in &rows {
+        let cost = if e == "direct" {
+            p.direct(*taps, *l)
+        } else if let Some(b) = e.strip_prefix("hybrid_") {
+            let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true) else {
+                continue;
+            };
+            c
+        } else {
+            continue;
+        };
+        errs.push((rel_err(cost.mean_units(), mean), e.clone(), *taps, *l));
+    }
+    let mean_abs = errs.iter().map(|x| x.0.abs()).sum::<f64>() / errs.len() as f64;
+    let max_abs = errs.iter().map(|x| x.0.abs()).fold(0.0, f64::max);
+    eprintln!(
+        "p4 means: {} rows, mean |error| {mean_abs:.3}, max |error| {max_abs:.3}",
+        errs.len()
+    );
+    assert!(mean_abs <= 0.05, "mean |error| {mean_abs:.3}");
+    assert!(max_abs <= 0.25, "max |error| {max_abs:.3}: {errs:?}");
+}
+
+/// The engine the P4 profile picks has a measured mean within 10 % of the best measured candidate
+/// at every point, and a measured worst call within 15 % from 512 taps on (below that the first,
+/// cold call of a run dominates the maximum).
+#[test]
+fn p4_selection_is_within_the_regret_bound_of_the_measured_best() {
+    let p = SelectionProfile::ESP32_P4_F32;
+    let rows = parse_report(P4_REPORT);
+    let mut keys: Vec<(usize, usize)> = rows.keys().map(|(_, t, l)| (*t, *l)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let (mut mean_regret, mut worst_regret) = (Vec::new(), Vec::new());
+    for (taps, l) in keys {
+        let hints = AutoHints::DEFAULT.with_callback_len(l);
+        let name = match p.select_f32(taps, &hints) {
+            AutoEngine::Direct => "direct".to_string(),
+            AutoEngine::Hybrid { block_size } => format!("hybrid_{block_size}"),
+            AutoEngine::NonUniform => "nupc_preset".to_string(),
+            other => panic!("unexpected {other:?}"),
+        };
+        let measured: Vec<(&String, (f64, f64))> = rows
+            .iter()
+            .filter(|((e, t, ll), _)| *t == taps && *ll == l && e != "auto")
+            .map(|((e, ..), v)| (e, *v))
+            .collect();
+        let Some(chosen) = measured.iter().find(|(e, _)| **e == name).map(|x| x.1) else {
+            continue;
+        };
+        let best_mean = measured.iter().map(|x| x.1.0).fold(f64::INFINITY, f64::min);
+        let best_max = measured.iter().map(|x| x.1.1).fold(f64::INFINITY, f64::min);
+        mean_regret.push((chosen.0 / best_mean, taps, l, name.clone()));
+        if taps >= 512 {
+            worst_regret.push((chosen.1 / best_max, taps, l, name));
+        }
+    }
+    let m = mean_regret.iter().map(|r| r.0).fold(0.0, f64::max);
+    let w = worst_regret.iter().map(|r| r.0).fold(0.0, f64::max);
+    eprintln!(
+        "p4 selection: {} mean points (max regret {m:.3}), {} worst points (max regret {w:.3})",
+        mean_regret.len(),
+        worst_regret.len()
+    );
+    assert!(mean_regret.len() >= 20);
+    assert!(m <= 1.10, "mean regret {m:.3}: {mean_regret:?}");
+    assert!(w <= 1.15, "worst regret {w:.3}: {worst_regret:?}");
 }
