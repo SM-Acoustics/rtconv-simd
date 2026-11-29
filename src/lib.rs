@@ -82,6 +82,7 @@ pub use fixed::{
 };
 #[cfg(rtconv_q31)]
 pub use fixed::{
+    FixedQ31ApproxDirectCapabilities, FixedQ31ApproxDirectConfig, FixedQ31ApproxDirectConvolver,
     FixedQ31DirectCapabilities, FixedQ31DirectConfig, FixedQ31DirectConvolver,
     FixedQ31DirectMemoryRequirements, FixedQ31NonUniformCapabilities, FixedQ31NonUniformConvolver,
     FixedQ31NonUniformMemoryRequirements, FixedQ31PartitionedCapabilities,
