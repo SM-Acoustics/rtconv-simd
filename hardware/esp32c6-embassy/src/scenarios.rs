@@ -11,7 +11,8 @@
 
 use rtconv_simd::auto::{AutoConvolver, AutoEngine};
 use rtconv_simd::{
-    ConvError, FixedQ15NonUniformConvolver, FixedQ31DirectConfig, FixedQ31DirectConvolver,
+    ConvError, FixedQ15NonUniformConvolver, FixedQ31ApproxDirectConfig,
+    FixedQ31ApproxDirectConvolver, FixedQ31DirectConfig, FixedQ31DirectConvolver,
     FixedQ31NonUniformConvolver, preset_esp32_c6_q15,
 };
 
@@ -364,6 +365,29 @@ pub fn run<C: Clock>(
         }
     }
 }
+
+/// Runs the opt-in approximate engine on the 255-tap Type I crossover, with the same filter and
+/// noise as [`Scenario::XoverQ31Folded`]. Its output is **not** expected to equal the exact
+/// engine's; its own hash is pinned in [`EXPECTED_APPROX`] and must be reproduced bit for bit
+/// on the device (the engine is deterministic integer code).
+pub fn run_approx<C: Clock>(clock: &C, ws32: &mut [i32]) -> Result<Outcome, ConvError> {
+    let (ir, ws) = ws32.split_at_mut(XOVER_TAPS);
+    for (k, h) in ir.iter_mut().enumerate() {
+        *h = type1_tap(k);
+    }
+    let cfg = FixedQ31ApproxDirectConfig {
+        max_ir_len: XOVER_TAPS,
+    };
+    let mut c = FixedQ31ApproxDirectConvolver::prepare(ir, cfg, ws)?;
+    let mut out = drive_q31(clock, Scenario::XoverQ31Folded.seed(), |x, y| {
+        c.process_block(x, y)
+    })?;
+    out.saturations += c.saturation_count();
+    Ok(out)
+}
+
+/// Pinned hash of [`run_approx`] (computed on the host).
+pub const EXPECTED_APPROX: u64 = 0xef9a_5399_0c2b_e59b;
 
 /// Output hashes computed on the host (`tests/esp32c6_device_scenarios.rs` asserts them), in
 /// the order of [`SCENARIOS`]. The device must reproduce every one.
