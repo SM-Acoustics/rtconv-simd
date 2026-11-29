@@ -1,0 +1,19 @@
+RTCONV|BEGIN|rtconv-simd on-device verification (esp-hal + embassy)
+RTCONV|INFO|cpu_mhz=160 native_domain=q31 block=64 blocks=96 budget_us=1333.333
+RTCONV|INFO|static_bytes ws_i32=110400 ws_i16=59216 wav=8236
+RTCONV|SCENARIO|auto_q31_2048_i32|hash=0x42427f3f54e58b2f expected=0x42427f3f54e58b2f bit_exact=yes max_us=3903 mean_us=2897.812 cycles_mean~463649 load_mean=217.3%
+RTCONV|SCENARIO|auto_q15_2048_i16|hash=0x66954853c73d3a85 expected=0x66954853c73d3a85 bit_exact=yes max_us=4289 mean_us=3056.895 cycles_mean~489103 load_mean=229.2%
+RTCONV|SCENARIO|xover_q31_255_folded|hash=0xdb93a6d007741614 expected=0xdb93a6d007741614 bit_exact=yes max_us=1756 mean_us=1687.614 cycles_mean~270018 load_mean=126.5%
+RTCONV|SCENARIO|xover_q31_255_unfolded|hash=0xdb93a6d007741614 expected=0xdb93a6d007741614 bit_exact=yes max_us=1098 mean_us=1084.270 cycles_mean~173483 load_mean=81.3%
+RTCONV|SCENARIO|nupc_q31_1024|hash=0x7ede4d4e3bc3f867 expected=0x7ede4d4e3bc3f867 bit_exact=yes max_us=3063 mean_us=2920.552 cycles_mean~467288 load_mean=219.0%
+RTCONV|SCENARIO|nupc_q15_1024|hash=0xdc3424b3af20b20e expected=0xdc3424b3af20b20e bit_exact=yes max_us=2985 mean_us=2851.937 cycles_mean~456309 load_mean=213.8%
+RTCONV|SCENARIO|nupc_q31_2048|hash=0xa632d2bb678a3620 expected=0xa632d2bb678a3620 bit_exact=yes max_us=3902 mean_us=2896.322 cycles_mean~463411 load_mean=217.2%
+RTCONV|SCENARIO|nupc_q15_2048|hash=0x27e4a69f6956b421 expected=0x27e4a69f6956b421 bit_exact=yes max_us=4294 mean_us=3053.395 cycles_mean~488543 load_mean=229.0%
+RTCONV|STACK|auto_q31_process_i32_2048|peak_bytes=480 budget=512 within=yes
+RTCONV|STACK|auto_q31_process_i16_2048|peak_bytes=608 budget=512 within=NO
+RTCONV|STACK|auto_q31_process_f32_2048|peak_bytes=880 budget=512 within=NO
+RTCONV|STACK|auto_q15_process_i16_2048|peak_bytes=528 budget=512 within=NO
+RTCONV|STACK|q31_direct_255_folded|peak_bytes=164 budget=512 within=yes
+RTCONV|STACK|auto_stereo_interleaved_i32_1024|peak_bytes=544 budget=512 within=NO
+RTCONV|END
+RTCONV|SUMMARY|run=1 hashes=8/8 stack<=512B:2/6 errors=0 RESULT=FAIL

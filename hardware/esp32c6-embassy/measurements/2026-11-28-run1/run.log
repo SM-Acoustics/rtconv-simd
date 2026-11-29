@@ -1,0 +1,56 @@
+[2026-11-28T23:14:40Z INFO ] Serial port: 'COM4'
+[2026-11-28T23:14:40Z INFO ] Connecting...
+[2026-11-28T23:14:40Z INFO ] Using flash stub
+[2026-11-28T23:14:40Z WARN ] Setting baud rate higher than 115,200 can cause issues
+Chip type:         esp32c6 (revision v0.2)
+Crystal frequency: 40 MHz
+Flash size:        16MB
+Features:          WiFi 6, BT 5
+MAC address:       [redacted]
+App/part. size:    200,528/16,384,000 bytes, 1.22%
+[2026-11-28T23:14:43Z INFO ] Flashing has completed!
+ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x15 (USB_UART_HPSYS),boot:0x1c (SPI_FAST_FLASH_BOOT)
+Saved PC:0x40801582
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40875730,len:0x14f0
+load:0x4086b910,len:0xd48
+load:0x4086e610,len:0x3170
+entry 0x4086b91a
+I (23) boot: ESP-IDF v6.1-829-g9a97f6c54ec 2nd stage bootloader
+I (23) boot: chip revision: v0.2
+I (24) boot.esp32c6: SPI Speed      : 80MHz
+I (24) boot.esp32c6: SPI Mode       : DIO
+I (28) boot.esp32c6: SPI Flash Size : 16MB
+I (32) boot: Partition Table:
+I (34) boot: ## Label            Usage          Type ST Offset   Length
+I (40) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (47) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (53) boot:  2 factory          factory app      00 00 00010000 00fa0000
+I (60) esp_image: segment 0: paddr=00010020 vaddr=42000020 size=04f10h ( 20240) map
+I (72) esp_image: segment 1: paddr=00014f38 vaddr=40800000 size=01a34h (  6708) load
+I (76) esp_image: segment 2: paddr=00016974 vaddr=40801a38 size=006a0h (  1696) load
+I (83) esp_image: segment 3: paddr=0001701c vaddr=00000000 size=08ffch ( 36860) 
+I (97) esp_image: segment 4: paddr=00020020 vaddr=42010020 size=20f0ch (134924) map
+I (124) boot: Loaded app from partition at offset 0x10000
+RTCONV|BEGIN|rtconv-simd on-device verification (esp-hal + embassy)
+RTCONV|INFO|cpu_mhz=160 native_domain=q31 block=64 blocks=96 budget_us=1333.333
+RTCONV|INFO|static_bytes ws_i32=110400 ws_i16=59216 wav=8236
+RTCONV|SCENARIO|auto_q31_2048_i32|hash=0x42427f3f54e58b2f expected=0x42427f3f54e58b2f bit_exact=yes max_us=3903 mean_us=2897.812 cycles_mean~463649 load_mean=217.3%
+RTCONV|SCENARIO|auto_q15_2048_i16|hash=0x66954853c73d3a85 expected=0x66954853c73d3a85 bit_exact=yes max_us=4289 mean_us=3056.895 cycles_mean~489103 load_mean=229.2%
+RTCONV|SCENARIO|xover_q31_255_folded|hash=0xdb93a6d007741614 expected=0xdb93a6d007741614 bit_exact=yes max_us=1756 mean_us=1687.614 cycles_mean~270018 load_mean=126.5%
+RTCONV|SCENARIO|xover_q31_255_unfolded|hash=0xdb93a6d007741614 expected=0xdb93a6d007741614 bit_exact=yes max_us=1098 mean_us=1084.270 cycles_mean~173483 load_mean=81.3%
+RTCONV|SCENARIO|nupc_q31_1024|hash=0x7ede4d4e3bc3f867 expected=0x7ede4d4e3bc3f867 bit_exact=yes max_us=3063 mean_us=2920.552 cycles_mean~467288 load_mean=219.0%
+RTCONV|SCENARIO|nupc_q15_1024|hash=0xdc3424b3af20b20e expected=0xdc3424b3af20b20e bit_exact=yes max_us=2985 mean_us=2851.937 cycles_mean~456309 load_mean=213.8%
+RTCONV|SCENARIO|nupc_q31_2048|hash=0xa632d2bb678a3620 expected=0xa632d2bb678a3620 bit_exact=yes max_us=3902 mean_us=2896.322 cycles_mean~463411 load_mean=217.2%
+RTCONV|SCENARIO|nupc_q15_2048|hash=0x27e4a69f6956b421 expected=0x27e4a69f6956b421 bit_exact=yes max_us=4294 mean_us=3053.395 cycles_mean~488543 load_mean=229.0%
+RTCONV|STACK|auto_q31_process_i32_2048|peak_bytes=480 budget=512 within=yes
+RTCONV|STACK|auto_q31_process_i16_2048|peak_bytes=608 budget=512 within=NO
+RTCONV|STACK|auto_q31_process_f32_2048|peak_bytes=880 budget=512 within=NO
+RTCONV|STACK|auto_q15_process_i16_2048|peak_bytes=528 budget=512 within=NO
+RTCONV|STACK|q31_direct_255_folded|peak_bytes=164 budget=512 within=yes
+RTCONV|STACK|auto_stereo_interleaved_i32_1024|peak_bytes=544 budget=512 within=NO
+RTCONV|END
+RTCONV|SUMMARY|run=1 hashes=8/8 stack<=512B:2/6 errors=0 RESULT=FAIL
