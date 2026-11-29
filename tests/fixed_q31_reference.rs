@@ -142,7 +142,7 @@ fn type1_crossover_folding_is_bit_exact_with_128_macs() {
     let cfg = FixedQ31DirectConfig { max_ir_len: n };
     let mut ws_a = vec![0i32; 3 * n];
     let mut ws_b = vec![0i32; 3 * n];
-    let mut folded = FixedQ31DirectConvolver::prepare(&h, cfg, &mut ws_a).unwrap();
+    let mut folded = FixedQ31DirectConvolver::prepare_folded(&h, cfg, &mut ws_a).unwrap();
     let mut plain = FixedQ31DirectConvolver::prepare_unfolded(&h, cfg, &mut ws_b).unwrap();
     assert_eq!(folded.capabilities().symmetry, FixedQ31Symmetry::TypeIEven);
     assert_eq!(folded.capabilities().macs_per_sample, 128);
@@ -293,7 +293,7 @@ fn type1_folding_is_exact_at_extremes() {
     ];
     let cfg = FixedQ31DirectConfig { max_ir_len: 7 };
     let (mut wa, mut wb) = (vec![0i32; 21], vec![0i32; 21]);
-    let mut folded = FixedQ31DirectConvolver::prepare(&h, cfg, &mut wa).unwrap();
+    let mut folded = FixedQ31DirectConvolver::prepare_folded(&h, cfg, &mut wa).unwrap();
     let mut plain = FixedQ31DirectConvolver::prepare_unfolded(&h, cfg, &mut wb).unwrap();
     assert_eq!(folded.capabilities().symmetry, FixedQ31Symmetry::TypeIEven);
     let mut rng = Rng(0xE77E);

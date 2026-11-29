@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+### ESP32-C6 device run 2: measured clock and cycle profile, no Type I folding on RV32, stack measurement fix
+
+- **`FixedQ31DirectConvolver::prepare` / `prepare_with` no longer fold FIR Type I filters on `riscv32`** (and so neither does `AutoConvolver`): folding saves one `mul`/`mulh` pair per tap pair but adds the exact 33-bit pair split, and on the ESP32-C6 it measured 16.5 cycles per tap and sample against 10.6 unfolded. The 255-tap crossover went from 269,799 to 173,351 cycles per 64-sample block (126 % → 81 % of the 48 kHz budget); the output is bit-identical (same pinned hash). Other targets keep folding (not measured). **New `prepare_folded`** folds whenever exact on every target; the folded-versus-unfolded tests and the device scenario use it.
+- **`hardware/esp32c6-embassy`**: the CPU clock is measured against the system timer (159,976 kHz median of three 10 ms windows: the 160 MHz assumption holds), every scenario is timed in CPU cycles over 3 runs (`src/cycles.rs`, Espressif `mpccr` CSR), and `RTCONV|PLAN|` / `RTCONV|STAGE|` report the planner's stages and the cost of the direct head and of the uniform FDL per block size and partition count. The stack report subtracts the measurement's own frames (`baseline`) and shows the spread of 3 repeats (zero on every path).
+- **`scripts/riscv-stack-depth.py` fixed**: `llvm-objdump` local labels (`<.L0 >:`) were taken as function starts, cutting every body at its first label and dropping the calls after it. That explained the "224 B unexplained" gap of the `process_f32` path in run 1: the corrected static bound is 832 B and the device measured 864 B (the 32 B difference is the measurement's frame).
+- Evidence and analysis: [`docs/ESP32C6-DEVICE-RUN-2.md`](docs/ESP32C6-DEVICE-RUN-2.md), `hardware/esp32c6-embassy/measurements/2026-11-28-run2/`. `DEVICE_VERIFIED`: numerics yes (1 board); real-time performance `FAIL` (2,048 taps: worst block 624,675 cycles against a 213,301-cycle budget).
+
 ### Q1.31 Is the FPU-less Default; Q1.15 Becomes the Compact Profile (**breaking**)
 
 Maintainer decision (PR #34 review): Q1.15 cannot reach professional-audio dynamic range (16-bit samples, about 98 dB at best; 82.4 dB measured on a 4,096-tap rePhase correction), so FPU-less targets now run Q1.31 by default.

@@ -55,7 +55,7 @@ Stereo artifacts use `AutoStereoConvolver` (planar `process_f32` / `process_i16`
 
 | Target | Example chips | Native domain | Engines selected |
 | :--- | :--- | :--- | :--- |
-| `riscv32imac-unknown-none-elf` | **ESP32-C6**, ESP32-H2 | Q1.31 / BFP (no FPU) | `FixedQ31Direct` (≤ 256 taps, Type I folding) or cost-optimized `FixedQ31NonUniform` (`B ≤ 1024`) |
+| `riscv32imac-unknown-none-elf` | **ESP32-C6**, ESP32-H2 | Q1.31 / BFP (no FPU) | `FixedQ31Direct` (≤ 256 taps; Type I folding is off on RV32, where it is slower) or cost-optimized `FixedQ31NonUniform` (`B ≤ 1024`) |
 | `riscv32imafc-unknown-none-elf` | **ESP32-P4** | `f32` (hardware FPU, scalar) | `Direct`, `Hybrid` (`B` = 32..=8192), or cost-optimized `NonUniform` |
 | `thumbv6m-none-eabi`, `thumbv7m-none-eabi` | Cortex-M0/M3 | Q1.31 / BFP | as ESP32-C6 |
 | any target with `native-q15` | compact profile | Q1.15 / BFP | `FixedQ15Direct` (≤ 128 taps) or cost-optimized `FixedQ15NonUniform` (`B ≤ 1024`) |
@@ -238,7 +238,7 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 | **Linux x86-64** | `CI_VERIFIED` (stable + MSRV 1.89.0) | `CI_VERIFIED` | `CI_HOST_ONLY` | SSE2/SSE4.2/AVX2+FMA + Q1.15/BFP |
 | **Windows x86-64** (MSVC & GNU) | `CI_VERIFIED` + `HOST_TESTED` | `CI_VERIFIED` + `HOST_TESTED` | `HOST_ONLY` | as above |
 | **macOS Apple Silicon** | `CI_VERIFIED` | `CI_VERIFIED` | `CI_HOST_ONLY` | NEON + Q1.15/BFP |
-| **ESP32-C6** (`riscv32imac-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features, `hardware/esp32c6` harness) | host mirror only | `NO` | Q1.15/BFP auto domain |
+| **ESP32-C6** (`riscv32imac-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features, `hardware/esp32c6` harness, `hardware/esp32c6-embassy` firmware) | host mirror; 8/8 scenarios bit-exact on silicon (1 board, 2 runs) | numerics `DEVICE_VERIFIED`; real-time performance `FAIL` (2,048 taps: 2.2× the block budget on average, 2.9× worst block; [`docs/ESP32C6-DEVICE-RUN-2.md`](./docs/ESP32C6-DEVICE-RUN-2.md)) | Q1.31/BFP auto domain (Q1.15 compact profile) |
 | **ESP32-P4** (`riscv32imafc-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features) | `OPEN` | `NO` | `f32` scalar (no PIE/RVV) |
 | **Cortex-M4F/M7** (`thumbv7em-none-eabihf`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | `f32` scalar |
 | **Cortex-M0** (`thumbv6m-none-eabi`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | Q1.15/BFP |
