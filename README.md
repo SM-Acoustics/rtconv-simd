@@ -259,7 +259,7 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 | **Windows x86-64** (MSVC & GNU) | `CI_VERIFIED` + `HOST_TESTED` | `CI_VERIFIED` + `HOST_TESTED` | `HOST_ONLY` | as above |
 | **macOS Apple Silicon** | `CI_VERIFIED` | `CI_VERIFIED` | `CI_HOST_ONLY` | NEON + Q1.15/BFP |
 | **ESP32-C6** (`riscv32imac-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features, `hardware/esp32c6` harness, `hardware/esp32c6-embassy` firmware) | host mirror; 8/8 scenarios bit-exact on silicon (1 board, 2 runs) | numerics `DEVICE_VERIFIED`; real-time performance `FAIL` (2,048 taps: 2.2× the block budget on average, 2.9× worst block; [`docs/ESP32C6-DEVICE-RUN-2.md`](./docs/ESP32C6-DEVICE-RUN-2.md)) | Q1.31/BFP auto domain (Q1.15 compact profile) |
-| **ESP32-P4** (`riscv32imafc-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features) | `OPEN` | `NO` | `f32` scalar (no PIE/RVV) |
+| **ESP32-P4** (`riscv32imafc-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features); `hardware/esp32p4-idf` firmware builds locally (ESP-IDF v6.1) | engines agree on silicon (0 ppm of the peak); `AutoConvolver` within 1.02 of the best measured candidate (cycles) | numerics and cycle counts `DEVICE_VERIFIED` on **one chip rev v1.3, 360 MHz** (Waveshare ESP32-P4-WIFI6-POE-ETH): a rev 3 chip (400 MHz) is another part; selection profile `DeviceVerified` | `f32` scalar (no PIE/RVV) |
 | **Cortex-M4F/M7** (`thumbv7em-none-eabihf`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | `f32` scalar |
 | **Cortex-M0** (`thumbv6m-none-eabi`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | Q1.15/BFP |
 | **ARM64 bare-metal / WASM** | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | NEON / SIMD128 or fallback |
