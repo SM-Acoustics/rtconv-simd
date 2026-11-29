@@ -7,7 +7,8 @@
 //! - `direct`: `FixedQ31DirectConvolver` (unfolded, the faster kernel on RV32), up to 1,024 taps;
 //! - `hybrid_B`: `FixedQ31HybridConvolver` with `B = head_len = tail_block_size`;
 //! - `nupc_preset`: `FixedQ31NonUniformConvolver` on `preset_esp32_c6_q15`;
-//! - `auto`: what `AutoConvolver::from_bytes` selects and runs (artifact path, up to 2,048 taps).
+//! - `auto`: what `AutoConvolver::from_bytes_with` selects and runs when told the callback
+//!   length of the row (artifact path, up to 2,048 taps).
 //!
 //! Each line is `RTCONV|SWEEP|engine=<..> taps=<..> block=<L> mean_cycles=<..> max_cycles=<..>
 //! ws_words=<..>`: the mean and the worst call of `BLOCKS * 64 / L` calls of `L` samples (the same
@@ -16,7 +17,7 @@
 //! length of the auto-selection hints) over the shorter [`TAPS_OTHER_BLOCKS`].
 
 use esp_println::println;
-use rtconv_simd::auto::AutoConvolver;
+use rtconv_simd::auto::{AutoConvolver, AutoHints};
 use rtconv_simd::{
     ConvError, FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31HybridConfig,
     FixedQ31HybridConvolver, FixedQ31NonUniformConvolver, preset_esp32_c6_q15,
@@ -115,7 +116,11 @@ fn nupc(taps: usize, l: usize, ws32: &mut [i32]) {
 
 fn auto(taps: usize, l: usize, wav: &mut [u8], ws32: &mut [i32]) {
     write_rephase_wav(taps, &mut wav[..wav_bytes(taps)]);
-    let r: Result<_, ConvError> = AutoConvolver::from_bytes(&wav[..wav_bytes(taps)], 0, ws32);
+    // The callback length of the row is the hint: this is what `AutoConvolver` does when the
+    // application tells it how long its callbacks are.
+    let hints = AutoHints::DEFAULT.with_callback_len(l);
+    let r: Result<_, ConvError> =
+        AutoConvolver::from_bytes_with(&wav[..wav_bytes(taps)], 0, ws32, &hints);
     match r {
         Ok(mut c) => {
             let engine = c.info().engine;
