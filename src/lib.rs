@@ -22,6 +22,7 @@
 //!   partition size.
 //! - [`DirectConvolver`]: time-domain FIR (sample and block API).
 //! - [`UniformConvolver`]: uniform frequency-domain delay line with 50 % overlap-save.
+//!   [`FilterBank`] + `process_block_crossfade` exchange its filter without a glitch (issue #17).
 //! - [`MimoConvolver`]: `P` inputs x `Q` outputs of FIR paths with shared transforms (one forward
 //!   FFT per input, one inverse per output): crossovers, binaural, true stereo.
 //! - [`HybridConvolver`]: zero-latency direct head + partitioned FFT tail (BURST / SPREAD).
@@ -98,7 +99,9 @@ pub use engine::nonuniform::q31::{
     FixedQ31NonUniformCapabilities, FixedQ31NonUniformConvolver,
     FixedQ31NonUniformMemoryRequirements,
 };
-pub use engine::uniform::f32::{UniformConfig, UniformConvolver, UniformMemoryRequirements};
+pub use engine::uniform::f32::{
+    FilterBank, UniformConfig, UniformConvolver, UniformMemoryRequirements,
+};
 pub use engine::uniform::mimo::{MimoConfig, MimoConvolver, MimoMemoryRequirements};
 #[cfg(feature = "fixed-fft")]
 pub use engine::uniform::q15::{
