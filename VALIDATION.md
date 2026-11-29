@@ -17,7 +17,7 @@
 - **OS**: Microsoft Windows 11 Pro, Version `10.0.26300` (64-bit)
 - **Toolchain**: `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `cargo 1.100.0 (3acc79c0c 2026-11-05)`
 - **Profile**: `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`
-- **`fearless_simd` Compatibility**: `rtconv_simd` uses [`fearless_simd 1.2.0`](https://docs.rs/fearless_simd/1.2.0); optional [`phastft 0.4.1`](https://docs.rs/phastft) depends on `fearless_simd 0.5.0`. Cargo resolves both semver-distinct versions cleanly under `--features phastft`, while `--no-default-features` compiles strictly `#![no_std]` with only `fearless_simd 1.2.0`.
+- **`fearless_simd` Compatibility**: `rtconv_simd` uses [`fearless_simd 1.3.0`](https://docs.rs/fearless_simd/1.3.0); optional [`phastft 0.4.1`](https://docs.rs/phastft) depends on `fearless_simd 0.5.0`. Cargo resolves both semver-distinct versions cleanly under `--features phastft`, while `--no-default-features` compiles strictly `#![no_std]` with only `fearless_simd 1.2.0`.
 
 ## 3. Separated FFT Stage Benchmarks (`cargo bench --bench fft_backends_bench --features phastft`)
 

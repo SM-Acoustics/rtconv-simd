@@ -21,5 +21,5 @@ Compilation, MSRV, cross-compilation, host testing, and hardware execution are t
 
 ## RISC-V / ESP32-C6 / ESP32-P4 Note
 
-- `fearless_simd 1.2.0` does **not** implement RISC-V Vector (RVV) or ESP32-P4 PIE SIMD intrinsics. On RISC-V targets, the `f32` path explicitly selects the scalar fallback (`Capabilities::simd_active == false`, `fft_is_simd == false`). No RVV acceleration is claimed.
+- `fearless_simd 1.3.0` does **not** implement RISC-V Vector (RVV) or ESP32-P4 PIE SIMD intrinsics. On RISC-V targets, the `f32` path explicitly selects the scalar fallback (`Capabilities::simd_active == false`, `fft_is_simd == false`). No RVV acceleration is claimed.
 - On FPU-less `RV32IMAC` targets (such as ESP32-C6), `auto` runs the FPU-free Q1.31 / Block Floating Point engines by default, and the `fixed-q15`, `fixed-fft`, and `fixed-nonuniform` features provide the Q1.15 stack (compact profile); both cross-compile cleanly (`CROSS_COMPILE_VERIFIED`). On-device verification (bit-exactness, block timing, stack high-water mark) is prepared in `hardware/esp32c6-embassy/` and awaits a run on a board.

@@ -4,7 +4,7 @@
 //! | :--- | :--- | :--- |
 //! | [`direct`] | time-domain FIR, `O(N)` per sample, no transform | `f32`, Q1.15, Q1.31 (exact and approximate) |
 //! | [`uniform`] | uniformly partitioned FFT convolution (overlap-save FDL) | `f32`, Q1.15, Q1.31 |
-//! | [`hybrid`] | direct head plus uniform FFT tail | `f32` |
+//! | [`hybrid`] | direct head plus uniform FFT tail | `f32`, Q1.31 (no Q1.15 by design) |
 //! | [`nonuniform`] | multi-stage zero-latency partitioned convolution (NUPC), planned by [`crate::plan`] | `f32`, Q1.15, Q1.31 |
 //!
 //! Every engine takes plain coefficient slices (or an index closure) and a caller-owned
