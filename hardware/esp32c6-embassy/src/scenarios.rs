@@ -313,13 +313,13 @@ pub fn run<C: Clock>(
             };
             // Same seed for both runs: folded and unfolded must produce identical output.
             let seed = Scenario::XoverQ31Folded.seed();
+            let (ir, ws) = ws32.split_at_mut(XOVER_TAPS);
+            for (k, h) in ir.iter_mut().enumerate() {
+                *h = type1_tap(k);
+            }
             let mut c = if scenario == Scenario::XoverQ31Folded {
-                FixedQ31DirectConvolver::prepare_with(XOVER_TAPS, type1_tap, cfg, ws32)?
+                FixedQ31DirectConvolver::prepare_folded(ir, cfg, ws)?
             } else {
-                let (ir, ws) = ws32.split_at_mut(XOVER_TAPS);
-                for (k, h) in ir.iter_mut().enumerate() {
-                    *h = type1_tap(k);
-                }
                 FixedQ31DirectConvolver::prepare_unfolded(ir, cfg, ws)?
             };
             let mut out = drive_q31(clock, seed, |x, y| c.process_block(x, y))?;

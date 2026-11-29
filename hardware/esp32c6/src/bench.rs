@@ -147,17 +147,17 @@ fn rephase_tap(len: usize, k: usize) -> i32 {
 #[inline(never)]
 fn case_a(report: &mut BenchReport) {
     let cfg = FixedQ31DirectConfig { max_ir_len: 255 };
+    let mut ir = [0i32; 255];
+    for (k, h) in ir.iter_mut().enumerate() {
+        *h = type1_tap(k);
+    }
     let mut ws = [0i32; 3 * 255];
-    if let Ok(mut c) = FixedQ31DirectConvolver::prepare_with(255, type1_tap, cfg, &mut ws) {
+    if let Ok(mut c) = FixedQ31DirectConvolver::prepare_folded(&ir, cfg, &mut ws) {
         report.a_macs_folded = c.capabilities().macs_per_sample;
         report.a_q31_direct_folded =
             measure(|x, y| c.process_block(x, y).is_ok() && c.saturation_count() == 0);
     }
     let mut ws = [0i32; 3 * 255];
-    let mut ir = [0i32; 255];
-    for (k, h) in ir.iter_mut().enumerate() {
-        *h = type1_tap(k);
-    }
     if let Ok(mut c) = FixedQ31DirectConvolver::prepare_unfolded(&ir, cfg, &mut ws) {
         report.a_q31_direct_unfolded =
             measure(|x, y| c.process_block(x, y).is_ok() && c.saturation_count() == 0);

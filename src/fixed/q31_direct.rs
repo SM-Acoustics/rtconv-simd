@@ -21,6 +21,9 @@
 //! pair sum is split exactly into a 32-bit floor average and a parity bit (`a + b = 2h + r`), so
 //! each pair is one `i32 × i32` product (`mul` + `mulh` on RV32IM) plus a masked add, and the
 //! integer result is identical to the unfolded sum (bit-exact, not just `<= 1 LSB`).
+//! `prepare` / `prepare_with` fold only where it is faster (not on `riscv32`, where the pair
+//! split costs more than the saved multiply); [`FixedQ31DirectConvolver::prepare_folded`]
+//! always folds when exact.
 //!
 //! ## Memory and inner loop
 //! The history is a linear double buffer (`2·L` words: each sample is written at `pos` and
@@ -116,6 +119,15 @@ pub(crate) fn q31_product_shift_with<F: Fn(usize) -> i32>(len: usize, tap: F) ->
     (64 - l1.leading_zeros()).saturating_sub(32)
 }
 
+/// Whether `prepare` / `prepare_with` fold symmetric filters on this target.
+///
+/// Folding saves one `i32 × i32` product per tap pair but adds the exact 33-bit pair split
+/// (about a dozen ALU operations). On the ESP32-C6 (RV32IMAC, single-cycle `mul` / `mulh`) that
+/// costs more than it saves: the 255-tap Type I crossover took 16.5 cycles per tap and sample
+/// folded against 10.6 unfolded, measured on the device (`docs/ESP32C6-DEVICE-RUN-2.md`). Other
+/// targets keep folding (not measured). The output is bit-identical either way.
+const FOLD_BY_DEFAULT: bool = !cfg!(target_arch = "riscv32");
+
 impl<'a> FixedQ31DirectConvolver<'a> {
     /// Exact `&mut [i32]` workspace for `config` (`3 * max_ir_len` words), usable in `const`
     /// contexts (e.g. to size a `static` array).
@@ -143,13 +155,14 @@ impl<'a> FixedQ31DirectConvolver<'a> {
     }
 
     /// Prepares the convolver, detecting FIR Type I symmetry automatically (folded only when
-    /// it is exact, i.e. `‖h‖₁ < 2`).
+    /// it is exact, i.e. `‖h‖₁ < 2`, and only on targets where folding is faster: not on
+    /// `riscv32`, see [`Self::prepare_folded`]).
     pub fn prepare(
         ir: &[i32],
         config: FixedQ31DirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
-        Self::prepare_impl(ir.len(), |i| ir[i], config, workspace, true)
+        Self::prepare_impl(ir.len(), |i| ir[i], config, workspace, FOLD_BY_DEFAULT)
     }
 
     /// Like [`Self::prepare`] with `len` taps supplied by index (`tap(i)`), e.g. decoded on the
@@ -160,7 +173,17 @@ impl<'a> FixedQ31DirectConvolver<'a> {
         config: FixedQ31DirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
-        Self::prepare_impl(len, tap, config, workspace, true)
+        Self::prepare_impl(len, tap, config, workspace, FOLD_BY_DEFAULT)
+    }
+
+    /// Like [`Self::prepare`], but folds whenever folding is exact, on every target (the
+    /// output is bit-identical either way; this only selects the slower or faster kernel).
+    pub fn prepare_folded(
+        ir: &[i32],
+        config: FixedQ31DirectConfig,
+        workspace: &'a mut [i32],
+    ) -> Result<Self, ConvError> {
+        Self::prepare_impl(ir.len(), |i| ir[i], config, workspace, true)
     }
 
     /// Prepares the convolver without symmetry folding (`L` MACs per sample), e.g. as the
