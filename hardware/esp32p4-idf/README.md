@@ -23,6 +23,26 @@ Needs the `nightly-2026-09-10` toolchain with `rust-src` (`rust-toolchain.toml`:
 directory. The first build compiles ESP-IDF for the P4 (minutes). `ESP_IDF_TOOLS_INSTALL_DIR=fromenv`
 (`.cargo/config.toml`) makes `esp-idf-sys` use that installation instead of downloading one.
 
+## Third-party components of the build (SM-ENG-005 supply chain)
+
+What the recorded runs were built from, as read on the build machine on 2026-11-29 (the ELF hash of
+each run is in its `fw.sha256`):
+
+| Component | Version / commit | License (SPDX) | Origin and use |
+| :--- | :--- | :--- | :--- |
+| ESP-IDF | `v6.1`, commit `fff9895c82d744c7237be8847347bdd1b07c6643` | `Apache-2.0` (its `LICENSE`; the bundled components carry their own notices, not audited here) | Espressif, installed with EIM; compiled from source into the image (FreeRTOS, newlib, drivers). Not modified. |
+| `riscv32-esp-elf` GCC | `esp-15.2.0_20251204` | GPL-3.0-or-later with the GCC runtime exception (toolchain, not linked into the image except its runtime libraries) | Espressif IDF tools, used by ESP-IDF's CMake build. |
+| `esp-idf-sys` | `0.39.0` | `MIT OR Apache-2.0` | crates.io; bindings and build driver. |
+| `embuild` | `0.33.7` | `MIT OR Apache-2.0` | crates.io; build dependency of `esp-idf-sys`. |
+| `bindgen`, `cc`, `libc` | `0.72.1`, `1.12.0`, `0.2.191` | see `Cargo.lock` | crates.io, locked. |
+| Rust | `nightly-2026-09-10` (`rustc 1.100.0-nightly (a36d05efa 2026-09-09)`) with `rust-src` and `-Zbuild-std` | `MIT OR Apache-2.0` | rustup. |
+| `rtconv-simd` | this repository, `default-features = false`, feature `auto` | `GPL-3.0-or-later` | linked into the image. |
+
+`Cargo.lock` pins the crates; the ESP-IDF tree and the cross toolchain are not pinned by Cargo, so a
+rebuild on another machine needs the same ESP-IDF tag (and ideally commit). Linking GPL-3.0-or-later
+code with Apache-2.0 ESP-IDF in one image is a redistribution question for the rights holders under
+SM-ENG-005; nothing here is published or released.
+
 ## Flash and run (WSL driving a Windows `espflash`)
 
 Back up the flash first (32 MiB at 921600 baud, then compare the file's MD5 with
