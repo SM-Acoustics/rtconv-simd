@@ -21,8 +21,8 @@
 #[cfg(feature = "phastft")]
 use rtconv_simd::PhastFftBackend;
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFftBackend, SimdBackend,
-    SimdFixedFftBackend, UniformConfig, UniformConvolver,
+    DirectConfig, DirectConvolver, FilterBank, HybridConfig, HybridConvolver, MicroFftBackend,
+    SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -202,6 +202,29 @@ fn verify_microfft_engines(backend: SimdBackend) {
         });
         assert_zero_alloc("mimo::reset", || m_conv.reset());
     }
+
+    // Filter exchange (issue #17): bank construction, preparation (Class B) and the crossfaded
+    // block, including a second exchange that reuses the bank.
+    let mut fb_ws = vec![0.0f32; FilterBank::workspace_len(p_cfg, &fft).unwrap()];
+    let mut bank = None;
+    assert_zero_alloc("exchange::bank_new", || {
+        bank = Some(FilterBank::new(p_cfg, &mut fb_ws, &fft).unwrap());
+    });
+    let bank = bank.as_mut().unwrap();
+    assert_zero_alloc("exchange::prepare", || {
+        bank.prepare(&ir[..300], &fft).unwrap();
+    });
+    assert_zero_alloc("exchange::process_block_crossfade", || {
+        p_conv
+            .process_block_crossfade(&input[..64], &mut output[..64], bank)
+            .unwrap();
+    });
+    assert_zero_alloc("exchange::second_exchange", || {
+        bank.prepare(&ir, &fft).unwrap();
+        p_conv
+            .process_block_crossfade(&input[..64], &mut output[..64], bank)
+            .unwrap();
+    });
 
     // HybridConvolver (MicroFft): prepare, process_block, reset, metadata
     let mut h_conv = None;

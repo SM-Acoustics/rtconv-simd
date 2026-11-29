@@ -132,3 +132,7 @@ required-features = ["nonuniform"]
 name = "auto_selection_bench"
 harness = false
 required-features = ["auto"]
+
+[[bench]]
+name = "exchange_bench"
+harness = false
