@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+### `fearless_simd` 1.3.0 and the Q1.31 hybrid engine
+
+- **`fearless_simd` 1.2 → 1.3.0** (latest release): `Cargo.toml` and the three lockfiles (the ESP32-C6 firmware is built with `--locked`). No source change was needed; clippy, tests and the six `no_std` targets are unchanged.
+- **New `FixedQ31HybridConvolver`** (`engine::hybrid::q31`, feature `fixed-q31`, with `FixedQ31HybridConfig`, `FixedQ31HybridMemoryRequirements`, `FixedQ31HybridCapabilities`): zero-latency direct head plus FFT tail in Q1.31, composed from the existing exact `FixedQ31DirectConvolver` and `FixedQ31UniformConvolver`, `B = head_len = tail_block_size ∈ {32..=1024}`, caller-owned `&mut [i32]` workspace. Burst tail only (no `SPREAD`). Head and tail are each rounded once (RNE, symmetric saturation) and summed with saturation: within 1 LSB of the tail transform error. Tested against an `f64` oracle for every block size and several lengths (SNR ≥ 154 dB at 0 dBFS, ≥ 121 dB at −40 dBFS), bit-exact under any host fragmentation, equal to the exact composition of its head and tail, and mutation-checked. **No Q1.15 hybrid, by decision** (16-bit resolution). `auto::select_q31` is unchanged: the Q1.31 hybrid is a manual engine until it is measured on the target.
+- **Default numeric domain, documented and tested** (`tests/default_domain.rs`): `f32` with a hardware FPU, Q1.31 (32-bit integers) on FPU-less targets, `native-q31` forces Q1.31, Q1.15 only on request (`native-q15`, or an `i16` workspace). The README and crate docs said "Q1.15 without an FPU", which no longer matched the build (Q1.31 is the FPU-less default); corrected.
+
 ### Crate layout: engines by algorithm and domain, planner and DSP layers, `partitioned` renamed `uniform`
 
 No behaviour change: the same engines, the same output (every pinned device and host hash is unchanged). The source tree was reorganized around what the crate is, a convolution engine with no knowledge of what embeds it; the rules are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

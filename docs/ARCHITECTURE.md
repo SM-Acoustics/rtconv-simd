@@ -44,7 +44,7 @@ An arrow means "may import". The rules are checked in CI by [`scripts/check-laye
 
 It delivers results according to the ecosystem it was built for or detects, never according to an application's instructions:
 
-- **Compile time**: `build.rs` classifies the target (`cfg(rtconv_no_fpu)`, `cfg(rtconv_native_q31)`, `cfg(rtconv_q31)`) from the target ISA string, so the numeric domain (`f32` with an FPU, Q1.31 without, Q1.15 in the compact profile) follows the hardware.
+- **Compile time**: `build.rs` classifies the target (`cfg(rtconv_no_fpu)`, `cfg(rtconv_native_q31)`, `cfg(rtconv_q31)`) from the target ISA string, so the numeric domain follows the hardware and the user's configuration: `f32` with an FPU, Q1.31 (`i32`) without, `native-q31` forces Q1.31 anywhere, and Q1.15 only when the user asks (`native-q15` or an `i16` workspace). `tests/default_domain.rs` pins this policy.
 - **Features**: `nonuniform`, `fixed-*`, `phastft`, `approx-q31-direct` add code; none changes what another layer is allowed to know.
 - **Run time, optional**: with `std`, `SimdBackend::detect()` probes the CPU once at preparation time (`fearless_simd::Level::new()`); without it the compile-time baseline is used. The probe is made by the caller at setup and never inside `process_*`.
 - **Memory**: every buffer is a caller slice sized by checked arithmetic or by a `const fn`; the caller decides whether it is static, stack or heap.
@@ -61,7 +61,7 @@ src/
 │   ├── mod.rs            EngineKind, Capabilities
 │   ├── direct/           f32.rs  q15.rs  q31.rs  q31_approx.rs
 │   ├── uniform/          f32.rs  q15.rs  q31.rs
-│   ├── hybrid/           f32.rs
+│   ├── hybrid/           f32.rs  q31.rs
 │   └── nonuniform/       f32.rs  stages.rs  q15.rs  q31.rs
 ├── plan/                 spec.rs  optimizer.rs  scheduler.rs  memory.rs
 ├── dsp/                  backend.rs  fft.rs  simd_fft.rs  simd_fft_tables.rs  simd_kernels.rs  phastft.rs
@@ -84,7 +84,7 @@ The two axes of the crate are the **algorithm** (the folder under `engine/`) and
 - `dsp/fixed/` (feature `fixed-q15`): Q1.15 conversion and rounding (`q15.rs`); block-floating-point FFT core: `fft_q31.rs` (`i32` mantissas x Q1.31 twiddles, one RNE per product, per-pass headroom detection, real-input packing per Sorensen et al. 1987, staged in `log2(N)` steps, generic over `[i32]` and packed `[i16]`), `spectral.rs` (shared partition transform, guard-bit exact `i64` CMAC, in-place accumulator normalization), `fft_q15.rs` (the earlier public Q1.15 FFT API) and `block_float.rs` (block-floating-point primitives and per-partition tap quantization).
 - `engine/direct/`: `f32` reverse-indexed circular buffer with unit-stride SIMD dot product; `q15` with an `i64` accumulator; `q31` exact (FIR Type I folding only where it is faster, not on `riscv32`); `q31_approx` opt-in, not bit-exact (`docs/Q31-APPROX-DIRECT.md`).
 - `engine/uniform/`: 50 % overlap-save uniform FDL, `block_size` in `32..=8192` (`f32`) or `32..=1024` (fixed point); the time-distributed helpers are what the non-uniform engines build on.
-- `engine/hybrid/`: direct head plus uniform FFT tail with `head_len == tail_block_size`, 0-sample latency, optional tail spreading.
+- `engine/hybrid/`: direct head plus uniform FFT tail with `head_len == tail_block_size`, 0-sample latency. `f32` has optional tail spreading; `q31` (feature `fixed-q31`) is burst-only and each of head and tail is rounded once, so the sum is within 1 LSB of the uniform engine's own error. There is deliberately no `q15` hybrid (16-bit resolution), and `auto` does not select the Q1.31 hybrid until it is measured on the target.
 - `plan/` (feature `nonuniform`): see the three planes below.
 - `auto/` (feature `auto`): see the automatic layer below.
 - `formats/`: zero-copy `FirArtifact` over RIFF/WAVE, raw binary and text, decoding to `f32`, Q1.15 or Q1.31 with integer-only paths (`numconv.rs`).
@@ -138,6 +138,7 @@ Everything keeps compiling through `src/legacy.rs` (checked by `tests/legacy_pat
 | `fixed::q31_partitioned`, `FixedQ31Partitioned*` | `engine::uniform::q31`, `FixedQ31Uniform*` *(deprecated)* |
 | `EngineKind::Partitioned` | `EngineKind::Uniform` *(deprecated)* |
 | `direct`, `hybrid` | `engine::direct::f32`, `engine::hybrid::f32` |
+| *(new, no legacy path)* `FixedQ31Hybrid*` | `engine::hybrid::q31` |
 | `fixed::direct`, `fixed::q31_direct`, `fixed::q31_direct_approx` | `engine::direct::q15`, `engine::direct::q31`, `engine::direct::q31_approx` |
 | `fixed::nonuniform`, `fixed::q31_nonuniform` | `engine::nonuniform::q15`, `engine::nonuniform::q31` |
 | `nonuniform::{plan, optimizer, scheduler, memory}` | `plan::{spec, optimizer, scheduler, memory}` |

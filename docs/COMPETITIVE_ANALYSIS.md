@@ -14,7 +14,7 @@ Objective architectural comparison of pure-Rust real-time audio convolution crat
 | **`#![no_std]` without `alloc`** | **Yes** (`default = []`, zero heap in `prepare` & `process`) | No (`std` / heap allocation in `init()`; separate `fft-convolver-nostd` repo exists) | No (`std` / `rustfft`) |
 | **Caller-managed workspace** | **Yes** (`&mut [f32]` + checked `memory_requirements`) | No (internal `Vec` allocated in `init()`) | No (internal allocation at init) |
 | **Allocation-free `process()`** | **Yes** (`GlobalAlloc` verified across all 3 FFT backends) | Yes (`process()`, `set_response()`, `reset()`) | Yes (zero heap in processing loop) |
-| **FFT SIMD** | **Yes** (`SimdFixedFftBackend` `no_std` via `fearless_simd 1.2.0`; optional `PhastFftBackend`) | Via FFT dependency | Via `rustfft` SIMD |
+| **FFT SIMD** | **Yes** (`SimdFixedFftBackend` `no_std` via `fearless_simd 1.3.0`; optional `PhastFftBackend`) | Via FFT dependency | Via `rustfft` SIMD |
 | **Arbitrary block sizes** | `DirectConvolver` & `HybridConvolver`: arbitrary; `PartitionedConvolver`: `32/64/128` | Arbitrary via internal buffering | Partitioned / direct primitives |
 | **Non-uniform partitioning** | **Yes** (`NonUniformConvolver`, up to 8 zero-latency stages; `f32` and Q1.15/BFP) | Yes (`TwoStageFFTConvolver`) | Roadmap / uniform engine |
 | **FPU-less fixed-point engines** | **Yes** (Q1.15 direct, BFP FDL, BFP NUPC) | No | No |
