@@ -89,6 +89,7 @@ All core engines are mono; use one instance per channel, or the `auto` stereo wr
 | **`AutoConvolver` / `AutoStereoConvolver`** | `auto` (default) | `f32` with an FPU, Q1.31 without (Q1.15 only with `native-q15`) | `0` | Loading FIR artifacts with zero configuration |
 | **`DirectConvolver`** | core | `f32` (SIMD / scalar) | `0` | Short FIRs (≲ 128 taps by the cost model), crossovers |
 | **`UniformConvolver`** | core | `f32` (uniform 50 % overlap-save FDL) | `0`¹ | Block-aligned FFT convolution (`B ∈ {32..=8192}`) |
+| **`MimoConvolver`** | core | `f32` (`P` inputs x `Q` outputs, shared transforms; `auto::crossover_from_artifact` loads one way per channel of a multi-channel artifact) | `0`¹ | Crossovers (1 input, N ways from a multi-channel artifact), binaural, true stereo; 1 forward FFT per input and 1 inverse per output instead of `P x Q` of each |
 | **`HybridConvolver`** | core | `f32` (direct head + FDL tail, `SPREAD`) | `0` | Medium/long IRs on desktop and FPU MCUs (`B ∈ {32..=8192}`) |
 | **`FixedQ31HybridConvolver`** | `fixed-q31` | Q1.31 (`i32`; exact direct head + BFP FFT tail, burst) | `0` | 24/32-bit audio on FPU-less MCUs and desktop (`B ∈ {32..=1024}`); no Q1.15 hybrid by design |
 | **`NonUniformConvolver`** | `nonuniform` | `f32` (up to 8 causal stages) | `0` | Long IRs with cost-optimized schedules (`NonUniformPlan::optimize`, `B ∈ {32..=8192}`) |

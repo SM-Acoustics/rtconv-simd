@@ -128,6 +128,9 @@ pub use select::{
     MAX_CALLBACK_LEN, Provenance, SelectionProfile,
 };
 
+mod crossover;
+pub use crossover::crossover_from_artifact;
+
 // ------------------------------------------------------------------------------------------
 // Compile-time FPU detection
 // ------------------------------------------------------------------------------------------
