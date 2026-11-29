@@ -60,6 +60,22 @@ about 4.0). The choice depends on the tap values, so read it from `info().engine
   `AutoConvolver::from_bytes` on a 255-tap Type I WAV artifact must report the approximate engine
   and reproduce the pinned hash (`RTCONV|AUTOAPPROX|`).
 
+### Device check of the production dispatch and its stack cost (`measurements/2026-11-29-run4-auto-approx/`)
+
+Firmware built with the feature: `AutoConvolver::from_bytes` on the 255-tap Type I WAV artifact
+reports `FixedQ31ApproxDirect`, reproduces the pinned hash of the direct engine in all 3 runs and
+takes 62,574 cycles per 64-sample block (the direct engine alone: 62,492).
+
+**Stack with the feature on:** the measured peaks of every `AutoConvolver` path are 16 B higher
+(Q1.31 native `process_i32` 496 raw / 476 net; `process_i16` 624; `process_f32` 896; the Q1.15
+compact `process_i16` 544 raw / 524 net, which leaves the 512 B budget it met at 508 without the
+feature). Cause, from the disassembly of both builds: the library functions that carry a symbol
+did not change (`process_q31_engine` 64 B, static path bounds 448 / 576 / 848 B are identical); what
+grew is the frame of the firmware's measuring closures, 32 → 48 B, which inline the public
+`process_*` dispatch of `AutoConvolver`. Its own `process_block` frame went from 192 to 224 B.
+The default build (feature off) is unchanged: all 181 function frames are identical to the
+previous build. The scope of the 512 B budget is still an open owner decision.
+
 ## Measured on the ESP32-C6 (160 MHz, 213,317-cycle block budget; `measurements/2026-11-29-run3-approx/`)
 
 | 255-tap Type I crossover, 64-sample block | Cycles (mean) | % of budget | Per tap and sample |

@@ -1,0 +1,126 @@
+[2026-11-29T02:44:30Z INFO ] Serial port: 'COM4'
+[2026-11-29T02:44:30Z INFO ] Connecting...
+[2026-11-29T02:44:30Z INFO ] Using flash stub
+Chip type:         esp32c6 (revision v0.2)
+Crystal frequency: 40 MHz
+Flash size:        16MB
+Features:          WiFi 6, BT 5
+MAC address:       [redacted]
+App/part. size:    243,696/16,384,000 bytes, 1.49%
+[2026-11-29T02:44:33Z INFO ] Flashing has completed!
+ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x15 (USB_UART_HPSYS),boot:0x1c (SPI_FAST_FLASH_BOOT)
+Saved PC:0x4080158a
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40875730,len:0x14f0
+load:0x4086b910,len:0xd48
+load:0x4086e610,len:0x3170
+entry 0x4086b91a
+I (23) boot: ESP-IDF v6.1-829-g9a97f6c54ec 2nd stage bootloader
+I (23) boot: chip revision: v0.2
+I (24) boot.esp32c6: SPI Speed      : 80MHz
+I (24) boot.esp32c6: SPI Mode       : DIO
+I (28) boot.esp32c6: SPI Flash Size : 16MB
+I (32) boot: Partition Table:
+I (34) boot: ## Label            Usage          Type ST Offset   Length
+I (40) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (47) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (53) boot:  2 factory          factory app      00 00 00010000 00fa0000
+I (60) esp_image: segment 0: paddr=00010020 vaddr=42000020 size=05ad4h ( 23252) map
+I (72) esp_image: segment 1: paddr=00015afc vaddr=40800000 size=01a34h (  6708) load
+I (76) esp_image: segment 2: paddr=00017538 vaddr=40801a38 size=00710h (  1808) load
+I (83) esp_image: segment 3: paddr=00017c50 vaddr=00000000 size=083c8h ( 33736) 
+I (96) esp_image: segment 4: paddr=00020020 vaddr=42010020 size=2b7a0h (178080) map
+I (131) boot: Loaded app from partition at offset 0x10000
+RTCONV|BEGIN|rtconv-simd on-device verification (esp-hal + embassy)
+RTCONV|INFO|cpu_mhz=160 native_domain=q31 block=64 blocks=96 budget_us=1333.333
+RTCONV|INFO|static_bytes ws_i32=110400 ws_i16=59216 wav=8236
+RTCONV|SCENARIO|auto_q31_2048_i32|hash=0x42427f3f54e58b2f expected=0x42427f3f54e58b2f bit_exact=yes max_us=3887 mean_us=2888.843 cycles_mean~462214 load_mean=216.6%
+RTCONV|SCENARIO|auto_q15_2048_i16|hash=0x66954853c73d3a85 expected=0x66954853c73d3a85 bit_exact=yes max_us=4307 mean_us=3069.593 cycles_mean~491134 load_mean=230.2%
+RTCONV|SCENARIO|xover_q31_255_folded|hash=0xdb93a6d007741614 expected=0xdb93a6d007741614 bit_exact=yes max_us=1704 mean_us=1636.916 cycles_mean~261906 load_mean=122.7%
+RTCONV|SCENARIO|xover_q31_255_unfolded|hash=0xdb93a6d007741614 expected=0xdb93a6d007741614 bit_exact=yes max_us=1071 mean_us=1060.625 cycles_mean~169700 load_mean=79.5%
+RTCONV|SCENARIO|nupc_q31_1024|hash=0x7ede4d4e3bc3f867 expected=0x7ede4d4e3bc3f867 bit_exact=yes max_us=3034 mean_us=2895.281 cycles_mean~463244 load_mean=217.1%
+RTCONV|SCENARIO|nupc_q15_1024|hash=0xdc3424b3af20b20e expected=0xdc3424b3af20b20e bit_exact=yes max_us=3000 mean_us=2865.604 cycles_mean~458496 load_mean=214.9%
+RTCONV|SCENARIO|nupc_q31_2048|hash=0xa632d2bb678a3620 expected=0xa632d2bb678a3620 bit_exact=yes max_us=3886 mean_us=2886.593 cycles_mean~461854 load_mean=216.4%
+RTCONV|SCENARIO|nupc_q15_2048|hash=0x27e4a69f6956b421 expected=0x27e4a69f6956b421 bit_exact=yes max_us=4312 mean_us=3066.885 cycles_mean~490701 load_mean=230.0%
+RTCONV|INFO|features approx_q31_direct=on
+RTCONV|CLOCK|run=1 cycles=1598458 us=10001 khz=159829
+RTCONV|CLOCK|run=2 cycles=1599909 us=10001 khz=159974
+RTCONV|CLOCK|run=3 cycles=1600046 us=10001 khz=159988
+RTCONV|CLOCK|measured_khz=159974 configured_khz=160000 budget_cycles=213298
+RTCONV|CYCLES|auto_q31_2048_i32|run=1 bit_exact=yes max_cycles=621834 mean_cycles=462036
+RTCONV|CYCLES|auto_q31_2048_i32|run=2 bit_exact=yes max_cycles=621834 mean_cycles=461435
+RTCONV|CYCLES|auto_q31_2048_i32|run=3 bit_exact=yes max_cycles=621834 mean_cycles=461433
+RTCONV|CYCLES|auto_q15_2048_i16|run=1 bit_exact=yes max_cycles=689035 mean_cycles=490979
+RTCONV|CYCLES|auto_q15_2048_i16|run=2 bit_exact=yes max_cycles=689035 mean_cycles=490307
+RTCONV|CYCLES|auto_q15_2048_i16|run=3 bit_exact=yes max_cycles=689035 mean_cycles=490333
+RTCONV|CYCLES|xover_q31_255_folded|run=1 bit_exact=yes max_cycles=271377 mean_cycles=261776
+RTCONV|CYCLES|xover_q31_255_folded|run=2 bit_exact=yes max_cycles=261744 mean_cycles=261675
+RTCONV|CYCLES|xover_q31_255_folded|run=3 bit_exact=yes max_cycles=261744 mean_cycles=261675
+RTCONV|CYCLES|xover_q31_255_unfolded|run=1 bit_exact=yes max_cycles=171287 mean_cycles=169597
+RTCONV|CYCLES|xover_q31_255_unfolded|run=2 bit_exact=yes max_cycles=169649 mean_cycles=169579
+RTCONV|CYCLES|xover_q31_255_unfolded|run=3 bit_exact=yes max_cycles=169649 mean_cycles=169579
+RTCONV|CYCLES|nupc_q31_1024|run=1 bit_exact=yes max_cycles=485588 mean_cycles=463327
+RTCONV|CYCLES|nupc_q31_1024|run=2 bit_exact=yes max_cycles=485588 mean_cycles=462649
+RTCONV|CYCLES|nupc_q31_1024|run=3 bit_exact=yes max_cycles=485588 mean_cycles=462644
+RTCONV|CYCLES|nupc_q15_1024|run=1 bit_exact=yes max_cycles=480117 mean_cycles=458469
+RTCONV|CYCLES|nupc_q15_1024|run=2 bit_exact=yes max_cycles=480117 mean_cycles=457848
+RTCONV|CYCLES|nupc_q15_1024|run=3 bit_exact=yes max_cycles=480117 mean_cycles=457852
+RTCONV|CYCLES|nupc_q31_2048|run=1 bit_exact=yes max_cycles=621825 mean_cycles=461858
+RTCONV|CYCLES|nupc_q31_2048|run=2 bit_exact=yes max_cycles=621825 mean_cycles=461413
+RTCONV|CYCLES|nupc_q31_2048|run=3 bit_exact=yes max_cycles=621825 mean_cycles=461415
+RTCONV|CYCLES|nupc_q15_2048|run=1 bit_exact=yes max_cycles=689989 mean_cycles=490633
+RTCONV|CYCLES|nupc_q15_2048|run=2 bit_exact=yes max_cycles=689989 mean_cycles=490077
+RTCONV|CYCLES|nupc_q15_2048|run=3 bit_exact=yes max_cycles=689989 mean_cycles=490073
+RTCONV|PLAN|len=1024 direct_sample_ops=64 est_worst_ops_callback=19696
+RTCONV|PLAN|len=1024 stage=0 kind=Direct ir_offset=0 ir_len=64 block=1 fft=0 partitions=0 spread_steps=1
+RTCONV|PLAN|len=1024 stage=1 kind=Fdl ir_offset=64 ir_len=960 block=32 fft=64 partitions=30 spread_steps=32
+RTCONV|PLAN|len=2048 direct_sample_ops=64 est_worst_ops_callback=48976
+RTCONV|PLAN|len=2048 stage=0 kind=Direct ir_offset=0 ir_len=64 block=1 fft=0 partitions=0 spread_steps=1
+RTCONV|PLAN|len=2048 stage=1 kind=Fdl ir_offset=64 ir_len=320 block=32 fft=64 partitions=10 spread_steps=20
+RTCONV|PLAN|len=2048 stage=2 kind=Fdl ir_offset=384 ir_len=1664 block=256 fft=512 partitions=7 spread_steps=23
+RTCONV|STAGE|direct_folded|taps=33 block=64 mean_cycles=41513 max_cycles=50771 mcycles_per_tap_sample=19655
+RTCONV|STAGE|direct_unfolded|taps=33 block=64 mean_cycles=30329 max_cycles=32140 mcycles_per_tap_sample=14360
+RTCONV|STAGE|direct_folded|taps=65 block=64 mean_cycles=73158 max_cycles=73231 mcycles_per_tap_sample=17586
+RTCONV|STAGE|direct_unfolded|taps=65 block=64 mean_cycles=50276 max_cycles=50343 mcycles_per_tap_sample=12085
+RTCONV|STAGE|direct_folded|taps=129 block=64 mean_cycles=136645 max_cycles=136720 mcycles_per_tap_sample=16550
+RTCONV|STAGE|direct_unfolded|taps=129 block=64 mean_cycles=90212 max_cycles=90278 mcycles_per_tap_sample=10926
+RTCONV|STAGE|direct_folded|taps=255 block=64 mean_cycles=261675 max_cycles=261735 mcycles_per_tap_sample=16034
+RTCONV|STAGE|direct_unfolded|taps=255 block=64 mean_cycles=169579 max_cycles=169639 mcycles_per_tap_sample=10390
+RTCONV|STAGE|direct_default|taps=255 symmetry=None mean_cycles=169583 max_cycles=169924
+RTCONV|APPROX|run=1 hash_equals_host=yes max_cycles=75948 mean_cycles=62630
+RTCONV|APPROX|run=2 hash_equals_host=yes max_cycles=62492 mean_cycles=62492
+RTCONV|APPROX|run=3 hash_equals_host=yes max_cycles=62492 mean_cycles=62492
+RTCONV|APPROX|error vs exact: max_lsb=307 mean_lsb_x100=-25360 bound_lsb=514 samples=6144 within=yes
+RTCONV|AUTOAPPROX|run=1 engine=FixedQ31ApproxDirect hash_equals_host=yes max_cycles=67499 mean_cycles=62626
+RTCONV|AUTOAPPROX|run=2 engine=FixedQ31ApproxDirect hash_equals_host=yes max_cycles=62574 mean_cycles=62574
+RTCONV|AUTOAPPROX|run=3 engine=FixedQ31ApproxDirect hash_equals_host=yes max_cycles=62574 mean_cycles=62574
+RTCONV|STAGE|direct_approx|taps=33 block=64 mean_cycles=10224 max_cycles=10711 mcycles_per_tap_sample=4840
+RTCONV|STAGE|direct_approx|taps=65 block=64 mean_cycles=17773 max_cycles=17773 mcycles_per_tap_sample=4272
+RTCONV|STAGE|direct_approx|taps=129 block=64 mean_cycles=32877 max_cycles=32877 mcycles_per_tap_sample=3982
+RTCONV|STAGE|direct_approx|taps=255 block=64 mean_cycles=62484 max_cycles=62484 mcycles_per_tap_sample=3828
+RTCONV|STAGE|fdl|B=32 N=64 P=1 calls=192 mean_cycles_call=41331 max_cycles_call=94336 mean_cycles_64=82662
+RTCONV|STAGE|fdl|B=32 N=64 P=2 calls=192 mean_cycles_call=45333 max_cycles_call=47103 mean_cycles_64=90666
+RTCONV|STAGE|fdl|B=32 N=64 P=5 calls=192 mean_cycles_call=57861 max_cycles_call=59364 mean_cycles_64=115722
+RTCONV|STAGE|fdl|B=32 N=64 P=10 calls=192 mean_cycles_call=78553 max_cycles_call=80834 mean_cycles_64=157106
+RTCONV|STAGE|fdl|B=32 N=64 P=20 calls=192 mean_cycles_call=118006 max_cycles_call=123563 mean_cycles_64=236012
+RTCONV|STAGE|fdl|B=32 N=64 P=30 calls=192 mean_cycles_call=155453 max_cycles_call=166547 mean_cycles_64=310906
+RTCONV|STAGE|fdl|B=64 N=128 P=1 calls=96 mean_cycles_call=89368 max_cycles_call=90886 mean_cycles_64=89368
+RTCONV|STAGE|fdl|B=64 N=128 P=5 calls=96 mean_cycles_call=121275 max_cycles_call=123855 mean_cycles_64=121275
+RTCONV|STAGE|fdl|B=64 N=128 P=10 calls=96 mean_cycles_call=159627 max_cycles_call=165153 mean_cycles_64=159627
+RTCONV|STAGE|fdl|B=128 N=256 P=1 calls=48 mean_cycles_call=192773 max_cycles_call=196680 mean_cycles_64=96386
+RTCONV|STAGE|fdl|B=128 N=256 P=5 calls=48 mean_cycles_call=253737 max_cycles_call=261037 mean_cycles_64=126868
+RTCONV|STAGE|fdl|B=256 N=512 P=1 calls=24 mean_cycles_call=421874 max_cycles_call=425988 mean_cycles_64=105468
+RTCONV|STAGE|fdl|B=256 N=512 P=4 calls=24 mean_cycles_call=509608 max_cycles_call=522921 mean_cycles_64=127402
+RTCONV|STAGE|fdl|B=256 N=512 P=7 calls=24 mean_cycles_call=584535 max_cycles_call=618555 mean_cycles_64=146133
+RTCONV|STACK|baseline|peak_bytes=20 (empty call: the measurement's own frames)
+RTCONV|STACK|auto_q31_process_i32_2048|peak_bytes=496 min_bytes=496 baseline=20 net_bytes=476 budget=512 within=yes
+RTCONV|STACK|auto_q31_process_i16_2048|peak_bytes=624 min_bytes=624 baseline=20 net_bytes=604 budget=512 within=NO
+RTCONV|STACK|auto_q31_process_f32_2048|peak_bytes=896 min_bytes=896 baseline=20 net_bytes=876 budget=512 within=NO
+RTCONV|STACK|auto_q15_process_i16_2048|peak_bytes=544 min_bytes=544 baseline=20 net_bytes=524 budget=512 within=NO
+RTCONV|STACK|q31_direct_255_default|peak_bytes=164 min_bytes=164 baseline=20 net_bytes=144 budget=512 within=yes
+RTCONV|STACK|auto_stereo_interleaved_i32_1024|peak_bytes=544 min_bytes=544 baseline=20 net_bytes=524 budget=512 within=NO
+RTCONV|END
+RTCONV|SUMMARY|run=1 hashes=8/8 stack<=512B:2/6 errors=0 RESULT=FAIL
