@@ -94,17 +94,28 @@ pub struct FixedQ31DirectConvolver<'a> {
     saturation_count: u64,
 }
 
-/// `RNE(acc / 2^s)` saturated symmetrically to `±(2^31 − 1)`, `1 <= s <= 62`.
+/// `RNE(acc / 2^s)` as an `i64`, not saturated, `1 <= s <= 62`.
 #[inline(always)]
-pub(crate) fn round_sat_q31_sym(acc: i64, s: u32) -> (i32, bool) {
+pub(crate) fn round_q31_wide(acc: i64, s: u32) -> i64 {
     let half = 1i64 << (s - 1);
     let q = acc >> s;
     let rem = acc & ((1i64 << s) - 1);
-    let r = if rem > half || (rem == half && (q & 1) != 0) {
+    if rem > half || (rem == half && (q & 1) != 0) {
         q + 1
     } else {
         q
-    };
+    }
+}
+
+/// `RNE(acc / 2^s)` saturated symmetrically to `±(2^31 − 1)`, `1 <= s <= 62`.
+#[inline(always)]
+pub(crate) fn round_sat_q31_sym(acc: i64, s: u32) -> (i32, bool) {
+    sat_q31_sym(round_q31_wide(acc, s))
+}
+
+/// Saturates a rounded value symmetrically to `±(2^31 − 1)`, reporting whether it clipped.
+#[inline(always)]
+pub(crate) fn sat_q31_sym(r: i64) -> (i32, bool) {
     if r > i32::MAX as i64 {
         (i32::MAX, true)
     } else if r < -(i32::MAX as i64) {
@@ -307,14 +318,22 @@ impl<'a> FixedQ31DirectConvolver<'a> {
         }
     }
 
-    /// Processes one Q1.31 sample.
+    /// Processes one Q1.31 sample and returns the output rounded once but **not saturated**, for
+    /// engines that add another part before the single saturation (the Q1.31 hybrid). It does not
+    /// touch the saturation counter.
     #[inline]
-    pub fn process_sample(&mut self, x: i32) -> i32 {
+    pub(crate) fn process_sample_wide(&mut self, x: i32) -> i64 {
         let l = self.len;
         self.pos = if self.pos == 0 { l - 1 } else { self.pos - 1 };
         self.history[self.pos] = x;
         self.history[self.pos + l] = x;
-        let (y, sat) = round_sat_q31_sym(self.dot(), 31 - self.shift);
+        round_q31_wide(self.dot(), 31 - self.shift)
+    }
+
+    /// Processes one Q1.31 sample.
+    #[inline]
+    pub fn process_sample(&mut self, x: i32) -> i32 {
+        let (y, sat) = sat_q31_sym(self.process_sample_wide(x));
         self.saturation_count += sat as u64;
         y
     }

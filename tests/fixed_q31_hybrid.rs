@@ -334,7 +334,7 @@ fn prepare_with_matches_prepare_and_memory_requirements_are_exact() {
         req.total_i32,
         req.direct_i32 + req.uniform_i32 + req.staging_i32
     );
-    assert_eq!(req.staging_i32, 2 * block);
+    assert_eq!(req.staging_i32, 3 * block);
     assert_eq!(req.total_bytes, 4 * req.total_i32);
     // Exactly `total_i32` words are enough, one fewer is a typed error.
     let mut exact = vec![0i32; req.total_i32];
@@ -403,4 +403,116 @@ fn refuses_invalid_configurations_with_typed_errors() {
         c.process_block(&[0; 8], &mut [0; 7]),
         Err(ConvError::MismatchedBufferLength { .. })
     ));
+}
+
+/// Counterexample of the adversarial review (finding F01): a head whose partial sum leaves the
+/// Q1.31 range and a tail that brings the total back inside it. The true output is 0.75; saturating
+/// the head and the tail separately before adding them gives 1.0 - 0.75 = 0.25. The exact direct
+/// engine accumulates in 64 bits and rounds and saturates once, so it is the reference here.
+#[test]
+fn a_saturating_head_and_a_cancelling_tail_still_give_the_exact_total() {
+    let block = 32usize;
+    let mut h = vec![0i32; 34];
+    for tap in &mut h[..4] {
+        *tap = to_q31(0.5); // head: 4 x 0.5 x 0.75 = 1.5 in steady state (out of range)
+    }
+    h[32] = to_q31(-0.5); // tail: 2 x (-0.5) x 0.75 = -0.75
+    h[33] = to_q31(-0.5);
+    let x = vec![to_q31(0.75); 200];
+
+    let mut dws = vec![0i32; 3 * h.len()];
+    let mut direct = FixedQ31DirectConvolver::prepare(
+        &h,
+        FixedQ31DirectConfig {
+            max_ir_len: h.len(),
+        },
+        &mut dws,
+    )
+    .unwrap();
+    let mut want = vec![0i32; x.len()];
+    direct.process_block(&x, &mut want).unwrap();
+    assert!(
+        (want[150] as f64 / Q31 - 0.75).abs() < 1e-6,
+        "the reference itself"
+    );
+
+    let frags: Vec<usize> = vec![x.len()];
+    let got = run(&h, block, &x, &frags);
+    let worst = got[40..]
+        .iter()
+        .zip(&want[40..])
+        .map(|(&g, &w)| (g as i64 - w as i64).abs())
+        .max()
+        .unwrap();
+    println!(
+        "hybrid vs exact direct on the cancelling-tail counterexample: worst |diff| = {worst} LSB"
+    );
+    assert!(
+        worst < 4096,
+        "worst difference {worst} LSB (0.25 of full scale would be 5.4e8)"
+    );
+}
+
+/// Filters with `||h||_1` above 1 and near-full-scale input: wherever the true output is inside the
+/// Q1.31 range the engine must give it (a partial sum leaving the range must not matter), and
+/// where it is outside the engine must saturate. The oracle is the exact sum in `f64`.
+#[test]
+fn partial_sums_leaving_the_range_do_not_change_an_in_range_total() {
+    let mut rng = Rng(0x5A7_0FF5E7);
+    let lim = (i32::MAX as f64) / Q31;
+    let mut in_range_samples = 0usize;
+    let mut head_would_clip = 0usize;
+    // (block, len, head DC gain, tail DC gain): the head overshoots full scale on a loud
+    // input, the tail (opposite sign) brings the total back, and sometimes the total leaves the
+    // range too.
+    for &(block, len, head_gain, tail_gain) in &[
+        (32usize, 70usize, 1.6f64, -1.3f64),
+        (32, 200, 1.9, -1.5),
+        (64, 300, 1.7, -1.2),
+        (128, 600, 1.8, -1.4),
+        (32, 140, 1.5, -0.2),
+    ] {
+        let part = |rng: &mut Rng, n: usize, gain: f64| -> Vec<i32> {
+            let raw: Vec<f64> = (0..n)
+                .map(|k| (-(k as f64) * 3.0 / n as f64).exp() * (0.5 + 0.5 * rng.unit().abs()))
+                .collect();
+            let sum: f64 = raw.iter().sum();
+            raw.iter().map(|&v| to_q31(v * gain / sum)).collect()
+        };
+        let mut h = part(&mut rng, block, head_gain);
+        h.extend(part(&mut rng, len - block, tail_gain));
+        // A loud, slowly varying input: 0.6 .. 0.9 with a little noise.
+        let x: Vec<i32> = (0..30 * block)
+            .map(|n| {
+                let slow = 0.75 + 0.15 * (n as f64 * 0.01).sin();
+                to_q31((slow + 0.02 * rng.unit()).clamp(-0.99, 0.99))
+            })
+            .collect();
+        let reference = oracle(&h, &x);
+        // The head alone (first `block` taps): does its partial sum leave the range?
+        let head_only = oracle(&h[..block], &x);
+        let frags = vec![x.len()];
+        let y = run(&h, block, &x, &frags);
+        for n in 0..x.len() {
+            let want = reference[n].clamp(-lim, lim);
+            let got = y[n] as f64 / Q31;
+            if reference[n].abs() < lim && head_only[n].abs() >= lim {
+                head_would_clip += 1;
+            }
+            if reference[n].abs() < lim {
+                in_range_samples += 1;
+            }
+            assert!(
+                (got - want).abs() < 2e-5,
+                "block {block} len {len} sample {n}: got {got:.6}, exact {want:.6}"
+            );
+        }
+    }
+    println!(
+        "{in_range_samples} in-range samples checked, {head_would_clip} of them where the head alone leaves the range"
+    );
+    assert!(
+        head_would_clip > 100,
+        "the test must exercise the head clipping case ({head_would_clip} samples)"
+    );
 }

@@ -574,11 +574,11 @@ const fn direct_len_q31(taps: usize) -> usize {
 }
 
 /// Workspace (`i32` words) of `FixedQ31HybridConvolver` with `head_len = tail_block_size = b`
-/// for `taps` taps: exact (head `3 * min(taps, b)`, staging `2 * b`, and for the tail
+/// for `taps` taps: exact (head `3 * min(taps, b)`, staging `3 * b`, and for the tail
 /// `4 * P * (b + 1) + 2 * P + 8 * b + 6` with `P = ceil((taps - b) / b)`).
 const fn hybrid_len_q31(taps: usize, b: usize) -> usize {
     let head = if taps < b { taps } else { b };
-    let mut total = 3 * head + 2 * b;
+    let mut total = 3 * head + 3 * b;
     if taps > b {
         let p = (taps - b).div_ceil(b);
         total += 4 * p * (b + 1) + 2 * p + 8 * b + 6;
