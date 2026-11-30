@@ -5,13 +5,13 @@ SPDX-License-Identifier: MPL-2.0
 
 # Roadmap (`docs/ROADMAP.md`)
 
-Evolution plan for `rtconv-simd` after `0.2.0`. Status labels keep three things apart: what is implemented on `main`, what is open, and what still needs physical hardware verification. Tracking issue: [#13](https://github.com/SM-Acoustics/rtconv-simd/issues/13).
+Evolution plan for `rtconv-simd` after the first release, `0.1.0`. Status labels keep three things apart: what is implemented on `main`, what is open, and what still needs physical hardware verification. Tracking issue: [#13](https://github.com/SM-Acoustics/rtconv-simd/issues/13).
 
 **Primary reference**: F. Wefers, *Partitioned convolution algorithms for real-time auralization*, PhD thesis, RWTH Aachen University, Logos Verlag Berlin, 2015 (ISBN 978-3-8325-3943-6). § numbers below refer to this thesis.
 
 ---
 
-## 1. Current state (`0.2.0`)
+## 1. Current state (`0.1.0`)
 
 | Area | Status |
 | :--- | :--- |
@@ -51,7 +51,7 @@ Evolution plan for `rtconv-simd` after `0.2.0`. Status labels keep three things 
 | # | Item | Basis | Issue |
 | :-: | :--- | :--- | :---: |
 | H1 | **Heterogeneous execution.** The CPU keeps the head and short segments (zero latency). Long-clearance tail segments go through a `no_std` deadline-based handoff to a second core (ESP32-P4, ESP32-S3) or to a GPU executor in a separate `std` crate (`wgpu`). | Pure GPU low-latency audio fails because bus transfer and kernel launch cost more than the CPU work for tiny blocks. Basis: clearance model §6.4.3; §6.8 multi-processor scheduling; Battenberg & Avizienis (EDF, segment-per-core). | [#19](https://github.com/SM-Acoustics/rtconv-simd/issues/19) |
-| S1 | **IEEE 754 (FP32/FP64) subnormals** | Implemented in 0.2.0 (see §4). Remaining: on-device confirmation for the ESP32-P4 FPU, where RISC-V F subnormal speed is implementation-defined. | [#24](https://github.com/SM-Acoustics/rtconv-simd/issues/24) |
+| S1 | **IEEE 754 (FP32/FP64) subnormals** | Implemented in 0.1.0 (see §4). Remaining: on-device confirmation for the ESP32-P4 FPU, where RISC-V F subnormal speed is implementation-defined. | [#24](https://github.com/SM-Acoustics/rtconv-simd/issues/24) |
 | S2 | **ISO 3382-1 IR analysis** (Schroeder EDC, T20/T30/EDT, C50/C80, D50), `no_std` | ISO 3382-1:2009 / ISO 3382-2 parameter definitions. This is an analysis utility, not a certified measurement. | [#20](https://github.com/SM-Acoustics/rtconv-simd/issues/20) |
 | S3 | **AES69 (SOFA) import** via a companion `std` tool, plus a zero-copy `FirBank` in the core | AES69-2022 (SOFA 2.1) is netCDF-4 / HDF5 and cannot reasonably be parsed in a `no_std` core | [#21](https://github.com/SM-Acoustics/rtconv-simd/issues/21) |
 | P1 | **Q1.15 follow-ups**: 32-bit-mantissa BFP, real-input packing, caller-owned accumulators | `docs/REVIEW-2026-11-ADVERSARIAL.md` residual risks | [#23](https://github.com/SM-Acoustics/rtconv-simd/issues/23) |
@@ -78,18 +78,19 @@ The policy keeps non-zero input samples, coefficients and transformed spectra at
 
 ## 5. Release milestones
 
-### `0.1.0`: GitHub release `v0.1.0`
+### Pre-publication milestone `0.1.0` (2026-11-22, `MIT OR Apache-2.0`, never published)
 - `#![no_std]`, `#![forbid(unsafe_code)]`, caller-owned `&mut [f32]` workspaces.
 - `DirectConvolver`, `PartitionedConvolver` (`N64/N128/N256`), zero-latency `HybridConvolver` with `SPREAD`.
 - `MicroFftBackend`, `SimdFixedFftBackend`, optional `PhastFftBackend`.
 
-### `0.2.0`: version on `main`
+### `0.1.0`: the first crates.io release
+- The crate was never published before. The milestones that git history numbered `0.1.0` and `0.2.0` (`MIT OR Apache-2.0`, local tags only) are pre-publication; the first release is `0.1.0` under `MPL-2.0` and contains all of it.
 - Work orders `WO-RTCONV-004A…F`: CI hardening, `f32` NUPC, Q1.15/BFP stack, ESP32-C6 harness.
 - Adversarial review (`docs/REVIEW-2026-11-ADVERSARIAL.md`): true BFP, single-rounding fixed NUPC, honest budget model, per-partition Q1.31 coefficients.
-- `artifact` decoder, `auto` layer, IEEE 754 subnormal guard.
-- The `v0.2.0` tag, GitHub release and crates.io publication are **maintainer actions**; see `CHANGELOG.md`.
+- `artifact` decoder, `auto` layer, IEEE 754 subnormal guard, measured `AutoConvolver` selection, MIMO and the first part of the filter exchange.
+- The release tag, GitHub release and crates.io publication are **maintainer actions**; see `CHANGELOG.md`.
 
-### `0.3.0`: planned
+### Next: planned
 - R1 (#14), R2 (#15), R3 (#16) as the performance core for long IRs on MCUs.
 - R4 (#17) and R5 (#18) for the speaker-DSP / binaural feature set.
 - P1 (#23) and P2 (#24) for Q1.15 precision and device evidence.

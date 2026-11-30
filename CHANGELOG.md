@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+## [0.1.0] - unreleased (first crates.io release)
+
+The crate was never published before. The numbers `0.1.0` and `0.2.0` of the git history were pre-publication milestones (2026-11-22 to 2026-11-24, `MIT OR Apache-2.0`, local tags only); this release contains all of it, under `MPL-2.0`, and numbers it `0.1.0`. Listed newest first: the work since the `0.2.0` milestone, then the two milestones.
+
 ### Glitch-free filter exchange for `UniformConvolver` (#17, first part)
 
 - **`FilterBank`** and **`UniformConvolver::process_block_crossfade`**: a new filter is prepared off the audio callback (`FilterBank::prepare`, Class B, own scratch and FFT instance, no allocation) and adopted in the callback by a frequency-domain crossfade (Wefers 2015, §4.4.2, variant 3): the block is processed with both filters on the same input history, the outputs are faded with `sin²`/`cos²` over exactly that block (`f_out + f_in = 1`) by a 3-tap operator on the spectra, and **one** inverse FFT yields the block. The new filter is adopted by swapping two slice references (O(1)); the bank then holds the previous filter. `process_block` is unchanged (its input stage moved into a private `push_input`).
@@ -29,7 +33,7 @@ Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24
 
 ### License: `MPL-2.0`, SPDX headers on every file, REUSE compliance
 
-- **License change `GPL-3.0-or-later` → `MPL-2.0`** (`Cargo.toml` of the crate and of the three hardware crates, `LICENSE`, `LICENSES/MPL-2.0.txt`). The `GPL-3.0-or-later` state existed only on `main` between 2026-11-25 and this change: no tag and no crates.io release was ever made under it. `v0.1.0` and `v0.2.0` stay `MIT OR Apache-2.0`. The README no longer offers a commercial dual license, which the new terms make unnecessary for use in closed products.
+- **License change `GPL-3.0-or-later` → `MPL-2.0`** (`Cargo.toml` of the crate and of the three hardware crates, `LICENSE`, `LICENSES/MPL-2.0.txt`). The `GPL-3.0-or-later` state existed only on `main` between 2026-11-25 and this change: no tag and no crates.io release was ever made under it. The commits up to 2026-11-24 (the pre-publication milestones numbered 0.1.0 and 0.2.0) were `MIT OR Apache-2.0`. The README no longer offers a commercial dual license, which the new terms make unnecessary for use in closed products.
 - **SPDX headers** (`SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors`, `SPDX-License-Identifier: MPL-2.0`) in every source, script, workflow, TOML and Markdown file; `REUSE.toml` covers what cannot carry a comment (license text, lockfiles, recorded logs and hashes, measurement data parsed by tests, ignore files, the PR template). `reuse lint` is a CI step (`reuse==6.3.0`, pinned by version, not by hash).
 - **`docs/LICENSING.md`**: license history, authorship record from git, the preserved `MIT` and `Apache-2.0` notices, the basis for the change and the points that need the rights holders' confirmation. `CONTRIBUTING.md` section 7 states the terms for contributions.
 - Not part of this change: any contributor agreement (CLA or DCO), the product-level license of the integrated engine, and any change to the code.
@@ -204,9 +208,9 @@ Maintainer decision (PR #34 review): Q1.15 cannot reach professional-audio dynam
 - **`PartitionedConfig`, `HybridConfig`, `NonUniformPlan::validate`, `auto::select_f32`**: extended to `block_size` `32..=8192`; `auto::worst_engine_len_f32` uses O(1) analytical regime endpoints so `workspace_len(131_072)` evaluates cleanly in `const` generics.
 - **`FixedQ15PartitionedConvolver` & `FixedQ15NonUniformConvolver`**: extended to `block_size <= 1024` (`N2048`), rejecting `> 1024` with `ConvError::UnsupportedFftSize`; moved per-stage `i64` spectral accumulators and FFT `re`/`im` work arrays into the caller `&mut [i16]` workspace (peak stack `< 512 B`, `FixedQ15NonUniformConvolver::instance_bytes < 4 KiB`, single convergent RNE rounding at final output). Legacy stack-based `rfft_q15_bfp` / `irfft_q15_bfp` remain capped at `N <= 256` and return `Err(ConvError::UnsupportedFftSize)` for `N > 256`.
 
-## [0.2.0] - 2026-11-23
+## Pre-publication milestone `0.2.0` - 2026-11-23 (`MIT OR Apache-2.0`, never published)
 
-Version bump on `main`. The `v0.2.0` tag, GitHub release and crates.io publication are maintainer actions.
+Version bump on `main` (the numbering was reset to `0.1.0` for the first crates.io release; see above).
 
 ### IEEE 754 subnormal guard (2026-11-23)
 
@@ -292,7 +296,7 @@ Version bump on `main`. The `v0.2.0` tag, GitHub release and crates.io publicati
 - Pinned `dtolnay/rust-toolchain` by commit SHA with explicit `toolchain:` inputs across CI workflows and added a Dependabot `ignore` rule so MSRV `1.89.0` is never auto-bumped (`#5`).
 - Upgraded GitHub Actions `actions/checkout` from `v4` to `v7` across all four workflows (`#2`).
 
-## [0.1.0] - 2026-11-22 (GitHub Release `v0.1.0`)
+## Pre-publication milestone `0.1.0` - 2026-11-22 (`MIT OR Apache-2.0`, never published)
 
 ### Added
 - Pure Rust `#![no_std]`, `#![forbid(unsafe_code)]` FIR convolution core (`rtconv_simd`) with zero heap allocation in `prepare` and audio processing (`#1`).
