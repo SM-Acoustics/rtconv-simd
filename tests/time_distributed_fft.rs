@@ -7,12 +7,14 @@
 //! - Bit-exact output equivalence between time-distributed staged `NonUniformConvolver` and
 //!   monolithic-transform `NonUniformConvolver` (plus `f64` oracle `SNR > 100 dB`).
 //! - `FixedQ15NonUniformConvolver` deferral + staged BFP FFT equivalence vs `f64` oracle and
-//!   AES17 997 Hz @ −60 dBFS / −1 dBFS.
+//!   AES17-style 997 Hz @ −60 dBFS / −1 dBFS (oracle residual, plus the Annex 2 true peak).
 //! - Deterministic per-sample and per-callback op-count traces proving
 //!   `actual_callback_ops <= plan.estimated_worst_ops_per_callback()` across all alignments and
 //!   `peak_callback_ops <= declared_factor * mean_callback_ops`.
 //! - Power-of-two `2 * B_s` delay ring & shared real input ring RAM reduction verification.
 //! - Zero deadline misses under fragmented/irregular host block sequences (`f32` and `Q1.15`).
+
+mod common;
 
 use rtconv_simd::{ConvError, FftBackend, FftSize, SimdBackend, SimdFixedFftBackend};
 
@@ -912,8 +914,8 @@ mod fixed_nonuniform_pr_c {
 
         for (label, plan) in [("default_2048", plan_def), ("esp32_c6_4096", plan_c6)] {
             let ir_len = plan.max_ir_len();
-            // Direct impulse + stage-spanning decaying echo tail (l1 <= 0.85 for ITU-R BS.1770-5
-            // Annex 2 headroom, keeping |H(997 Hz)| ~ 0.5 so -60 dBFS sits ~30 dB above the Q1.15 floor).
+            // Direct impulse + stage-spanning decaying echo tail (l1 <= 0.85, a sample-peak bound; the
+            // true peak is read below with the BS.1770-5 Annex 2 meter, keeping |H(997 Hz)| ~ 0.5 so -60 dBFS sits ~30 dB above the Q1.15 floor).
             let mut raw = vec![0.0f64; ir_len];
             raw[0] = 0.50;
             // Place explicit reflections in every stage (including the deferred tail!) plus diffuse tail.
@@ -972,6 +974,21 @@ mod fixed_nonuniform_pr_c {
                 let ref_f64 = oracle_q15_f64(&ir, &input);
                 let snr = snr_q15_db(&ref_f64[ir_len..], &out[ir_len..]);
                 println!("Q1.15 staged AES17 {label:<14} {lvl_name:<8}: SNR={snr:.2} dB");
+                // True peak (ITU-R BS.1770-5 Annex 2 meter) of the steady-state output against the
+                // sample-peak bound `||h||_1 A` plus the residual (see `common::true_peak`).
+                let ir_exact: Vec<f64> = ir.iter().map(|&v| q15_to_f64(v)).collect();
+                let out_f64: Vec<f64> = out.iter().map(|&v| q15_to_f64(v)).collect();
+                crate::common::true_peak::assert_true_peak_bound(
+                    &format!("Q15 staged {label}"),
+                    20.0 * amp.log10(),
+                    997.0,
+                    fs,
+                    &ir_exact,
+                    &ref_f64,
+                    &out_f64,
+                    ir_len,
+                    1.0 / 32768.0,
+                );
                 assert!(
                     snr > min_snr,
                     "{label} {lvl_name}: AES17 997 Hz steady-state SNR={snr:.2} dB <= {min_snr:.1} dB"

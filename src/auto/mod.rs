@@ -267,6 +267,26 @@ const fn auto_max_block(taps: usize, ceiling: usize, callback: usize) -> usize {
     best
 }
 
+/// Longest filter, in taps, that the automatic layer sizes and selects for: `2^22` (4,194,304 taps,
+/// 16 MiB of `f32`, about 87 s at 48 kHz).
+///
+/// Above it the `const fn` sizing functions return `usize::MAX` (so a `static` array of that size
+/// fails to compile and `vec![0; n]` fails instead of allocating a wrapped, tiny size, and
+/// preparing against any real workspace returns
+/// [`ConvError::WorkspaceTooSmall`]), and the selection
+/// treats the filter as `AUTO_MAX_TAPS` long. Without this bound the integer cost and size
+/// arithmetic would overflow for absurd lengths: a panic in debug builds and a silent wrap in
+/// release builds (found by `tests/absurd_use_cases.rs`).
+pub const AUTO_MAX_TAPS: usize = 1 << 22;
+
+const fn clamp_taps(taps: usize) -> usize {
+    if taps > AUTO_MAX_TAPS {
+        AUTO_MAX_TAPS
+    } else {
+        taps
+    }
+}
+
 /// Selects the `f32` engine for `taps` coefficients with no hints (64-sample callbacks,
 /// worst-callback objective), from the cost model of the compilation target
 /// ([`SelectionProfile::for_target_f32`]).
@@ -279,7 +299,7 @@ pub const fn select_f32(taps: usize) -> AutoEngine {
 
 /// [`select_f32`] for a given callback length and objective ([`AutoHints`]).
 pub const fn select_f32_with(taps: usize, hints: &AutoHints) -> AutoEngine {
-    SelectionProfile::for_target_f32().select_f32(taps, hints)
+    SelectionProfile::for_target_f32().select_f32(clamp_taps(taps), hints)
 }
 
 /// Selects the Q1.15 engine for `taps` coefficients.
@@ -291,12 +311,17 @@ pub const fn select_q15(taps: usize) -> AutoEngine {
     }
 }
 
-/// Mathematically proven `const fn` upper bound on `f32` workspace elements required by both
+/// `const fn` upper bound on `f32` workspace elements required by both
 /// `optimize_in_f32_scratch` and `NonUniformConvolver::memory_requirements` for any causal
 /// Strategy-2 plan of `taps` samples with `<= AUTO_F32_MAX_FDL_STAGES` strictly increasing FDL
 /// stages (`B <= auto_max_block(taps, AUTO_F32_MAX_BLOCK)`).
 ///
-/// Proof sketch for any such plan with direct head `L_0 < taps` and `S <= s_eff` FDL stages
+/// An upper bound by construction (the derivation sketch below), checked rather than proved
+/// exhaustively: `tests/auto_hints.rs` and `tests/auto_convolver.rs` compare it with the real
+/// requirement for every `taps <= 20,000` and at spot checks up to 131,072; in that range it is
+/// within about 1.4x-2.0x of the exact post-DP requirement.
+///
+/// Derivation sketch for any such plan with direct head `L_0 < taps` and `S <= s_eff` FDL stages
 /// `(D_s, len_s, B_s)` (`B_1 < ... < B_S <= b_cap`, non-final stages multiples of `B_s`):
 /// - Shared real input ring: `max_s(max(2 * B_s, D_s + 1)) <= max(2 * b_cap, taps)` since `D_s < taps`.
 /// - `state + spectral = 2*L_0 + shared_in + sum(4*P_s*(B_s + 1) + 2*(B_s + 1))`
@@ -342,7 +367,8 @@ const fn nupc_upper_bound_f32(taps: usize, callback: usize) -> usize {
     max(engine_ub, opt_sc)
 }
 
-/// Mathematically proven `const fn` upper bound on `i16` workspace elements required by both
+/// `const fn` upper bound (by construction, checked in the same way as the `f32` one) on `i16`
+/// workspace elements required by both
 /// `optimize_in_i16_scratch` and `FixedQ15NonUniformConvolver::memory_requirements` for any
 /// causal Strategy-2 plan of `taps` samples with `<= AUTO_Q15_MAX_FDL_STAGES` strictly increasing
 /// FDL stages (`B <= auto_max_block(taps, AUTO_Q15_MAX_BLOCK)`).
@@ -408,14 +434,18 @@ const fn hybrid_len_f32(taps: usize, b: usize) -> usize {
 /// Engine workspace (`f32` elements) required by [`select_f32`]`(taps)` with
 /// [`SimdFixedFftBackend`](crate::dsp::simd_fft::SimdFixedFftBackend).
 ///
-/// Exact for `Direct` and `Hybrid`; mathematically proven tight upper bound for cost-optimized
-/// `NonUniform` (covering both in-place Viterbi DP scratch and the resulting convolver workspace).
+/// Exact for `Direct` and `Hybrid`; an upper bound by construction for cost-optimized `NonUniform`
+/// (covering both in-place Viterbi DP scratch and the resulting convolver workspace), verified
+/// exhaustively for `taps <= 20,000` in the tests and within about 2x of the exact requirement.
 pub const fn engine_len_f32(taps: usize) -> usize {
     engine_len_f32_with(taps, &AutoHints::DEFAULT)
 }
 
 /// [`engine_len_f32`] for the engine [`select_f32_with`] picks under `hints`.
 pub const fn engine_len_f32_with(taps: usize, hints: &AutoHints) -> usize {
+    if taps > AUTO_MAX_TAPS {
+        return usize::MAX;
+    }
     match select_f32_with(taps, hints) {
         AutoEngine::Hybrid { block_size: b } => hybrid_len_f32(taps, b),
         AutoEngine::NonUniform => nupc_upper_bound_f32(taps, hints.callback()),
@@ -425,16 +455,18 @@ pub const fn engine_len_f32_with(taps: usize, hints: &AutoHints) -> usize {
 
 /// Engine workspace (`i16` elements) required by [`select_q15`]`(taps)`.
 ///
-/// Exact (`2 * taps`) for `FixedDirect` (`<= Q15_DIRECT_MAX_TAPS`); mathematically proven tight
-/// upper bound for cost-optimized `FixedNonUniform` (covering both in-place Viterbi DP scratch
-/// and `FixedQ15NonUniformConvolver::memory_requirements`).
+/// Exact (`2 * taps`) for `FixedDirect` (`<= Q15_DIRECT_MAX_TAPS`); an upper bound by construction
+/// for cost-optimized `FixedNonUniform` (covering both in-place Viterbi DP scratch and
+/// `FixedQ15NonUniformConvolver::memory_requirements`), verified exhaustively in the tests.
 pub const fn engine_len_q15(taps: usize) -> usize {
     engine_len_q15_with(taps, &AutoHints::DEFAULT)
 }
 
 /// [`engine_len_q15`] for planning against callbacks of `hints.callback_len` samples.
 pub const fn engine_len_q15_with(taps: usize, hints: &AutoHints) -> usize {
-    if taps <= Q15_DIRECT_MAX_TAPS {
+    if taps > AUTO_MAX_TAPS {
+        usize::MAX
+    } else if taps <= Q15_DIRECT_MAX_TAPS {
         2 * taps
     } else {
         nupc_upper_bound_q15(taps, hints.callback())
@@ -470,6 +502,9 @@ pub const fn workspace_len_f32(max_taps: usize) -> usize {
 
 /// [`workspace_len_f32`] for the engines [`select_f32_with`] picks under `hints`.
 pub const fn workspace_len_f32_with(max_taps: usize, hints: &AutoHints) -> usize {
+    if max_taps > AUTO_MAX_TAPS {
+        return usize::MAX;
+    }
     worst_engine_len_f32(max_taps, hints) + max_taps
 }
 
@@ -482,6 +517,9 @@ pub const fn workspace_len_q15(max_taps: usize) -> usize {
 
 /// [`workspace_len_q15`] for callbacks of `hints.callback_len` samples.
 pub const fn workspace_len_q15_with(max_taps: usize, hints: &AutoHints) -> usize {
+    if max_taps > AUTO_MAX_TAPS {
+        return usize::MAX;
+    }
     let direct = if max_taps < Q15_DIRECT_MAX_TAPS {
         max_taps
     } else {
@@ -511,6 +549,7 @@ pub const fn select_q31(taps: usize) -> AutoEngine {
 
 /// [`select_q31`] for a given callback length and objective ([`AutoHints`]).
 pub const fn select_q31_with(taps: usize, hints: &AutoHints) -> AutoEngine {
+    let taps = clamp_taps(taps);
     #[cfg(feature = "approx-q31-direct")]
     if taps <= Q31_DIRECT_MAX_TAPS {
         return AutoEngine::FixedQ31Direct;
@@ -556,6 +595,9 @@ pub const fn engine_len_q31(taps: usize) -> usize {
 
 /// [`engine_len_q31`] for the engine [`select_q31_with`] picks under `hints`.
 pub const fn engine_len_q31_with(taps: usize, hints: &AutoHints) -> usize {
+    if taps > AUTO_MAX_TAPS {
+        return usize::MAX;
+    }
     match select_q31_with(taps, hints) {
         AutoEngine::FixedQ31Hybrid { block_size: b } => hybrid_len_q31(taps, b),
         AutoEngine::FixedQ31NonUniform => nupc_upper_bound_fixed(taps, hints.callback()),
@@ -588,6 +630,9 @@ pub const fn workspace_len_q31(max_taps: usize) -> usize {
 
 /// [`workspace_len_q31`] for the engines [`select_q31_with`] picks under `hints`.
 pub const fn workspace_len_q31_with(max_taps: usize, hints: &AutoHints) -> usize {
+    if max_taps > AUTO_MAX_TAPS {
+        return usize::MAX;
+    }
     let direct = if max_taps < Q31_DIRECT_MAX_TAPS {
         max_taps
     } else {
@@ -1691,12 +1736,12 @@ pub struct AutoStereoConvolver<'a> {
 
 /// Workspace elements ([`NativeElem`]) for a stereo pair of up to `max_taps` taps per channel.
 pub const fn stereo_workspace_len(max_taps: usize) -> usize {
-    2 * workspace_len(max_taps)
+    workspace_len(max_taps).saturating_mul(2)
 }
 
 /// [`stereo_workspace_len`] for the engines selected under `hints`.
 pub const fn stereo_workspace_len_with(max_taps: usize, hints: &AutoHints) -> usize {
-    2 * workspace_len_with(max_taps, hints)
+    workspace_len_with(max_taps, hints).saturating_mul(2)
 }
 
 impl<'a> AutoStereoConvolver<'a> {

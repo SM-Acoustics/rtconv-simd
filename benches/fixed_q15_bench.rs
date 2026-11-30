@@ -20,7 +20,7 @@ fn main() {
     let iters = 4000usize;
 
     println!(
-        "=== WO-RTCONV-004C Q15 Direct vs f32 Direct (48 kHz, block={BLOCK}, budget={deadline_us:.2} us) ==="
+        "=== Q15 Direct vs f32 Direct (48 kHz, block={BLOCK}, budget={deadline_us:.2} us) ==="
     );
     for &taps in &[32usize, 64, 128, 256, 512] {
         let ir_f32: Vec<f32> = (0..taps)

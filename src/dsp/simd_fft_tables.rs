@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Single quarter-wave `f64`-derived IEEE 754 RNE twiddle ROM for `SimdFixedFftBackend`.
+//! Single quarter-wave `f64`-derived twiddle ROM for `SimdFixedFftBackend`, rounded to `f32` under
+//! round-to-nearest-even (IEEE Std 754-1985 §4.1 and §5.3; see `build.rs`).
 //!
 //! Stores `TW_COS_Q[k] = cos(2 * pi * k / 16384)` for `k = 0..=4096` (`4097` `f32` values =
 //! `16,388 B` ROM), covering every FFT size `N = 64 ..= 16384` via power-of-two striding.
