@@ -376,3 +376,15 @@ An 8,192-tap filter costs 35 % of one core's 48 kHz budget with the hybrid, wher
 
 Subnormals (issue #24): a multiply-accumulate loop costs 19.0 cycles per MAC on normal operands and 21.0 on subnormal ones (+10 %); the crate's direct engine, which flushes subnormals, costs 91.9k cycles per block of 255 taps on normal input and 94.1k (+2.3 %) on subnormal input. The P4 FPU has no large subnormal penalty, and the engines do not depend on it.
 
+## 11. Filter exchange: cost of the exchanged block (#17, `HOST_ONLY`)
+
+**Provenance**: one AMD Ryzen 3 PRO 2300U under WSL2 (Linux 6.18), `rustc 1.100.1`, release, process pinned with `taskset -c 2`, three runs of `benches/exchange_bench.rs` (2,000 static and 2,000 exchanged blocks per row, timer overhead subtracted, each timed block preceded by an untimed `FilterBank::prepare`). Raw rows: `docs/measurements/filter_exchange_ryzen2300u.csv`. Not a WCET proof, and no device was measured.
+
+The exchanged block runs the same FFT and IFFT as a static block (`tests/filter_exchange.rs` counts them) plus a second multiply-accumulate pass over the `P` partitions and an `O(N)` spectral pass, so its overhead grows with `P`. Median per block over the three runs (the overhead is the ratio inside each run; the three runs agree within 1-2 points, the absolute nanoseconds move more between runs on this shared machine):
+
+| Block `B` | `P` = 1 | 2 | 4 | 8 | 16 | 64 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | +28 % | +29 % | +35 % | +42 % | +52 % | +76 % |
+| 128 | +26 % | +27 % | +32 % | +39 % | +49 % | +74 % |
+
+Wefers (2015, §4.4.2) reports +17-34 % for this method. The measured overhead is inside that range for `P <= 2` (`B = 64`) and `P <= 4` (`B = 128`) and **above it for longer filters**, where the second accumulation dominates (about +75 % at 64 partitions). The exchanged block is also the worst callback of the engine: a deadline must be met by it, not by the static block. The cost model of `AutoConvolver` does not know about exchange yet.

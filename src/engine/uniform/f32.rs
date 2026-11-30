@@ -27,6 +27,9 @@ use crate::engine::Capabilities;
 use crate::engine::EngineKind;
 use crate::error::ConvError;
 
+mod exchange;
+pub use exchange::FilterBank;
+
 /// Configuration for [`UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UniformConfig {
@@ -257,6 +260,35 @@ impl<'a, F: FftBackend> UniformConvolver<'a, F> {
         })
     }
 
+    /// Builds the `2B` overlap-save frame `[prev_input, input]`, advances the FDL ring and stores
+    /// the frame's spectrum in the new head slot. `input.len()` is `block_size` (checked by the
+    /// callers).
+    #[inline]
+    fn push_input(&mut self, input: &[f32]) -> Result<(), ConvError> {
+        let b = self.block_size;
+        self.time_buf[..b].copy_from_slice(self.prev_input);
+        copy_flush_tiny(&mut self.time_buf[b..2 * b], input);
+        self.prev_input.copy_from_slice(&self.time_buf[b..2 * b]);
+
+        self.fdl_head = if self.fdl_head + 1 == self.num_partitions {
+            0
+        } else {
+            self.fdl_head + 1
+        };
+        let head_off = self.fdl_head * self.bins;
+        self.fft.rfft_forward(
+            self.fft_size,
+            self.time_buf,
+            &mut self.fdl_re[head_off..head_off + self.bins],
+            &mut self.fdl_im[head_off..head_off + self.bins],
+            self.fft_scratch,
+        )?;
+        // Cancellation can leave subnormal bins; they would be re-multiplied for P blocks.
+        flush_tiny_in_place(&mut self.fdl_re[head_off..head_off + self.bins]);
+        flush_tiny_in_place(&mut self.fdl_im[head_off..head_off + self.bins]);
+        Ok(())
+    }
+
     /// Processes exactly `block_size` samples via 50% overlap-save FDL.
     ///
     /// Returns [`ConvError::MismatchedBufferLength`] if `input.len() != block_size`
@@ -276,28 +308,8 @@ impl<'a, F: FftBackend> UniformConvolver<'a, F> {
             });
         }
 
-        // 1. Build 2B overlap-save input frame: [prev_input, input].
-        self.time_buf[..b].copy_from_slice(self.prev_input);
-        copy_flush_tiny(&mut self.time_buf[b..2 * b], input);
-        self.prev_input.copy_from_slice(&self.time_buf[b..2 * b]);
-
-        // 2. Advance FDL ring buffer head and compute forward RFFT into head slot.
-        self.fdl_head = if self.fdl_head + 1 == self.num_partitions {
-            0
-        } else {
-            self.fdl_head + 1
-        };
-        let head_off = self.fdl_head * self.bins;
-        self.fft.rfft_forward(
-            self.fft_size,
-            self.time_buf,
-            &mut self.fdl_re[head_off..head_off + self.bins],
-            &mut self.fdl_im[head_off..head_off + self.bins],
-            self.fft_scratch,
-        )?;
-        // Cancellation can leave subnormal bins; they would be re-multiplied for P blocks.
-        flush_tiny_in_place(&mut self.fdl_re[head_off..head_off + self.bins]);
-        flush_tiny_in_place(&mut self.fdl_im[head_off..head_off + self.bins]);
+        // 1-2. Overlap-save input frame and its spectrum into the FDL head slot.
+        self.push_input(input)?;
 
         // 3. Zero spectral accumulator and accumulate all P partitions (1 dispatch!).
         self.acc_re.fill(0.0);
