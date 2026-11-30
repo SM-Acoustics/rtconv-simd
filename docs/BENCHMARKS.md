@@ -5,9 +5,40 @@ SPDX-License-Identifier: MPL-2.0
 
 # Benchmarks (`docs/BENCHMARKS.md`)
 
-**Provenance**: `PROVEN` (`HOST_ONLY`). Empirical measurements on general-purpose Windows 11 Pro — **not** formal WCET proofs.
+**Provenance**: `HOST_ONLY` for the host sections, `DEVICE_VERIFIED` (for the named board, chip revision and build) for the device sections. Empirical measurements on general-purpose hosts and on two boards: **not** formal WCET proofs.
 
-## Host Environment
+## Measurement index
+
+Every number in this repository comes from one of these sets. The raw data of the 2026-11-29 sets is in the repository, with the commands and toolchains in its README or header.
+
+| Set | Platform | Tool and method | Raw data | Label | Sections |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Windows host | AMD Ryzen 3 PRO 2300U, Windows 11 Pro, `x86_64-pc-windows-gnu` | `cargo bench` (`rtconv_bench`, `fft_backends_bench`, `nonuniform_bench`, `fixed_q15_bench`, `denormal_bench`) | tables in this file | `HOST_ONLY` | 1-5 and the Windows numbers of the README |
+| Linux container | shared virtualized x86-64 host, Intel Xeon 2.30 GHz | the same benches for issues #14-#16 | tables in this file | `HOST_ONLY` | 6-9 |
+| Ryzen under WSL2 | Ryzen 3 PRO 2300U, WSL2 Linux 6.18, process pinned (`taskset`), 5 runs, median | `benches/auto_selection_bench.rs`: 27 lengths x callbacks of 32/64/128 samples, per-callback mean/p50/p99/p99.9/max, timer overhead subtracted | `docs/measurements/auto_selection_ryzen2300u_sse2.csv` | `HOST_ONLY` | 10 |
+| Ryzen under WSL2 (exchange) | same | `benches/exchange_bench.rs`, 3 runs of 2,000 blocks | `docs/measurements/filter_exchange_ryzen2300u.csv` | `HOST_ONLY` | 11 |
+| ESP32-C6 | one board, `riscv32imac`, 160 MHz, esp-hal + Embassy firmware | CPU cycle counter, worst call includes the first (cold) one; stack high-water by painting; 8 runs | `hardware/esp32c6-embassy/measurements/` | `DEVICE_VERIFIED` (this board and build) | 10, `ESP32C6-DEVICE-RUN-2.md` |
+| ESP32-P4 | **one chip, revision v1.3**, `riscv32imafc`, 360 MHz, Rust `std` on ESP-IDF v6.1 | standard `cycle` CSR, interrupts masked around each timed callback; 2 runs | `hardware/esp32p4-idf/measurements/` | `DEVICE_VERIFIED` (this chip revision and build) | 10.4 |
+
+The `auto:` rows of the Ryzen CSV are the engine the selection ran **before** the cost model of #30 replaced it (they are the "before" of that issue); the cost model is checked against the measured candidates by `tests/auto_cost_model.rs`, not against those rows.
+
+## Efficiency at a glance
+
+One 64-sample callback at 48 kHz is 1,333 µs (213,299 cycles at the measured 160 MHz of the ESP32-C6, about 480,000 at 360 MHz on the ESP32-P4). The engine `AutoConvolver` runs for each length when told the 64-sample callback; the Ryzen column is the best measured candidate (the model's choice is within 1.10 of it at 98.7 % of the grid points for the mean objective, section 10.2).
+
+| Taps | Ryzen (SSE2) mean (p99) | ESP32-C6 (Q1.31) mean (worst) cycles, % of budget | ESP32-P4 rev v1.3 (`f32`) mean (worst) cycles, % of budget |
+| ---: | :--- | :--- | :--- |
+| 256 | 3.29 µs (4.57) | 165,072 (167,093) = 77 % (78 %) | 58,639 (63,148) = 12 % (13 %) |
+| 1,024 | 3.84 µs (5.26) | 248,882 (258,930) = 117 % (121 %) | 80,212 (90,719) = 17 % (19 %) |
+| 2,048 | 4.52 µs (6.40) | 350,218 (390,957) = 164 % (183 %) | 100,733 (113,593) = 21 % (24 %) |
+| 4,096 | 5.07 µs (9.91) | `hybrid_64`: 487,501 (654,323) = 229 % (307 %) | 123,869 (145,092) = 26 % (30 %) |
+| 8,192 | 7.01 µs (19.18) | not measured | 172,830 (240,120) = 36 % (50 %) |
+
+Sources: C6 `hardware/esp32c6-embassy/measurements/2026-11-29-run8-auto-hints/report.txt` (`auto` rows; the 4,096-tap row is the `hybrid_64` candidate, `auto` was run to 2,048 taps), P4 `hardware/esp32p4-idf/measurements/2026-11-29-run2-profile/report.txt`, Ryzen `docs/measurements/auto_selection_ryzen2300u_sse2.csv` (callback 64).
+
+What it says: on the Ryzen every length up to 131,072 taps costs about 1 % of the budget or less; on the ESP32-P4 (hardware FPU) 8,192 taps use half of one core's budget in the worst call; the ESP32-C6 (no FPU, 160 MHz) holds the exact Q1.31 engines inside the budget only up to about 600 taps at this callback length. What it does not say: a worst case. The P4 numbers exclude interrupt and RTOS interference (interrupts are masked), the C6 numbers come from one board, the host tails come from a shared machine, and the P4 numbers do not transfer to a revision 3.0 chip.
+
+## Host Environment of sections 1-5 (Windows)
 
 - **CPU**: AMD Ryzen 3 PRO 2300U w/ Radeon Vega Mobile Gfx (4C/4T, x86-64 Zen 1; SSE2, SSE4.2, AVX2, FMA)
 - **OS**: Microsoft Windows 11 Pro `10.0.26300` (64-bit)
@@ -72,6 +103,8 @@ SPDX-License-Identifier: MPL-2.0
 
 ## 6. IEEE 754 Subnormal Robustness (`cargo bench --bench denormal_bench`)
 
+On devices: the ESP32-C6 engines are integer-only (nothing to measure); on the ESP32-P4 FPU a multiply-accumulate loop costs 19.0 cycles per MAC on normal operands and 21.0 on subnormal ones (+10 %), and the direct engine, which flushes, costs +2.3 % on subnormal input (section 10.4). The policy and the IEEE 754-1985 clauses are in `docs/REALTIME_CONTRACT.md`.
+
 Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs per block, `HOST_ONLY`. "Before" is `main` at `bdb3589`; "after" adds `DENORMAL_GUARD`.
 
 | Case | Direct before | Direct after | Hybrid before | Hybrid after |
@@ -86,7 +119,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 
 ## 7. Large FFTs (`N512`–`N16384`) & 16k / 64k Taps NUPC vs Hybrid — PR-A (`#14`, `HOST_ONLY`)
 
-**Provenance**: `PROVEN` (`HOST_ONLY`). Empirical measurements on a shared virtualized Linux host — **not** formal WCET proofs (`DEVICE_VERIFIED = NO`).
+**Provenance**: `HOST_ONLY`. Empirical measurements on a shared virtualized Linux host — **not** formal WCET proofs (`DEVICE_VERIFIED = NO`).
 
 ### Host Environment & Metrology Hygiene (GUM ISO/IEC Guide 98-3 & Wefers Ch. 7)
 
@@ -164,10 +197,10 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
   1. The hand-picked 6-stage Gardner schedule opens 5 FDL stages whose FFT overhead exceeds the optimal 3–4-stage partition (solved by Issue #15 / PR-B's cost-model Viterbi optimizer).
   2. Monolithic `N8192` / `N16384` transforms fire inside a single callback, producing `p99 = 91.9–137.8 µs` and requiring `85.25 KiB` of `D_s + B_s` delay rings (solved by Issue #16 / PR-C's time-distributed FFT/IFFT and clearance-based ring reduction).
 
-### 7.3 AES17 Digital Audio Verification (`997 Hz` @ `48 kHz`, `tests/aes17_audio_metrics.rs`, `HOST_TESTED`)
+### 7.3 AES17-style stimuli, oracle-null residual and true peak (`997 Hz` @ `48 kHz`, `tests/aes17_audio_metrics.rs`, `HOST_TESTED`)
 
 - **Reference ceiling (16-bit Q1.15 full-scale sine)**: $\mathrm{SNR}_q = 6.02 \cdot 15 + 10.8 - 20 \log_{10}(\sqrt{2}) = 98.09\text{ dB}$ (`97.34 dB` at `−1 dBFS`).
-- **Headroom (ITU-R BS.1770-5 Annex 2)**: All filtered test IRs are explicitly $\ell_1$-normalized ($\|h\|_1 \le 0.85$) and verified for zero saturation, zero wrap-around, and `peak_out <= 1.0`.
+- **Headroom and true peak (ITU-R BS.1770-5 Annex 2)**: the filtered test IRs are $\ell_1$-normalized ($\|h\|_1 \le 0.85$, a sample-peak bound) and verified for zero saturation, zero wrap-around and `peak_out <= 1.0`. The **true peak** of every steady-state output is read with the Annex 2 meter (`tests/common/true_peak.rs`: −12.04 dB, 4× oversampling with the 48-tap, 4-phase interpolator, rectify) and asserted below $\|h\|_1 A\,10^{\delta/20} + G(\max|\text{err}| + \|h\|_1\,\text{lsb}/2)$, with $\delta = +0.009$ dB the interpolator's largest per-phase gain at 997 Hz and $G = 2.02$ its largest sum of absolute coefficients. Typical readings: `f32`, 0.85 L1, 0 dBFS, N = 512: −5.5 dB TP against a bound of −1.4; Q1.15 unity impulse at −1 dBFS: −0.991 dB TP (N = 64) to −0.987 dB TP (N = 2048, where the BFP error reaches 6.4e-4) against bounds of −0.987 to −0.979. $\|h\|_1$ bounds the true peak only for stimuli like these, not for arbitrary input. This suite does not measure BS.1770 loudness (Annex 1).
 
 | Format / Engine | `N` (`log2 N`) | Level | Measured SNR / THD+N | AES17 DR | Ideal Q1.15 Ceiling (Loss) |
 | :--- | :---: | ---: | ---: | ---: | ---: |
@@ -256,7 +289,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 - **Environment**: Same Linux x86-64 Intel Xeon 2.30 GHz container (`rustc 1.100.0`, `HOST_ONLY`, `DEVICE_VERIFIED = NO`).
 - **Bit-Exactness (`HOST_TESTED`)**: Staged `SimdFixedFftBackend` (`N64..=N16384`, both `Scalar` and `AVX2+FMA`), staged `fft_q15` BFP (`N64..=N2048`), and full multi-stage `NonUniformConvolver` are **bit-for-bit identical** (`to_bits()` equality) to monolithic execution while holding `SNR > 100 dB` against an independent `f64` oracle (`tests/time_distributed_fft.rs`).
 
-### 9.1 Deterministic Operation-Count Flattening & Admission Bound Tightness (`PROVEN` under crate op model)
+### 9.1 Deterministic Operation-Count Flattening & Admission Bound Tightness (`HOST_TESTED`, exact under the crate's operation-count model)
 
 Every sliding `H`-sample callback window across `lcm(B_max, H)` samples was traced via `stage_work_item_ops` against `NonUniformPlan::estimated_worst_ops_for_backend` (`tests/time_distributed_fft.rs`):
 
@@ -309,9 +342,9 @@ Every sliding `H`-sample callback window across `lcm(B_max, H)` samples was trac
 | 65,536 | `NUPC optimized (Strategy1)` | **`8.78 ± 0.30`** | 9.74 / 0.15 | **7.43** | **15.12** | **39.79 (5.97%)** | 461.40 | **1,108.93 KiB** |
 | 65,536 | `NUPC optimized (Strategy2)` | `9.32 ± 0.30` | 9.61 / 0.15 | 7.03 | 22.33 | **48.24 (7.24%)** | 264.46 | 1,194.66 KiB |
 
-### 9.3 Q1.15 Staged NUPC AES17 & RAM Verification (`tests/time_distributed_fft.rs`, `HOST_TESTED`)
+### 9.3 Q1.15 Staged NUPC AES17-style Stimuli & RAM Verification (`tests/time_distributed_fft.rs`, `HOST_TESTED`)
 
-- **AES17 (`997 Hz @ 48 kHz`, $\ell_1 \le 0.85$ echo FIR, zero saturations, `deadline_misses == 0`)**:
+- **AES17-style stimulus (`997 Hz @ 48 kHz`, $\ell_1 \le 0.85$ echo FIR, zero saturations, `deadline_misses == 0`, Annex 2 true peak asserted as in 7.3)**:
   - `default_profile` (`2,048` taps): **`91.13 dB`** SNR at `−1 dBFS`, **`32.37 dB`** SNR at `−60 dBFS`.
   - `preset_esp32_c6_q15` (`4,096` taps): **`90.83 dB`** SNR at `−1 dBFS`, **`31.99 dB`** SNR at `−60 dBFS`.
 - **Workspace savings (`FixedQ15NonUniformConvolver`)**:

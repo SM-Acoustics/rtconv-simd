@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! WO-RTCONV-002 Benchmark Suite:
+//! FFT backend benchmark suite:
 //! - Separated stage breakdown: RFFT, IFFT, CMAC, and full FDL
 //! - Backend comparison: MicroFftBackend vs SimdFixedFft (Scalar, SSE2, AVX2) vs PhastFftBackend
 //! - Phase-by-phase (0, 1, 2, 3) measurement of `Hybrid(H128/T128)` @ 32-sample host blocks
@@ -273,7 +273,7 @@ fn main() {
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
     let avx2 = best;
 
-    println!("=== WO-RTCONV-002: SIMD FFT Backends & Tail-Spreading Benchmarks ===");
+    println!("=== SIMD FFT Backends & Tail-Spreading Benchmarks ===");
     println!("Host best SIMD backend: {}", best.name());
     println!();
 

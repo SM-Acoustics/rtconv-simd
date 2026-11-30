@@ -12,8 +12,9 @@
 //!   for [`auto`]); `prepare`, `process_*`, and `reset` never allocate.
 //! - Phase-agnostic: any finite causal FIR is applied verbatim (order, gain, phase, delay).
 //!   The exception is magnitudes below [`simd_kernels::DENORMAL_GUARD`] (`2^-63`, ≈ −379 dBFS):
-//!   `f32` engines flush them to zero to stay out of IEEE 754 subnormal arithmetic, which is up
-//!   to two orders of magnitude slower on x86 without FTZ/DAZ.
+//!   `f32` engines flush them to zero, an application-level substitution outside the arithmetic
+//!   (which stays IEEE 754 conforming), to stay out of subnormal arithmetic, which is up to two
+//!   orders of magnitude slower on x86 without FTZ/DAZ and about 10 % slower on the ESP32-P4 FPU.
 //!
 //! ## Entry points
 //! - [`auto::AutoConvolver`] / [`auto::AutoStereoConvolver`] (feature `auto`, default): load a

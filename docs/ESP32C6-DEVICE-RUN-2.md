@@ -5,8 +5,10 @@ SPDX-License-Identifier: MPL-2.0
 
 # ESP32-C6 device run 2 (2026-11-28): measured clock, cycle profile, stack
 
-Follow-up to [`HANDOFF-ESP32C6-DEVICE-RUN-1.md`](HANDOFF-ESP32C6-DEVICE-RUN-1.md), steps 2 to 4 of its
-§4. **Measured** = read from the device report
+Follow-up to the first device run (`hardware/esp32c6-embassy/measurements/2026-11-28-run1`): the
+measured clock, the cycle profile and the stack. This report is the state of 2026-11-28 (before the
+Q1.31 hybrid was selected automatically): for the later runs and the current numbers see
+`docs/BENCHMARKS.md` section 10 and `hardware/esp32c6-embassy/measurements/`. **Measured** = read from the device report
 (`hardware/esp32c6-embassy/measurements/2026-11-28-run2/report.txt`); **static** = from the
 disassembly of the flashed ELF; **model** = arithmetic on measured numbers, not measured end to end.
 

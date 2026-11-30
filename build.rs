@@ -89,7 +89,10 @@ fn emit_fpu_cfg() {
 
 /// Generates single-table quarter-wave twiddle ROMs in `OUT_DIR`:
 /// - `simd_fft_tables_gen.rs`: `[f32; 4097]` (`16,388 B` ROM) for `N <= 16384`, computed in
-///   `f64` (`p = 53`) and rounded to `f32` (`p = 24`) under IEEE 754 round-to-nearest-even.
+///   `f64` (`p = 53`) and rounded to `f32` (`p = 24`) under round-to-nearest-even: IEEE Std
+///   754-1985 §4.1 (round to nearest is the default and, on a tie, the value whose least
+///   significant bit is zero is delivered) and §5.3 (conversion to a narrower format is rounded
+///   as in §4).
 /// - `fft_q15_tables_gen.rs`: `[i16; 513]` (`1,026 B` ROM) for `N <= 2048`, computed in `f64`
 ///   and rounded with round-to-nearest-even (`f64::round_ties_even`).
 /// - `fft_q31_tables_gen.rs`: `[i32; 513]` (`2,052 B` ROM) Q1.31 table for the 32-bit-mantissa
