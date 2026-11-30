@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
+### Contributor sign-off (DCO)
+
+- **Developer Certificate of Origin 1.1** (`DCO`, verbatim; `LICENSES/LicenseRef-DCO-1.1.txt` for REUSE): every commit of a pull request needs `Signed-off-by: Name <email>` with the author's email (`git commit -s`). `scripts/check_dco.py` (stdlib, with `--self-test`) runs as a new job of the pull-request workflow; merge commits and bots are exempt, and so are commits authored before 2026-11-30. The pull-request template and `CONTRIBUTING.md` section 7 say so. The GitHub noreply address is accepted as the sign-off email.
+- The DCO attests the right to submit; it gives the maintainer no right to relicense contributions. No CLA is in place.
+
 ### License: `MPL-2.0`, SPDX headers on every file, REUSE compliance
 
 - **License change `GPL-3.0-or-later` → `MPL-2.0`** (`Cargo.toml` of the crate and of the three hardware crates, `LICENSE`, `LICENSES/MPL-2.0.txt`). The `GPL-3.0-or-later` state existed only on `main` between 2026-11-25 and this change: no tag and no crates.io release was ever made under it. `v0.1.0` and `v0.2.0` stay `MIT OR Apache-2.0`. The README no longer offers a commercial dual license, which the new terms make unnecessary for use in closed products.

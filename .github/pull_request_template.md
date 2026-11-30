@@ -13,6 +13,10 @@
 - Commands executed and summary of results:
 - Provenance label (`PROVEN` / `INFERRED` / `OPEN`; `HOST_ONLY` / `DEVICE_VERIFIED`):
 
+## Licensing
+- [ ] Every commit is signed off (`git commit -s`), certifying the Developer Certificate of Origin (`DCO` file)
+- [ ] Third-party code or data and its license named below, or "none"
+
 ## Agentic software-assurance checklist
 - [ ] AI assistance and exact changed modules disclosed
 - [ ] Requirement/source, affected production entry point and reachability recorded
