@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Run 8: `AutoConvolver` told the callback length, on the board (2026-11-29)
 
 Same firmware and procedure as [run 7](../2026-11-29-run7-auto-hybrid/README.md) (feature `sweep`,

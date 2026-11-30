@@ -1,4 +1,6 @@
 #![cfg(feature = "fixed-nonuniform")]
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
 
 use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
 use rtconv_simd::{

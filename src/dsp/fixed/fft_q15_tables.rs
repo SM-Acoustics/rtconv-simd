@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Pre-computed Q1.15 quarter-wave twiddle ROM for `N = 64 ..= 2048`.
 //!
 //! Stores `TWIDDLE_COS_Q_2048[k] = round_ties_even(32768 * cos(2 * pi * k / 2048))` clamped to

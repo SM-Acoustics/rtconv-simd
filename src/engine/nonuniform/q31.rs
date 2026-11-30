@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Integrated Q1.31 Non-Uniform Partitioned Convolver (`FixedQ31NonUniformConvolver`) for
 //! 24/32-bit audio on FPU-less MCUs.
 //!

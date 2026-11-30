@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Planning Plane for Non-Uniform Partitioned Convolution (NUPC).
 //!
 //! Representation-independent (`f32` and fixed-point `Q15` share this exact planner).

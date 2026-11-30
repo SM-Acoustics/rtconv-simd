@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! `mcycle` benchmarks for the Q1.31 engine family on ESP32-C6 (`riscv32imac`), compile-only
 //! in CI (`DEVICE_VERIFIED = NO`). All stimuli and filters are synthesized with integer
 //! arithmetic, so the benchmark itself links no soft-float routine.

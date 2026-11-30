@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 name: Bug Report
 description: Report a numerical, real-time contract, or compilation bug
 title: "[Bug]: "

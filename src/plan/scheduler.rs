@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Sample-time deterministic scheduler for Non-Uniform Partitioned Convolution (NUPC).
 //!
 //! Shared between the `f32` engine (`RTCONV-004B`) and the fixed-point `Q15` engine

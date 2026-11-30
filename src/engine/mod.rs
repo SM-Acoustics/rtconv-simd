@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Convolution engines, organized first by **algorithm** and then by **numeric domain**.
 //!
 //! | Algorithm | What it is | Domains |

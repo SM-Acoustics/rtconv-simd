@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Real executable benchmark suite for `rtconv_simd`.
 //!
 //! Measures median, p95, p99, max observed, time/sample, throughput (MSamples/s),

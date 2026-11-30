@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Scalar and `fearless_simd`-vectorized DSP kernels (100% safe, `no_std`).
 //!
 //! Kernels provided:
