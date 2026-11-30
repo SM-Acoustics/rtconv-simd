@@ -227,6 +227,68 @@ impl<'a> FixedQ31UniformConvolver<'a> {
                 actual: input.len(),
             });
         }
+        let Some(e_t) = self.transform_block(input) else {
+            output.fill(0);
+            return Ok(());
+        };
+        let n = self.n;
+        let mut sats = 0u64;
+        for (i, y) in output.iter_mut().enumerate() {
+            let (v, sat) = scale_rne_sat(
+                q31_irfft_sample(&self.workspace[self.acc_off..], n, b + i),
+                e_t + 31,
+                -(i32::MAX as i64),
+                i32::MAX as i64,
+            );
+            sats += sat as u64;
+            *y = v as i32;
+        }
+        self.saturation_count = self.saturation_count.saturating_add(sats);
+        Ok(())
+    }
+
+    /// Like [`process_block`](Self::process_block) but writes each output sample **rounded once and
+    /// not saturated to Q1.31**, as a 64-bit value split over two words (`hi` = bits 63..32,
+    /// `lo` = bits 31..0), clamped to `±2^40`. The Q1.31 hybrid adds its head to this value and
+    /// saturates the total once; the saturation counter is not touched here.
+    pub(crate) fn process_block_wide(
+        &mut self,
+        input: &[i32],
+        hi: &mut [i32],
+        lo: &mut [i32],
+    ) -> Result<(), ConvError> {
+        let b = self.block_size;
+        if input.len() != b || hi.len() != b || lo.len() != b {
+            return Err(ConvError::MismatchedBufferLength {
+                expected: b,
+                actual: input.len(),
+            });
+        }
+        let Some(e_t) = self.transform_block(input) else {
+            hi.fill(0);
+            lo.fill(0);
+            return Ok(());
+        };
+        let n = self.n;
+        for (i, (h, l)) in hi.iter_mut().zip(lo.iter_mut()).enumerate() {
+            let (v, _) = scale_rne_sat(
+                q31_irfft_sample(&self.workspace[self.acc_off..], n, b + i),
+                e_t + 31,
+                -(1i64 << 40),
+                1i64 << 40,
+            );
+            *h = (v >> 32) as i32;
+            *l = v as i32;
+        }
+        Ok(())
+    }
+
+    /// Everything up to the inverse transform: overlap window, forward transform into the
+    /// frequency-domain delay line, partition products, inverse transform. Returns the exponent of
+    /// the time-domain block (`None`: the block is exactly zero). The block's `b` valid samples are
+    /// then read with `q31_irfft_sample`.
+    fn transform_block(&mut self, input: &[i32]) -> Option<i32> {
+        let b = self.block_size;
         let n = self.n;
         let bins = self.bins;
         let p_total = self.num_partitions;
@@ -289,10 +351,7 @@ impl<'a> FixedQ31UniformConvolver<'a> {
         }
 
         let acc = &mut self.workspace[self.acc_off..self.acc_off + 4 * bins];
-        let Some(e_x) = acc_i64_to_q31_spectrum_in_place(acc, bins, max_exp) else {
-            output.fill(0);
-            return Ok(());
-        };
+        let e_x = acc_i64_to_q31_spectrum_in_place(acc, bins, max_exp)?;
         let mut st = Q31FftState::new();
         let mut e_t = 0;
         for step in 0..q31_fft_steps(n) {
@@ -300,19 +359,7 @@ impl<'a> FixedQ31UniformConvolver<'a> {
                 e_t = x;
             }
         }
-        let mut sats = 0u64;
-        for (i, y) in output.iter_mut().enumerate() {
-            let (v, sat) = scale_rne_sat(
-                q31_irfft_sample(acc, n, b + i),
-                e_t + 31,
-                -(i32::MAX as i64),
-                i32::MAX as i64,
-            );
-            sats += sat as u64;
-            *y = v as i32;
-        }
-        self.saturation_count = self.saturation_count.saturating_add(sats);
-        Ok(())
+        Some(e_t)
     }
 
     /// Clears the overlap history, the frequency-domain delay line and the saturation counter,

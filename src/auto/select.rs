@@ -467,16 +467,66 @@ impl SelectionProfile {
         self.select(taps, hints, Domain::Q31)
     }
 
-    #[inline(never)]
+    /// Like [`select_f32`](Self::select_f32), but only among the candidates whose **predicted
+    /// worst callback** is at most `deadline_units` of the profile's time unit (nanoseconds on a
+    /// host profile, CPU cycles on a device profile); `None` means that no configuration is
+    /// predicted to fit, which is the answer a caller with a hard deadline needs instead of the
+    /// cheapest engine that misses it.
+    ///
+    /// The prediction is the cost model, not a worst-case execution time: it is fitted to
+    /// measurements of one machine per profile (`docs/REALTIME_CONTRACT.md`), so leave the margin
+    /// the profile's [`Provenance`] and the regret table of `docs/BENCHMARKS.md` call for.
+    pub const fn select_f32_within(
+        &self,
+        taps: usize,
+        hints: &AutoHints,
+        deadline_units: u64,
+    ) -> Option<AutoEngine> {
+        self.select_within(taps, hints, Domain::F32, deadline_units)
+    }
+
+    /// [`select_f32_within`](Self::select_f32_within) for the Q1.31 domain.
+    pub const fn select_q31_within(
+        &self,
+        taps: usize,
+        hints: &AutoHints,
+        deadline_units: u64,
+    ) -> Option<AutoEngine> {
+        self.select_within(taps, hints, Domain::Q31, deadline_units)
+    }
+
+    #[inline(always)]
     const fn select(&self, taps: usize, hints: &AutoHints, domain: Domain) -> AutoEngine {
+        match self.select_within(taps, hints, domain, u64::MAX) {
+            Some(e) => e,
+            // Unreachable: the direct engine is always admitted by an unbounded deadline.
+            None => match domain {
+                Domain::F32 => AutoEngine::Direct,
+                Domain::Q31 => AutoEngine::FixedQ31Direct,
+            },
+        }
+    }
+
+    #[inline(never)]
+    const fn select_within(
+        &self,
+        taps: usize,
+        hints: &AutoHints,
+        domain: Domain,
+        deadline_units: u64,
+    ) -> Option<AutoEngine> {
         let l = hints.callback();
         let objective = hints.objective;
+        let deadline = deadline_units.saturating_mul(COST_SCALE);
         let (spread, max_block) = match domain {
             Domain::F32 => (true, 8192),
             Domain::Q31 => (false, 1024),
         };
-        let mut best = Candidate::Direct;
-        let mut best_cost = self.direct(taps, l);
+        let mut best: Option<(Candidate, Cost)> = None;
+        let direct = self.direct(taps, l);
+        if direct.worst <= deadline {
+            best = Some((Candidate::Direct, direct));
+        }
         let cap = hybrid_block_cap(taps);
         let mut i = 0;
         while i < BLOCKS.len() {
@@ -484,26 +534,42 @@ impl SelectionProfile {
             if b <= max_block
                 && b <= cap
                 && let Some(c) = self.hybrid(taps, b, l, spread)
-                && Self::better(c, best_cost, objective)
+                && c.worst <= deadline
+                && Self::beats(c, best, objective)
             {
-                best_cost = c;
-                best = Candidate::Hybrid(b);
+                best = Some((Candidate::Hybrid(b), c));
             }
             i += 1;
         }
         if taps >= self.nupc_gate(objective)
             && let Some(c) = self.nupc(taps, l)
-            && Self::better(c, best_cost, objective)
+            && c.worst <= deadline
+            && Self::beats(c, best, objective)
         {
-            best = Candidate::NonUniform;
+            best = Some((Candidate::NonUniform, c));
         }
-        match (domain, best) {
+        let Some((candidate, _)) = best else {
+            return None;
+        };
+        Some(match (domain, candidate) {
             (Domain::F32, Candidate::Direct) => AutoEngine::Direct,
             (Domain::F32, Candidate::Hybrid(b)) => AutoEngine::Hybrid { block_size: b },
             (Domain::F32, Candidate::NonUniform) => AutoEngine::NonUniform,
             (Domain::Q31, Candidate::Direct) => AutoEngine::FixedQ31Direct,
             (Domain::Q31, Candidate::Hybrid(b)) => AutoEngine::FixedQ31Hybrid { block_size: b },
             (Domain::Q31, Candidate::NonUniform) => AutoEngine::FixedQ31NonUniform,
+        })
+    }
+
+    /// `c` replaces the incumbent (if any) under the rule of [`better`](Self::better).
+    const fn beats(
+        c: Cost,
+        incumbent: Option<(Candidate, Cost)>,
+        objective: AutoObjective,
+    ) -> bool {
+        match incumbent {
+            None => true,
+            Some((_, inc)) => Self::better(c, inc, objective),
         }
     }
 

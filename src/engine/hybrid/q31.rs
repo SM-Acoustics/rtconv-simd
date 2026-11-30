@@ -19,11 +19,17 @@
 //! and the output does not depend on how the host splits the stream into blocks.
 //!
 //! ## Numeric contract
-//! Head and tail are each rounded once to Q1.31 (round to nearest even, saturated symmetrically to
-//! `±(2^31 − 1)`) and summed with the same saturation, so the sum can differ from a single
-//! rounding of the exact convolution by up to one LSB on top of the tail's own transform error
-//! (the SNR of [`FixedQ31UniformConvolver`]). Saturations of the head, of the tail and of the sum
-//! are all counted by [`FixedQ31HybridConvolver::saturation_count`].
+//! Head and tail are each rounded once (round to nearest even) to a **wide** value that is *not*
+//! saturated, added in 64 bits, and the total is saturated **once**, symmetrically to
+//! `±(2^31 − 1)`. A partial sum that leaves the Q1.31 range therefore never changes an in-range
+//! total (a head that overshoots and a tail that cancels it give the exact answer), and the result
+//! can differ from a single rounding of the exact convolution by up to one LSB on top of the
+//! tail's own transform error (the SNR of [`FixedQ31UniformConvolver`]).
+//! [`FixedQ31HybridConvolver::saturation_count`] counts the output samples the total clipped.
+//!
+//! Earlier versions saturated the head and the tail separately before adding them; that clipped
+//! a partial sum that a cancelling part would have brought back into range, with errors of
+//! hundreds of millions of LSB (found by the adversarial review, `docs/ADVERSARIAL-QA.md`).
 //!
 //! ## What it deliberately does not do
 //! - **No Q1.15 variant**: 16-bit resolution is not enough for a hybrid meant for 24/32-bit audio.
@@ -52,7 +58,7 @@
 
 use crate::dsp::fft::FftSize;
 use crate::dsp::fixed::fft_q15::fixed_fft_supports_size;
-use crate::engine::direct::q31::{FixedQ31DirectConfig, FixedQ31DirectConvolver};
+use crate::engine::direct::q31::{FixedQ31DirectConfig, FixedQ31DirectConvolver, sat_q31_sym};
 use crate::engine::uniform::q31::{FixedQ31UniformConfig, FixedQ31UniformConvolver};
 use crate::error::ConvError;
 
@@ -74,7 +80,8 @@ pub struct FixedQ31HybridMemoryRequirements {
     pub direct_i32: usize,
     /// Words for the uniform tail (`0` if `max_ir_len <= head_len`).
     pub uniform_i32: usize,
-    /// Words for the tail input and output staging blocks (`2 * tail_block_size`).
+    /// Words for the tail input staging block and the two halves of the wide tail output block
+    /// (`3 * tail_block_size`).
     pub staging_i32: usize,
     /// Total required words.
     pub total_i32: usize,
@@ -106,7 +113,10 @@ pub struct FixedQ31HybridConvolver<'a> {
     direct: FixedQ31DirectConvolver<'a>,
     tail: Option<FixedQ31UniformConvolver<'a>>,
     tail_in_buf: &'a mut [i32],
-    tail_out_buf: &'a mut [i32],
+    /// Bits 63..32 of the wide tail output of the previous tail block.
+    tail_out_hi: &'a mut [i32],
+    /// Bits 31..0 of the same value.
+    tail_out_lo: &'a mut [i32],
     tail_pos: usize,
     tail_block_size: usize,
     max_ir_len: usize,
@@ -149,7 +159,7 @@ impl<'a> FixedQ31HybridConvolver<'a> {
         };
         let staging_i32 = config
             .tail_block_size
-            .checked_mul(2)
+            .checked_mul(3)
             .ok_or(ConvError::ArithmeticOverflow)?;
         let total_i32 = direct
             .total_i32
@@ -203,9 +213,11 @@ impl<'a> FixedQ31HybridConvolver<'a> {
         let (direct_ws, rest) = workspace.split_at_mut(req.direct_i32);
         let (uniform_ws, rest) = rest.split_at_mut(req.uniform_i32);
         let (tail_in_buf, rest) = rest.split_at_mut(config.tail_block_size);
-        let (tail_out_buf, _) = rest.split_at_mut(config.tail_block_size);
+        let (tail_out_hi, rest) = rest.split_at_mut(config.tail_block_size);
+        let (tail_out_lo, _) = rest.split_at_mut(config.tail_block_size);
         tail_in_buf.fill(0);
-        tail_out_buf.fill(0);
+        tail_out_hi.fill(0);
+        tail_out_lo.fill(0);
 
         let head_len = len.min(config.head_len);
         let direct = FixedQ31DirectConvolver::prepare_with(
@@ -233,7 +245,8 @@ impl<'a> FixedQ31HybridConvolver<'a> {
             direct,
             tail,
             tail_in_buf,
-            tail_out_buf,
+            tail_out_hi,
+            tail_out_lo,
             tail_pos: 0,
             tail_block_size: config.tail_block_size,
             max_ir_len: config.max_ir_len,
@@ -254,12 +267,12 @@ impl<'a> FixedQ31HybridConvolver<'a> {
                 actual: output.len(),
             });
         }
-        // 1. The head answers immediately for h[0..head_len].
-        self.direct.process_block(input, output)?;
-
-        // 2. The tail block computed one block earlier is added; the input is staged and one
-        //    uniform step runs whenever a full block is staged.
+        // The head answers immediately for h[0..head_len] and the tail block computed one block
+        // earlier is added; both parts stay wide (rounded, not saturated) and the total is
+        // saturated once. The input is staged and one uniform step runs whenever a full block is
+        // staged.
         let Some(tail) = self.tail.as_mut() else {
+            self.direct.process_block(input, output)?;
             return Ok(());
         };
         let block = self.tail_block_size;
@@ -270,18 +283,20 @@ impl<'a> FixedQ31HybridConvolver<'a> {
             let outs = &mut output[done..done + chunk];
             let ins = &input[done..done + chunk];
             let stage_in = &mut self.tail_in_buf[pos..pos + chunk];
-            let stage_out = &self.tail_out_buf[pos..pos + chunk];
-            for (((y, &x), s), &t) in outs.iter_mut().zip(ins).zip(stage_in).zip(stage_out) {
-                let sum = i64::from(*y) + i64::from(t);
-                let clipped = sum.clamp(-i64::from(i32::MAX), i64::from(i32::MAX));
-                self.sum_saturations += u64::from(clipped != sum);
-                *y = clipped as i32;
+            let hi = &self.tail_out_hi[pos..pos + chunk];
+            let lo = &self.tail_out_lo[pos..pos + chunk];
+            for ((((y, &x), s), &h), &l) in outs.iter_mut().zip(ins).zip(stage_in).zip(hi).zip(lo) {
+                let tail_wide = (i64::from(h) << 32) | i64::from(l as u32);
+                let head_wide = self.direct.process_sample_wide(x);
+                let (v, clipped) = sat_q31_sym(head_wide.saturating_add(tail_wide));
+                self.sum_saturations += u64::from(clipped);
+                *y = v;
                 *s = x;
             }
             self.tail_pos += chunk;
             done += chunk;
             if self.tail_pos == block {
-                tail.process_block(self.tail_in_buf, self.tail_out_buf)?;
+                tail.process_block_wide(self.tail_in_buf, self.tail_out_hi, self.tail_out_lo)?;
                 self.tail_pos = 0;
             }
         }
@@ -296,7 +311,8 @@ impl<'a> FixedQ31HybridConvolver<'a> {
             tail.reset();
         }
         self.tail_in_buf.fill(0);
-        self.tail_out_buf.fill(0);
+        self.tail_out_hi.fill(0);
+        self.tail_out_lo.fill(0);
         self.tail_pos = 0;
         self.sum_saturations = 0;
     }
@@ -307,12 +323,11 @@ impl<'a> FixedQ31HybridConvolver<'a> {
         0
     }
 
-    /// Output samples clipped by saturation (head, tail and their sum) since `prepare` or
-    /// [`Self::reset`].
+    /// Output samples clipped by the single final saturation since `prepare` or [`Self::reset`].
+    /// With a tail, the head and the tail do not saturate on their own (see the numeric contract);
+    /// a filter that fits in the head is the direct engine alone and counts its own clipping.
     pub fn saturation_count(&self) -> u64 {
-        self.direct.saturation_count()
-            + self.tail.as_ref().map_or(0, |t| t.saturation_count())
-            + self.sum_saturations
+        self.direct.saturation_count() + self.sum_saturations
     }
 
     /// Runtime metadata.

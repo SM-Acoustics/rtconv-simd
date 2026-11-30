@@ -37,8 +37,11 @@
 //! 1. `RIFF....WAVE` header → WAV (format tag and `SubFormat` GUID are validated).
 //! 2. Printable ASCII containing numbers → text.
 //! 3. Otherwise → headerless little-endian IEEE float, choosing `f32` or `f64` by a plausibility
-//!    score (finite values with audio-range magnitudes). Raw integer files carry no type
-//!    information and must be opened with [`FirArtifact::parse_raw`].
+//!    score (finite values with audio-range magnitudes). Bytes that are valid as both (exact-valued
+//!    `f64` data, `f32` data with every even tap zero) are refused as
+//!    [`ArtifactError::AmbiguousRaw`], never guessed. Raw integer files carry no type information
+//!    and must be opened with [`FirArtifact::parse_raw`], which is also the entry point for any
+//!    file whose encoding you know.
 //!
 //! rePhase's export dialog is not formally documented; the container/encoding matrix above
 //! covers the formats it is known to write (IEEE 32/64-bit and PCM 16/24/32-bit WAV, mono or
@@ -65,8 +68,14 @@ pub enum ArtifactError {
     },
     /// The artifact contains no samples.
     Empty,
-    /// A headerless binary could not be classified as `f32` or `f64` with confidence.
+    /// A headerless binary could not be classified as `f32` or `f64` with confidence (this
+    /// includes all-zero bytes, which carry no evidence of the encoding or of the length).
     UnrecognizedBinary,
+    /// A headerless binary is valid both as `f32` and as `f64` and the bytes do not say which
+    /// (for example `f32` `[0.0, 1.0]` is the `f64` `0.0078125`, and an `f32` echo pattern whose
+    /// even taps are zero has the same signature as exact-valued `f64` data). Open it with
+    /// [`FirArtifact::parse_raw`] and the encoding you know.
+    AmbiguousRaw,
     /// The byte length is not a multiple of the frame size for the requested raw layout.
     MisalignedRaw {
         /// Bytes per frame (`channels * bytes_per_sample`).
@@ -121,6 +130,10 @@ impl fmt::Display for ArtifactError {
                     "headerless binary is not recognizable as f32 or f64 data"
                 )
             }
+            Self::AmbiguousRaw => write!(
+                f,
+                "headerless binary is valid as both f32 and f64; open it with an explicit encoding"
+            ),
             Self::MisalignedRaw { frame_bytes, len } => write!(
                 f,
                 "raw length {len} is not a multiple of the {frame_bytes}-byte frame size"
@@ -134,7 +147,10 @@ impl fmt::Display for ArtifactError {
                 "output too small: {required} frames required, {provided} provided"
             ),
             Self::NonFiniteSample { frame } => write!(f, "non-finite sample at frame {frame}"),
-            Self::InvalidChannelCount => write!(f, "channel count must be at least 1"),
+            Self::InvalidChannelCount => write!(
+                f,
+                "channel count must be at least 1 and small enough for a frame to fit in memory"
+            ),
         }
     }
 }
@@ -516,6 +532,8 @@ impl<'a> FirArtifact<'a> {
         let mut pos = 12usize;
         let mut fmt: Option<(u16, u16, u32, u16, u16)> = None; // tag, ch, rate, align, bits
         let mut data: Option<&'a [u8]> = None;
+        // `false` for the streamed-writer size `0xFFFF_FFFF`: the file just ends.
+        let mut data_size_declared = true;
         while pos + 8 <= riff_end {
             let id = &bytes[pos..pos + 4];
             let size = le_u32(bytes, pos + 4)? as usize;
@@ -546,6 +564,12 @@ impl<'a> FirArtifact<'a> {
                 }
                 fmt = Some((tag, channels, rate, align, bits));
             } else if id == b"data" {
+                // A data chunk that declares more bytes than the file holds is a cut-off file,
+                // not a shorter filter. Only the streamed-writer size is accepted as open-ended.
+                data_size_declared = size != u32::MAX as usize;
+                if data_size_declared && body.len() < size {
+                    return Err(ArtifactError::Truncated);
+                }
                 data = Some(body);
             }
             // Chunks are word-aligned (pad byte after odd sizes).
@@ -570,6 +594,9 @@ impl<'a> FirArtifact<'a> {
         };
         let channels = channels as usize;
         if channels == 0 || align as usize != channels * encoding.bytes() {
+            return Err(ArtifactError::MalformedWav);
+        }
+        if data_size_declared && !data.len().is_multiple_of(align as usize) {
             return Err(ArtifactError::MalformedWav);
         }
         let frames = data.len() / align as usize;
@@ -598,7 +625,10 @@ impl<'a> FirArtifact<'a> {
         if bytes.is_empty() {
             return Err(ArtifactError::Empty);
         }
-        let frame_bytes = channels * encoding.bytes();
+        // A checked product: a wrapped frame size could make a misaligned buffer look aligned.
+        let frame_bytes = channels
+            .checked_mul(encoding.bytes())
+            .ok_or(ArtifactError::InvalidChannelCount)?;
         if !bytes.len().is_multiple_of(frame_bytes) {
             return Err(ArtifactError::MisalignedRaw {
                 frame_bytes,
@@ -617,9 +647,14 @@ impl<'a> FirArtifact<'a> {
     /// Classifies a headerless mono binary as little-endian `f32` or `f64`.
     ///
     /// A candidate is accepted when at most 1 % of its non-zero samples are implausible for a
-    /// FIR filter (non-finite or magnitude outside `[1e-15, 1e4]`). When both candidates fit,
-    /// `f64` is chosen if the `f32` reading shows zero low mantissa words (exact-valued `f64`
-    /// data such as a Dirac), otherwise `f32` (the rePhase `.bin` default).
+    /// FIR filter (non-finite or magnitude outside `[1e-15, 1e4]`). When only one candidate fits
+    /// it is used. When both fit and the `f32` reading shows zero low mantissa words (exact-valued
+    /// `f64` data such as a Dirac, **or** an `f32` file whose even-indexed taps are all zero and
+    /// whose odd taps are of similar size, such as `[0.0, 1.0]` or an echo pattern) the bytes are the same valid file in both encodings
+    /// and the result is [`ArtifactError::AmbiguousRaw`]: open such data with
+    /// [`FirArtifact::parse_raw`] and the encoding you know. When both fit without that
+    /// signature, `f32` is chosen (the rePhase `.bin` default). All-zero bytes are
+    /// [`ArtifactError::UnrecognizedBinary`].
     pub fn parse_raw_float_auto(bytes: &'a [u8]) -> Result<Self, ArtifactError> {
         let fits = |enc: SampleEncoding| -> bool {
             if !bytes.len().is_multiple_of(enc.bytes()) {
@@ -631,7 +666,9 @@ impl<'a> FirArtifact<'a> {
         let f32_ok = fits(SampleEncoding::F32);
         let f64_ok = fits(SampleEncoding::F64);
         let enc = match (f32_ok, f64_ok) {
-            (true, true) if f64_low_words_zero(bytes) => SampleEncoding::F64,
+            // The same bytes are a valid f32 file and a valid f64 file (an f64 Dirac, an f32
+            // echo pattern with every even tap zero): there is no evidence to choose with, so say so.
+            (true, true) if f64_low_words_zero(bytes) => return Err(ArtifactError::AmbiguousRaw),
             (true, _) => SampleEncoding::F32,
             (false, true) => SampleEncoding::F64,
             (false, false) => return Err(ArtifactError::UnrecognizedBinary),

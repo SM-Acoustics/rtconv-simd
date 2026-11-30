@@ -94,3 +94,5 @@ The policy keeps non-zero input samples, coefficients and transformed spectra at
 - R1 (#14), R2 (#15), R3 (#16) as the performance core for long IRs on MCUs.
 - R4 (#17) and R5 (#18) for the speaker-DSP / binaural feature set.
 - P1 (#23) and P2 (#24) for Q1.15 precision and device evidence.
+- Plug-and-play backend (`docs/DESIGN-PLUG-AND-PLAY.md`, section 5): `BlockProcessor<T>` over every engine, `FilterSource` for slices, closures and artifacts, `FOLD_BY_DEFAULT` moved into the selection profile, a `design` module (parametric FIR EQ first, off by default and absent from the ESP32-C6 harness), filter exchange for the hybrid and direct engines (#17), README that leads with "a convolution backend".
+- Open after the external review of 2026-11-30 (`docs/ADVERSARIAL-QA.md` H): constraints other than the deadline in the selection (latency, error bound); a switch for the subnormal guard; IMD, error PSD and DC measurement; the cost model on another CPU and on the devices; coverage-guided fuzzing of the parsers; thermal and interrupt-loaded device runs; comparison with CMSIS-DSP, FFTW, RustFFT and zita-convolver.
