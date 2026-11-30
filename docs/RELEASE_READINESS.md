@@ -3,48 +3,67 @@ SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and cont
 SPDX-License-Identifier: MPL-2.0
 -->
 
-# Release Readiness — `rtconv-simd` v0.1.0
+# Release readiness: `rtconv-simd` 0.1.0 (first crates.io release)
 
-**Release Status (2026-11-22)**: `GITHUB_RELEASE_PUBLISHED / CRATES_IO_PENDING_OWNER_AUTH`. The public repository and GitHub release [`v0.1.0`](https://github.com/SM-Acoustics/rtconv-simd/releases/tag/v0.1.0) were created after all CI, MSRV, embedded cross-compilation, and release dry-run gates passed. The first crates.io upload has **not** occurred because registry credentials are not configured. `DEVICE_VERIFIED` remains `NO`.
+**Status**: **not published**. Nothing was uploaded to crates.io, no tag was created and no GitHub release exists (checked with the GitHub API on 2026-11-29: zero tags, zero releases). Publishing is irreversible (`cargo yank` hides a version, it does not delete it), so it needs the maintainer's order, an independent review (SM-ENG-005: no agent approves its own changes) and a registry token supplied through an environment variable.
 
-## 1. Verification Dimensions (SM-ENG-004 *Proposed v1*)
+This page replaces an earlier release report that described a GitHub release and tag `v0.1.0` that were never public; the numbers `0.1.0` and `0.2.0` of the git history were pre-publication milestones (see `docs/LICENSING.md`).
 
-| Dimension | Status | Details |
-| :--- | :--- | :--- |
-| **`MSRV_VERIFIED`** | **PASS (`PROVEN`)** | `rustc 1.89.0 (29483883e 2025-08-04)`, host `x86_64-pc-windows-gnu`: `cargo +1.89.0 check --lib --no-default-features`, `cargo +1.89.0 check --all-features`, `cargo +1.89.0 test --no-default-features` (21/21), and `cargo +1.89.0 test --all-features` (22/22) all `EXIT 0`. Enforced in CI via `ci.yml` (`msrv`) and `release-check.yml` (`msrv-check`). |
-| **`HOST_TESTED`** | **PASS (`PROVEN`)** | `local-host` (AMD Ryzen 3 PRO 2300U, Windows 11 Pro `10.0.26300`): `rustc 1.100.0 (0ef1bc386 2026-11-09)`, **`host: x86_64-pc-windows-gnu`** (confirmed verbatim via `rustc -vV` and `rustup show`: only `stable-x86_64-pc-windows-gnu` and `1.89.0-x86_64-pc-windows-gnu` are installed on this host). GitHub Actions `ci.yml` validated `ubuntu-latest`, `macos-latest` (`aarch64-apple-darwin`), and `windows-latest` (`x86_64-pc-windows-msvc`): **PASS**. |
-| **`CROSS_COMPILE_VERIFIED`** | **PASS (`PROVEN`, compile-only)** | `.github/workflows/embedded.yml` passed for `thumbv7em-none-eabihf`, `riscv32imac-unknown-none-elf`, `aarch64-unknown-none`, and `wasm32-unknown-unknown`. No device execution claimed. |
-| **`DEVICE_VERIFIED`** | **`NO` (`OPEN`)** | No physical MCU/SBC/ESP32-P4 hardware execution has been performed. |
-
-## 2. Release Identification & Provenance
+## 1. Identification
 
 | Field | Value |
 | :--- | :--- |
-| **Project / Package / Lib** | `RTConv SIMD` / `rtconv-simd` / `rtconv_simd` (`0.1.0`, `MIT OR Apache-2.0`) |
-| **GitHub Repository** | Public: https://github.com/SM-Acoustics/rtconv-simd ; tag [`v0.1.0`](https://github.com/SM-Acoustics/rtconv-simd/releases/tag/v0.1.0), merge `0e17e20513fd10f96da854d6e2089350d871a3b6` |
-| **Branch & Preserved History** | `release/0.1.0` over `main` (`fd79330` -> `899d4b2` -> `2d145ad` -> `c722c4f` -> WO-RTCONV-003.1 commit) |
-| **Verification Date** | `2026-11-22` |
-| **Host `rustc -vV` (verbatim)** | `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `host: x86_64-pc-windows-gnu`, `LLVM version: 23.1.5` |
-| **MSRV `rustc -vV` (verbatim)** | `rustc 1.89.0 (29483883e 2025-08-04)`, `host: x86_64-pc-windows-gnu` (`edition = "2024"`, `rust-version = "1.89"`) |
-| **SM-Acoustics Standards** | `SM-ENG-001`..`005`, `GOVERNANCE.md`, `SECURITY.md`, `CONTRIBUTING.md` (`https://github.com/SM-Acoustics/.github`, all **Proposed v1**, 2026-11-13) |
+| Package / library | `rtconv-simd` / `rtconv_simd`, version `0.1.0`, edition 2024, MSRV `1.89.0` |
+| License | `MPL-2.0` (REUSE-compliant; history and rights holders in `docs/LICENSING.md`) |
+| Repository | https://github.com/SM-Acoustics/rtconv-simd (public since 2026-11-22) |
+| Name on crates.io | free: `crates.io/api/v1/crates/rtconv-simd` answers "does not exist" (re-checked on 2026-11-30) |
+| History | `main` was rewritten once to fix 31 placeholder author identities (trees identical): `docs/HISTORY-REWRITE.md` |
 
----
+## 2. Gates
 
-## 3. Gate-by-Gate Evidence Matrix (G0–G13)
+| Gate | Status | Evidence and limits |
+| :--- | :--- | :--- |
+| **G0** history and branch hygiene | **PASS** | one rewrite, every tree compared; hosted CI green on the rewritten `main` (`CI` and `Embedded & Cross-Target Compilation` on `0cb5b26` and `a889b55`) |
+| **G1** Cargo metadata | **PASS** | `license`, `repository`, `documentation`, `readme`, `keywords`, `categories`, `rust-version`, `exclude` set in `Cargo.toml` |
+| **G2** `#![no_std]`, no `alloc`, `#![forbid(unsafe_code)]`, MSRV 1.89.0 | **PASS** | `cargo check --lib --no-default-features` and `cargo check --all-features` on 1.89.0 and stable (hosted jobs `MSRV (Rust 1.89.0)` and `Build & Test`); `forbid(unsafe_code)` covers this crate only: the dependencies contain `unsafe` (`docs/ADVERSARIAL-QA.md` F) |
+| **G3** format and lints | **PASS** | `cargo fmt --check`, `cargo clippy --lib --no-default-features -- -D warnings`, `cargo clippy --all-targets --all-features -- -D warnings` (hosted job `Format, Clippy & Docs`) |
+| **G4** tests | **PASS** | hosted `Build & Test` on Linux, macOS and Windows plus the MSRV job; absurd and hostile inputs (`tests/absurd_use_cases.rs`), panic-source scan (`tests/panic_free_source.rs`), f64-oracle suites, device-scenario host mirror |
+| **G5** zero heap activity | **PASS** (`HOST_TESTED`) | `tests/no_alloc_rt.rs` (`GlobalAlloc` counter, positive control) over every engine, `MimoConvolver`, `FilterBank`, `AutoConvolver`; nothing equivalent on a device |
+| **G6** runnable examples | **PASS** | all ten examples of `examples/` ran with exit code 0 in release mode with all features |
+| **G7** API docs | **PASS** | `RUSTDOCFLAGS=-D warnings cargo doc --no-deps --all-features`; the README code blocks are doctests |
+| **G8** performance evidence without overclaiming | **PASS with limits** | `docs/BENCHMARKS.md` (measurement index, efficiency table, device data); no WCET claim anywhere; device numbers are for one ESP32-C6 board and one ESP32-P4 chip of revision v1.3; the C6 misses the 48 kHz budget from 1,024 taps at 64-sample callbacks |
+| **G9** license and supply chain | **PARTIAL** | `MPL-2.0` headers on every file, `reuse lint` in CI; twelve normal dependencies (fourteen with `phastft`), all `MIT`, `Apache-2.0`, `MIT OR Apache-2.0` or `Unicode-3.0`, compatible with the MPL; `microfft` and `libm` are `MIT` (binary distributors carry their notices). **Not run:** `cargo-deny` / RustSec advisory scan, an SBOM |
+| **G10** package | **PASS** (dry run) | `cargo publish --dry-run`: 145 files, 1.7 MiB (443.1 KiB compressed), the verification build of the package passes, upload aborted by the dry run; section 3 |
+| **G11** consumer validation | **PASS** | a fresh crate depending on the unpacked `.crate` ran `AutoConvolver` (text artifact) and a manual `HybridConvolver` in release mode: `CONSUMER_OK`, `simd_active=true` |
+| **G12** remote CI | **PASS** | all hosted checks of the last merged pull request (14 of 14) and of `main` after the history rewrite; `Release Candidate Verification` (manual, dry-run only) not yet dispatched for the release commit |
+| **G13** rights and contributions | **PARTIAL** | rights holder declared, contributor confirmation posted (PR #42), DCO sign-off enforced from 2026-11-30. **Open:** independent legal review, copyright in AI-assisted code (unsettled, no indemnity), no CLA |
+| **G14** independent code review | **OPEN** | no reviewer other than the maintainer and the authoring assistant has read the code; the organization's rules ask for one before a release |
+| **G15** owner approval, tag and `cargo publish` | **OPEN** | the maintainer's explicit order, the registry token in `CARGO_REGISTRY_TOKEN`, the date in `CHANGELOG.md` `[0.1.0]`, the tag `v0.1.0` |
 
-| Gate | Requirement | Status | Evidence / Exact Command & Result |
-| :--- | :--- | :--- | :--- |
-| **G0** | Clean Git baseline & branch hygiene | **PASS** | `fd79330`, `899d4b2`, `2d145ad`, `c722c4f` preserved intact; clean local commit on `release/0.1.0`; independent of private `SalatielBM22/RTconv`. |
-| **G1** | GitHub repository and Cargo metadata | **PASS (GitHub)** | Public repository created in `SM-Acoustics`; `repository` and `documentation` are set in `Cargo.toml` (commit `20b912f`). Registry publication remains pending owner authentication. |
-| **G2** | Pure `#![no_std]`, zero `alloc`, `#![forbid(unsafe_code)]`, `default = []`, MSRV `1.89.0` | **PASS** | `cargo +1.89.0 check --lib --no-default-features` (`EXIT 0`), `cargo +1.89.0 check --all-features` (`EXIT 0`), `cargo check --lib --no-default-features` (`EXIT 0`), `cargo check --all-features` (`EXIT 0`). |
-| **G3** | Formatting & Clippy zero-warnings | **PASS** | `cargo fmt --all -- --check`, `cargo clippy --lib --no-default-features -- -D warnings`, `cargo clippy --all-targets --all-features -- -D warnings`: all `EXIT 0`. |
-| **G4** | Full numerical, streaming, boundary & state-transition suite | **PASS** | Stable `1.100.0` (`--release`): `--no-default-features` **21/21 ok**, `--all-features` **22/22 ok**. MSRV `1.89.0`: `--no-default-features` **21/21 ok**, `--all-features` **22/22 ok**. *(Test count reflects consolidating `tests/no_alloc_rt.rs` into one sequential entry point covering all 3 backend scenarios without TLS recursion on Rust 1.89.0.)* |
-| **G5** | Zero heap allocations in `prepare` & callbacks | **PASS** | `cargo test --release --all-features --test no_alloc_rt -- --test-threads=1` (`EXIT 0`) and under default parallel execution on both `1.89.0` and `1.100.0`. Verifies 0 allocs / 0 deallocs across `MicroFftBackend`, `SimdFixedFftBackend` (`SPREAD`), and `PhastFftBackend` callbacks. |
-| **G6** | Runnable public examples | **PASS** | `direct_fir`, `hybrid_convolution`, `backend_selection --all-features`, `multiple_instances`: all `EXIT 0`. |
-| **G7** | Public API docs without warnings | **PASS** | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`: `EXIT 0`. |
-| **G8** | Performance & SIMD evidence without overclaiming | **PASS** | WO-002 benchmarks & disassembly (`FMA=96`, `YMM=527`, `XMM=5251`) documented in `docs/BENCHMARKS.md` and `docs/SIMD_BACKENDS.md` under `HOST_TESTED` (`x86_64-pc-windows-gnu`, Ryzen 3 PRO 2300U). Disclaims `HARD_RT_CERTIFIED` and RISC-V RVV SIMD. |
-| **G9** | License & supply-chain audit (`SM-ENG-005` Proposed v1) | **PASS** | `LICENSE-MIT` + `LICENSE-APACHE` packaged; 100% permissive licenses (`MIT`, `Apache-2.0`, `Unicode-3.0`), zero C/C++/FFI, `phastft` with `default-features = false` (no `rayon`). |
-| **G10** | Clean `.crate` packaging & dry-run (no `--allow-dirty`) | **PASS** | `cargo package --list`, `cargo package`, and `cargo publish --dry-run`: **45 files** packaged cleanly (`EXIT 0`). Cargo metadata URLs are populated and the online `cargo publish --dry-run` completed with exit code 0. |
-| **G11** | Independent consumer crate validation | **PASS** | Fresh consumer crate depending on unpacked `target/package/rtconv-simd-0.1.0` compiled and ran `Direct`, `Partitioned` (`SimdFixedFftBackend`), and `Hybrid` (`SPREAD`) in `--release`: `CONSUMER_OK ... simd_active=true` (`EXIT 0`). |
-| **G12** | Remote CI (`ci.yml`, `embedded.yml`, `release-check.yml`) | **PASS** | PR CI, MSRV `1.89.0`, three desktop OS jobs, four `no_std` cross-target jobs, and manual `release-check.yml` completed successfully on GitHub Actions. See run `45085607229`. |
-| **G13** | Owner approval, GitHub publication & `crates.io` publish | **PARTIAL (registry pending)** | Owner authorized repository publication. PR #1 merged; GitHub repository made public; tag and release `v0.1.0` published with the `.crate` artifact. `cargo publish` has **not** been executed because crates.io registry credentials are absent. |
+## 3. Packaging check
+
+Run on 2026-11-30 on the tree of the pull request that carries this page (toolchain 1.100.1, WSL2), with a target directory of its own:
+
+- `cargo publish --dry-run`: `Packaged 145 files, 1.7MiB (443.1KiB compressed)`, `Verifying rtconv-simd v0.1.0` passes, `aborting upload due to dry run`. **Nothing was uploaded.**
+- `tests/auto_cost_model.rs` and `tests/esp32c6_device_scenarios.rs` are excluded from the package (they read recorded device reports under `hardware/`); every other test, bench and example is packaged, and all of them compile from the unpacked package in an empty target directory (checked on the 0.1.0 package of the license work: `cargo test --release --no-run --all-features`, 5 min 16 s).
+- Consumer crate (path dependency on the unpacked `.crate`): `AutoConvolver::from_bytes` on a three-tap text artifact and a manual `HybridConvolver` produce the expected samples; `CONSUMER_OK engine=Direct simd_active=true`.
+- The count changes with every documentation edit; the release needs the same command, without `--allow-dirty`, on a clean checkout of the release commit.
+
+## 4. Known limitations to read before publishing
+
+- Device evidence is not general: one ESP32-C6 board, one ESP32-P4 chip of revision v1.3 (`esp-hal` does not support it), one Ryzen host; no Cortex-M, no AArch64 run, no revision 3.0 P4.
+- `AutoConvolver`'s cost model: not every host grid point is within 1.10 of the best candidate (issue #30 stays open for that), the AVX2 profile reuses the SSE2 engine terms, the Cortex-M and AArch64 profiles are estimates.
+- Stack: the Q1.15 compact `process_i16` path measures 524 B on the C6 against a 512 B budget; the budget is the maintainer's decision.
+- Not done: filter exchange for the non-uniform, hybrid and fixed-point engines (#17), non-uniform and fixed-point MIMO (#18), a prepare-time `calibrate` mode, any WCET analysis.
+- `src/legacy.rs` keeps deprecated aliases (`partitioned` names) for a release that no user ever had: dropping it before the first publication is an option for the maintainer.
+- Input is trusted: a non-finite sample poisons the output for a bounded time (`docs/REALTIME_CONTRACT.md`).
+
+## 5. Publication procedure (for the maintainer)
+
+1. Merge what must be in the release; make sure `main` is green.
+2. Dispatch `Release Candidate Verification` (Actions, manual) on `main`.
+3. Set the date of `[0.1.0]` in `CHANGELOG.md` and the install line in `README.md` (`rtconv-simd = "0.1"`) in a pull request.
+4. On a clean checkout of that commit: `cargo publish --dry-run`.
+5. Tag `v0.1.0` on that commit and push the tag.
+6. `CARGO_REGISTRY_TOKEN=... cargo publish` (the token comes from the environment, never from a command line or a file in the repository).
+7. Check the crates.io page and the docs.rs build (`all-features` is set in `[package.metadata.docs.rs]`).

@@ -202,7 +202,7 @@ impl CostModel {
         }
     }
 
-    /// Host-calibrated `x86-64` SSE2 cost model in **nanoseconds** (`PROVEN`, `HOST_ONLY`).
+    /// Host-calibrated `x86-64` SSE2 cost model in **nanoseconds** (`HOST_ONLY`, kernel-calibrated: engine-level predictions can be off by up to 1.9x, issue #30).
     ///
     /// Calibrated directly from `benches/fft_backends_bench.rs` on Intel Xeon 2.30 GHz
     /// (`SimdFixedFftBackend(SSE2)`, `rustc 1.100.0`, `opt-level = 3`, `lto = "thin"`).
@@ -226,7 +226,7 @@ impl CostModel {
         }
     }
 
-    /// Host-calibrated `x86-64` AVX2+FMA cost model in **nanoseconds** (`PROVEN`, `HOST_ONLY`).
+    /// Host-calibrated `x86-64` AVX2+FMA cost model in **nanoseconds** (`HOST_ONLY`, kernel-calibrated: engine-level predictions can be off by up to 1.9x, issue #30).
     ///
     /// Calibrated directly from `benches/fft_backends_bench.rs` on Intel Xeon 2.30 GHz
     /// (`SimdFixedFftBackend(AVX2)`, `rustc 1.100.0`). Captures the L1 cache boundary step in
@@ -254,7 +254,10 @@ impl CostModel {
     /// Intel IPP 7.0 + FFTW 3.3.3; Ch. 7 Table 7.2 & Appendix A.2).
     ///
     /// Intended for reproducing Wefers §6.5.3, §6.12 (`88,200` taps at `B = 128`), and Appendix A.2
-    /// optimal partitions. Per-segment open/repeat costs match A.2.1–A.2.5 within `0.15` cycles/sample.
+    /// optimal partitions. Per-segment open/repeat costs match A.2.1–A.2.5 within `0.15` cycles/sample
+    /// **by construction**: the per-sample constants are taken from the A.2 rows, so agreement with A.2
+    /// is not an independent validation (the tests that compare with A.2 check the optimizer, not the
+    /// constants; an independent check would build the model from Table 7.2 only).
     pub const fn wefers_2015_test_system() -> Self {
         // Segment open cost (open_i * B_i) split evenly across FFT/IFFT plus Table 7.2 CMUL & ADD,
         // and exact per-repetition CMAC costs derived from Appendix A.2.1 / A.2.2 / A.2.3 / A.2.5.

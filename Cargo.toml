@@ -25,8 +25,6 @@ exclude = [
     "tests/auto_cost_model.rs",
     "scripts/*",
     "AGENTS.md",
-    "VALIDATION.md",
-    "RT_AUDIT.md",
 ]
 
 [package.metadata.docs.rs]

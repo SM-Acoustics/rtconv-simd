@@ -99,7 +99,7 @@ fn actual_engine_len_q15(taps: usize) -> usize {
 
 #[test]
 fn const_sizing_matches_engine_requirements_exactly() {
-    // Exact equality for Direct / Hybrid / FixedDirect, and mathematically proven upper bound
+    // Exact equality for Direct / Hybrid / FixedDirect, and an upper bound by construction
     // (`>= actual` with tight documented upper-margin ceiling) for cost-optimized NUPC engines.
     // With PR-C shared real input ring + power-of-two `2 * B_s` output rings, the static
     // `const fn` upper bound stays within ~1.4x–2.0x of the exact post-DP workspace requirement.

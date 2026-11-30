@@ -24,6 +24,17 @@ use fearless_simd_macros::simd;
 /// magnitude by `2^-63` guarantees that every non-zero product is at least `2^-126`, i.e. a normal
 /// number. The flushed values are ~380 dB below full scale, far under the 24-bit noise floor
 /// (−144 dBFS) and under `f32` resolution of any audible signal.
+///
+/// Standard and policy. The guard is an application-level value substitution made around the
+/// arithmetic, not a change of it: IEEE Std 754-1985 §7.4 delivers results denormalized by
+/// default (and signals underflow only on loss of accuracy), so flush-to-zero in the arithmetic
+/// would not be a conforming default, and the standard says nothing about speed. The `f32`
+/// operations here stay conforming; the slowdown is a property of the implementation (x86 microcode
+/// assists, measured in `benches/denormal_bench.rs`; +10 % on a multiply-accumulate loop on the
+/// ESP32-P4 FPU, see `docs/BENCHMARKS.md`). Why `2^-63`: the single format has `p = 24` and
+/// `E_min = -126` (§3.1, Table 1); a number with biased exponent 0 and a non-zero fraction is
+/// denormalized (§3.2.1, item 4; "subnormal" in IEEE 754-2008 and 2019), and
+/// `2^-63 * 2^-63 = 2^-126` is the smallest normal number.
 pub const DENORMAL_GUARD: f32 = f32::from_bits(0x2000_0000);
 
 /// Returns `0.0` when `|x| < DENORMAL_GUARD`, otherwise `x` (`NaN` and infinities pass through).
