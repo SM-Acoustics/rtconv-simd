@@ -11,7 +11,7 @@
 #     libgcc/compiler-builtins float ABI: add/sub/mul/div, comparisons, conversions),
 #   - any symbol containing one of the space-separated substrings in $EXTRA_FORBIDDEN
 #     (e.g. `FixedQ31` for the compact Q1.15 profile, which must compile no Q1.31 engine),
-#   - or more than BUDGET bytes of .text + .rodata (default 81,196 B = rtconv-simd 0.2.0;
+#   - or more than BUDGET bytes of .text + .rodata (default 81,196 B = the pre-publication 0.2.0 milestone;
 #     `none` reports the sizes without a budget, e.g. for the opt-in benchmark build).
 # Writes the section sizes (llvm-size -A) to $GITHUB_STEP_SUMMARY when set.
 #
