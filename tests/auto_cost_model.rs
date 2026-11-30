@@ -23,6 +23,8 @@ const DEVICE_REPORT: &str =
 const P4_REPORT: &str =
     include_str!("../hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep/report.txt");
 const HOST_CSV: &str = include_str!("../docs/measurements/auto_selection_ryzen2300u_sse2.csv");
+const HOST_HOLDOUT_CSV: &str =
+    include_str!("../docs/measurements/auto_selection_ryzen2300u_sse2_holdout.csv");
 
 /// `(candidate, taps, callback) -> (mean, worst)` in the unit of the source.
 type Measured = HashMap<(String, usize, usize), (f64, f64)>;
@@ -66,8 +68,12 @@ fn parse_report(report: &str) -> Measured {
 
 /// Host rows in nanoseconds: (tmean, p99).
 fn host_rows() -> Measured {
+    host_rows_from(HOST_CSV)
+}
+
+fn host_rows_from(csv: &str) -> Measured {
     let mut m = Measured::new();
-    for line in HOST_CSV.lines() {
+    for line in csv.lines() {
         if line.starts_with('#') || line.starts_with("taps,") || line.trim().is_empty() {
             continue;
         }
@@ -264,8 +270,14 @@ fn host_value(
 }
 
 fn host_regrets(objective: AutoObjective) -> Vec<(f64, usize, usize, AutoEngine)> {
+    host_regrets_in(&host_rows(), objective)
+}
+
+fn host_regrets_in(
+    rows: &Measured,
+    objective: AutoObjective,
+) -> Vec<(f64, usize, usize, AutoEngine)> {
     let p = SelectionProfile::X86_SSE2;
-    let rows = host_rows();
     let worst = objective == AutoObjective::WorstCallback;
     let mut keys: Vec<(usize, usize)> = rows.keys().map(|(_, t, l)| (*t, *l)).collect();
     keys.sort_unstable();
@@ -279,7 +291,7 @@ fn host_regrets(objective: AutoObjective) -> Vec<(f64, usize, usize, AutoEngine)
             .with_callback_len(l)
             .with_objective(objective);
         let chosen = p.select_f32(taps, &hints);
-        let Some(c) = host_value(&rows, &chosen, taps, l, worst) else {
+        let Some(c) = host_value(rows, &chosen, taps, l, worst) else {
             continue;
         };
         let mut best = f64::INFINITY;
@@ -287,7 +299,7 @@ fn host_regrets(objective: AutoObjective) -> Vec<(f64, usize, usize, AutoEngine)
             .chain([32usize, 64, 128, 256, 512, 1024].map(|b| AutoEngine::Hybrid { block_size: b }))
             .chain(std::iter::once(AutoEngine::NonUniform));
         for cand in candidates {
-            if let Some(v) = host_value(&rows, &cand, taps, l, worst) {
+            if let Some(v) = host_value(rows, &cand, taps, l, worst) {
                 best = best.min(v);
             }
         }
@@ -409,4 +421,44 @@ fn p4_selection_is_within_the_regret_bound_of_the_measured_best() {
     assert!(mean_regret.len() >= 20);
     assert!(m <= 1.10, "mean regret {m:.3}: {mean_regret:?}");
     assert!(w <= 1.15, "worst regret {w:.3}: {worst_regret:?}");
+}
+
+// ------------------------------------------------------------------------------------------
+// Hold-out (adversarial review F08): points the model was not fitted to
+// ------------------------------------------------------------------------------------------
+
+/// The fit is judged on the grid it was fitted to; a model can look good there and fail between
+/// the points. This run (`docs/measurements/auto_selection_ryzen2300u_sse2_holdout.csv`) uses
+/// taps and callback lengths that are on no fitting grid (callback 256 was never measured).
+/// Same machine, so it tests interpolation across the grid, **not** another CPU: that is still
+/// open (`docs/ADVERSARIAL-QA.md` H).
+#[test]
+fn host_holdout_points_are_inside_the_regret_bound() {
+    let rows = host_rows_from(HOST_HOLDOUT_CSV);
+    let fit = host_rows();
+    assert!(
+        rows.keys()
+            .all(|(_, t, l)| !fit.contains_key(&("Direct".to_string(), *t, *l)) || *t < 32),
+        "a hold-out point is also a fitting point"
+    );
+    let r = host_regrets_in(&rows, AutoObjective::MeanLoad);
+    assert!(r.len() >= 20, "{} hold-out points", r.len());
+    let within10 = r.iter().filter(|x| x.0 <= 1.10).count() as f64 / r.len() as f64;
+    let max = r.iter().map(|x| x.0).fold(0.0, f64::max);
+    eprintln!(
+        "host hold-out, mean objective: {} points, within 10 %: {within10:.3}, max regret {max:.3}",
+        r.len()
+    );
+    for x in r.iter().filter(|x| x.0 > 1.10) {
+        eprintln!(
+            "  above 10 %: regret {:.3} at taps {} callback {} ({:?})",
+            x.0, x.1, x.2, x.3
+        );
+    }
+    // The bounds of the fitted grid (`host_mean_objective_is_within_the_regret_bound`). Measured
+    // out of sample: 24 of 24 points within 10 %, max regret 1.053 (fitted grid: 98.7 % within
+    // 10 %, max 1.155). The end-to-end `AutoConvolver` rows of the same run, which carry the
+    // engine's own overhead, are at most 12.7 % above the best candidate (23 of 24 within 10 %).
+    assert!(max <= 1.25, "max regret {max:.3}: {r:?}");
+    assert!(within10 >= 0.95, "within 10 %: {within10:.3}: {r:?}");
 }
