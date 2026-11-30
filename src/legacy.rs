@@ -41,29 +41,29 @@ pub mod phastft_backend {
 }
 
 /// Former name of [`crate::UniformConvolver`].
-#[deprecated(since = "0.3.0", note = "renamed to `UniformConvolver`")]
+#[deprecated(since = "0.1.0", note = "renamed to `UniformConvolver`")]
 pub type PartitionedConvolver<'a, F = crate::MicroFftBackend> = crate::UniformConvolver<'a, F>;
 /// Former name of [`crate::UniformConfig`].
-#[deprecated(since = "0.3.0", note = "renamed to `UniformConfig`")]
+#[deprecated(since = "0.1.0", note = "renamed to `UniformConfig`")]
 pub type PartitionedConfig = crate::UniformConfig;
 /// Former name of [`crate::UniformMemoryRequirements`].
-#[deprecated(since = "0.3.0", note = "renamed to `UniformMemoryRequirements`")]
+#[deprecated(since = "0.1.0", note = "renamed to `UniformMemoryRequirements`")]
 pub type PartitionedMemoryRequirements = crate::UniformMemoryRequirements;
 
 #[cfg(feature = "fixed-fft")]
 mod q15_renamed {
     /// Former name of [`crate::FixedQ15UniformConvolver`].
-    #[deprecated(since = "0.3.0", note = "renamed to `FixedQ15UniformConvolver`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `FixedQ15UniformConvolver`")]
     pub type FixedQ15PartitionedConvolver<'a> = crate::FixedQ15UniformConvolver<'a>;
     /// Former name of [`crate::FixedQ15UniformConfig`].
-    #[deprecated(since = "0.3.0", note = "renamed to `FixedQ15UniformConfig`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `FixedQ15UniformConfig`")]
     pub type FixedQ15PartitionedConfig = crate::FixedQ15UniformConfig;
     /// Former name of [`crate::FixedQ15UniformCapabilities`].
-    #[deprecated(since = "0.3.0", note = "renamed to `FixedQ15UniformCapabilities`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `FixedQ15UniformCapabilities`")]
     pub type FixedQ15PartitionedCapabilities = crate::FixedQ15UniformCapabilities;
     /// Former name of [`crate::FixedQ15UniformMemoryRequirements`].
     #[deprecated(
-        since = "0.3.0",
+        since = "0.1.0",
         note = "renamed to `FixedQ15UniformMemoryRequirements`"
     )]
     pub type FixedQ15PartitionedMemoryRequirements = crate::FixedQ15UniformMemoryRequirements;
@@ -74,17 +74,17 @@ pub use q15_renamed::*;
 #[cfg(rtconv_q31)]
 mod q31_renamed {
     /// Former name of [`crate::FixedQ31UniformConvolver`].
-    #[deprecated(since = "0.3.0", note = "renamed to `FixedQ31UniformConvolver`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `FixedQ31UniformConvolver`")]
     pub type FixedQ31PartitionedConvolver<'a> = crate::FixedQ31UniformConvolver<'a>;
     /// Former name of [`crate::FixedQ31UniformConfig`].
-    #[deprecated(since = "0.3.0", note = "renamed to `FixedQ31UniformConfig`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `FixedQ31UniformConfig`")]
     pub type FixedQ31PartitionedConfig = crate::FixedQ31UniformConfig;
     /// Former name of [`crate::FixedQ31UniformCapabilities`].
-    #[deprecated(since = "0.3.0", note = "renamed to `FixedQ31UniformCapabilities`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `FixedQ31UniformCapabilities`")]
     pub type FixedQ31PartitionedCapabilities = crate::FixedQ31UniformCapabilities;
     /// Former name of [`crate::FixedQ31UniformMemoryRequirements`].
     #[deprecated(
-        since = "0.3.0",
+        since = "0.1.0",
         note = "renamed to `FixedQ31UniformMemoryRequirements`"
     )]
     pub type FixedQ31PartitionedMemoryRequirements = crate::FixedQ31UniformMemoryRequirements;
@@ -94,7 +94,7 @@ pub use q31_renamed::*;
 
 /// Former module of the `f32` uniform engine (renamed `engine::uniform`).
 #[deprecated(
-    since = "0.3.0",
+    since = "0.1.0",
     note = "renamed to `engine::uniform` (`rtconv_simd::UniformConvolver`)"
 )]
 #[doc(hidden)]
@@ -152,7 +152,7 @@ pub mod fixed {
 
     /// Former module of the Q1.15 uniform engine (renamed `engine::uniform::q15`).
     #[cfg(feature = "fixed-fft")]
-    #[deprecated(since = "0.3.0", note = "renamed to `engine::uniform::q15`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `engine::uniform::q15`")]
     pub mod partitioned {
         pub use crate::engine::uniform::q15::*;
         pub use crate::{
@@ -162,7 +162,7 @@ pub mod fixed {
     }
     /// Former module of the Q1.31 uniform engine (renamed `engine::uniform::q31`).
     #[cfg(rtconv_q31)]
-    #[deprecated(since = "0.3.0", note = "renamed to `engine::uniform::q31`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `engine::uniform::q31`")]
     pub mod q31_partitioned {
         pub use crate::engine::uniform::q31::*;
         pub use crate::{

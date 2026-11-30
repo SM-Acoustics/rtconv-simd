@@ -24,15 +24,17 @@ Licenses" notice, so MPL-covered code may be combined into a larger work under t
 
 | Period | Reference | License | Evidence |
 | :--- | :--- | :--- | :--- |
-| up to 2026-11-24 | tags `v0.1.0`, `v0.2.0` | `MIT OR Apache-2.0`, "Copyright (c) 2026 rtconv_simd Contributors" | `Cargo.toml` at both tags; `LICENSE-MIT` and `LICENSE-APACHE` before commit `49ff381` |
-| 2026-11-25 to this change | `main` only | `GPL-3.0-or-later` | commit `49ff381`; **no tag and no crates.io release** was made under it (the crate was never published) |
-| from this change | `main` | `MPL-2.0` | this commit |
+| 2026-11-22 to 2026-11-24 | the commits whose `Cargo.toml` declared `0.1.0` (the merge of PR #1, 2026-11-22) and `0.2.0` (2026-11-24); local tags in the maintainer's clone only, never pushed | `MIT OR Apache-2.0`, "Copyright (c) 2026 rtconv_simd Contributors" | `Cargo.toml` at those commits; `LICENSE-MIT` and `LICENSE-APACHE` before the commit "chore(license): transition rtconv-simd 0.2.0+ to GPL-3.0-or-later" (2026-11-25) |
+| 2026-11-25 to 2026-11-29 | `main` only | `GPL-3.0-or-later` | the commit "chore(license): transition rtconv-simd 0.2.0+ to GPL-3.0-or-later"; **no tag and no crates.io release** was made under it (the crate was never published) |
+| from the merge of PR #42 | `main` | `MPL-2.0` | `LICENSE`, `Cargo.toml` |
 
-The tags keep their original terms for everyone who has them; this change does not and cannot
-withdraw those grants. Anyone who took a snapshot of `main` while it was GPL has that snapshot under
-the GPL.
+**Public record.** The repository has been public since 2026-11-22 (no forks or stars at the time of writing). No tag, GitHub release or crates.io package was ever published: the tags `v0.1.0` and `v0.2.0` existed only in the maintainer's clone.
 
-## Who wrote what (from git, as of `df37c08`, before the header commit)
+**Version numbers and history.** The crate was never published, so the numbers `0.1.0` and `0.2.0` of the git history were pre-publication milestones. The first crates.io release will be `0.1.0`, under `MPL-2.0`. On 2026-11-30 the history of `main` was rewritten for one reason only: the placeholder author identity of 31 commits was replaced by the maintainer's GitHub noreply identity. Every tree is identical (checked commit by commit), the other authors and all dates are untouched, and no tag was involved. `docs/HISTORY-REWRITE.md` maps every old commit hash to its new one, so provenance records that quote an old hash stay traceable.
+
+Anyone who cloned the public repository while it was `MIT OR Apache-2.0` keeps that grant for what they received; this change does not and cannot withdraw it, and anyone who took a snapshot of `main` while it was GPL has that snapshot under the GPL.
+
+## Who wrote what (from git, as of the merge of PR #41, before the header commit)
 
 | Author as recorded | Commits on `main` | Surviving lines (`git blame`, tracked `.rs`, `.md`, `.toml`, `.yml`, `.py`, `.sh`) | Active between |
 | :--- | ---: | ---: | :--- |
@@ -57,7 +59,7 @@ the table says who made the commits, not who owns the result.
 3. The older notices must travel with substantial portions of the older code. The `MIT` license
    text and the `Apache-2.0` notice of the first two releases follow.
 
-### Preserved notice: MIT License (releases up to `v0.2.0`)
+### Preserved notice: MIT License (the pre-publication milestones 0.1.0 and 0.2.0)
 
 ```text
 MIT License
@@ -83,7 +85,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### Preserved notice: Apache License 2.0 (releases up to `v0.2.0`)
+### Preserved notice: Apache License 2.0 (the pre-publication milestones 0.1.0 and 0.2.0)
 
 ```text
 Apache License, Version 2.0

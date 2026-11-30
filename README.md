@@ -213,7 +213,7 @@ More: [`examples/`](./examples) (`direct_fir`, `hybrid_convolution`, `nonuniform
 
 Measured at 48 kHz, 32-sample blocks (`666.67 µs` budget); full GUM Type A uncertainty (`k = 2`) and tail percentile tables in [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md).
 
-- **Windows 11 / AMD Ryzen 3 PRO 2300U (`0.2.0` baseline, `N ≤ 256`)**: `Hybrid(H128/T128) SPREAD` at 16,383 taps worst-phase p99 = **5.20 µs (0.78 % of budget)**.
+- **Windows 11 / AMD Ryzen 3 PRO 2300U (pre-publication `0.2.0` milestone as baseline, `N ≤ 256`)**: `Hybrid(H128/T128) SPREAD` at 16,383 taps worst-phase p99 = **5.20 µs (0.78 % of budget)**.
 - **Linux x86-64 / Intel Xeon 2.30 GHz (PR-A/B/C `#14`–`#16`, `N64..=N16384`, `SimdFixedFftBackend`, `n = 4096`)**:
   - `65,536` taps (`H = 32`, time-distributed NUPC): `NUPC optimized (Strategy1)` achieves **`8.78 ± 0.30 µs`** (`p95 = 15.12 µs`, `p99 = 39.79 µs` = `5.97%` of budget) on SSE2 — beating `Hybrid(H512/T512) SPREAD` (`8.84 ± 0.20 µs`, `p95 = 17.59 µs`) — and **`9.75 ± 0.38 µs`** (`p99 = 48.02 µs`) on AVX2+FMA; at `16,384` taps AVX2+FMA, `NUPC Strategy1` achieves **`p99 = 15.25 µs`** (`2.29%` of budget, beating `Hybrid(H512)` `15.62 µs`).
   - Deterministic sliding-window op-trace (`tests/time_distributed_fft.rs`): `Strategy1` peak/mean op ratio stays **`1.21×–1.76×`** across `4k–64k` taps (`2.69×` lower peak ops than monolithic at `64k`), while `2 * B_s` bitmask rings save `−21` to `−37 KiB` on large `f32` plans and `−16 KiB` scratch + `−75%` delay rings on high-offset `Q1.15` plans.
@@ -285,4 +285,4 @@ See [`docs/PORTABILITY.md`](./docs/PORTABILITY.md) and [`hardware/esp32c6/README
 
 Licensed under the Mozilla Public License, version 2.0 ([`MPL-2.0`](./LICENSE)), a file-level copyleft: you may use `rtconv-simd` in any product, open or closed; if you distribute it you tell recipients where to get the source of its files, and if you modify one of its files you publish that modified file under the MPL. Files of your own that only use the crate stay yours.
 
-Copyright 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors. Every file carries an SPDX header and the repository follows the [REUSE](https://reuse.software) specification (`reuse lint` runs in CI). The releases `v0.1.0` and `v0.2.0` were published as `MIT OR Apache-2.0` and remain available under those terms. The history, the authorship record and the basis for this change are in [`docs/LICENSING.md`](docs/LICENSING.md).
+Copyright 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors. Every file carries an SPDX header and the repository follows the [REUSE](https://reuse.software) specification (`reuse lint` runs in CI). The commits from 2026-11-22 to 2026-11-24 (the pre-publication milestones numbered 0.1.0 and 0.2.0) were `MIT OR Apache-2.0`; whoever cloned the repository then keeps those terms. The history, the authorship record and the basis for this change are in [`docs/LICENSING.md`](docs/LICENSING.md).

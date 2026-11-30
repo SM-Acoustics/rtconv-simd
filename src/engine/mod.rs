@@ -35,7 +35,7 @@ pub enum EngineKind {
 
 impl EngineKind {
     /// Former name of [`EngineKind::Uniform`].
-    #[deprecated(since = "0.3.0", note = "renamed to `EngineKind::Uniform`")]
+    #[deprecated(since = "0.1.0", note = "renamed to `EngineKind::Uniform`")]
     #[allow(non_upper_case_globals)]
     pub const Partitioned: EngineKind = EngineKind::Uniform;
 }
