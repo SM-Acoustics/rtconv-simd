@@ -61,9 +61,11 @@ Include:
 - Fill out the PR checklist with reproducible commands and provenance labels (`PROVEN`, `INFERRED`, `OPEN`).
 - An Architecture Decision Record (ADR) is required for breaking public API changes, changes to workspace ownership/layout semantics, new mandatory core dependencies, or any proposal to relax `#![forbid(unsafe_code)]` or `#![no_std]`.
 
-## 7. Licensing of contributions
+## 7. Licensing of contributions and sign-off
 
 - The crate is licensed under [`MPL-2.0`](LICENSE). A contribution is licensed under the same terms as the file it adds or changes, and you keep the copyright in what you write.
+- **Sign off every commit** (`git commit -s`, which adds `Signed-off-by: Name <email>`). The sign-off certifies the [Developer Certificate of Origin 1.1](DCO): that you wrote the contribution or are entitled to submit it under the license of the file. `scripts/check_dco.py` runs on every pull request and fails on a commit without a sign-off carrying the author's email (merge commits and bots are exempt; commits authored before 2026-11-30 are outside the policy). Use the name you contribute under; the GitHub noreply address is accepted. The sign-off and the identity are public and permanent (DCO clause d).
+- The sign-off is a personal certification. If an AI assistant helped write a commit, you still certify it; say so in the pull request.
 - Every new file starts with the two-line SPDX header used everywhere else (`SPDX-FileCopyrightText: <year> Salatiel Mangabeira Barbosa (SM Acoustics) and contributors` and `SPDX-License-Identifier: MPL-2.0`; `//` in Rust, `#` in scripts and TOML, an HTML comment in Markdown). Files that cannot carry one are listed in `REUSE.toml`. CI runs `reuse lint`.
 - Do not submit code copied from a source whose license does not allow it to be redistributed under the MPL (GPL, LGPL and AGPL code, proprietary code, code without a license). Say in the pull request where any third-party code or data came from and under which license.
-- Generated code is your responsibility the same way: you must be able to license what you submit.
+- The DCO attests the right to submit; it grants the maintainer no right to relicense your contribution, and there is no contributor license agreement (CLA).

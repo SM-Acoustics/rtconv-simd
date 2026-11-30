@@ -140,7 +140,9 @@ Status: **confirmed** on 2026-11-30, by a comment from the `AdhonisBR` account i
   code was knowingly copied, but that cannot be guaranteed for generated code.
 - **Contributions after this change.** Under the MPL each contributor licenses their contribution
   under the MPL and keeps their copyright; the maintainer cannot later relicense those
-  contributions (for example to add a commercial license) without each contributor's consent. A
-  CLA or a DCO is not in place; `CONTRIBUTING.md` section 7 states only the inbound terms.
+  contributions (for example to add a commercial license) without each contributor's consent. From
+  2026-11-30 every commit needs a DCO sign-off (`DCO`, `scripts/check_dco.py`, `CONTRIBUTING.md`
+  section 7), which attests the right to submit but grants no relicensing right. A CLA is not in
+  place; one would be needed only for a product-level dual license.
 - **Independent legal review** (SM-ENG-005) has not been done. It is advisable before the first
   crates.io release, at least for the points above.
