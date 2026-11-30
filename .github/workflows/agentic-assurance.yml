@@ -19,3 +19,15 @@ jobs:
         run: python3 scripts/agentic_guard.py --self-test
       - name: Review added code and CI lines
         run: python3 scripts/agentic_guard.py --base "origin/$GITHUB_BASE_REF"
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checker self-test
+        run: python3 scripts/check_dco.py --self-test
+      - name: Every commit of the pull request is signed off (DCO, file `DCO`)
+        run: python3 scripts/check_dco.py --base "origin/$GITHUB_BASE_REF"

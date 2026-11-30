@@ -28,3 +28,10 @@ path = [
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors"
 SPDX-License-Identifier = "MPL-2.0"
+
+# The Developer Certificate of Origin, copied verbatim (its own terms forbid changing it).
+[[annotations]]
+path = "DCO"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2004, 2006 The Linux Foundation and its contributors"
+SPDX-License-Identifier = "LicenseRef-DCO-1.1"
