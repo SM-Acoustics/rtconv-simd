@@ -117,14 +117,14 @@ text is at the URL above.)
 - A contributor (GitHub `AdhonisBR`) committed on 2026-11-24, while the repository was
   `MIT OR Apache-2.0`. That grant covers those commits; the confirmation below makes it explicit.
 
-### Contributor confirmation (to be posted by the contributor as a comment on the pull request of this change, then linked here)
+### Contributor confirmation (posted by the contributor on the pull request of this change)
 
 > I confirm that the commits I authored in `SM-Acoustics/rtconv-simd` (`git log --author=AdhonisBR`,
 > all dated 2026-11-24) were contributed under the repository's license at that time,
 > `MIT OR Apache-2.0`, that I had the right to contribute them, and that I agree they may be
 > distributed as part of the project under `MPL-2.0` as well.
 
-Status: **pending** (no link yet).
+Status: **confirmed** on 2026-11-30, by a comment from the `AdhonisBR` account itself with exactly this text: <https://github.com/SM-Acoustics/rtconv-simd/pull/42#issuecomment-7265199083>.
 
 ## Not settled
 
