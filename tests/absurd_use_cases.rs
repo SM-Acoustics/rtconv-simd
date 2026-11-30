@@ -396,8 +396,8 @@ fn a_non_finite_sample_poisons_a_bounded_window_and_then_heals() {
     }
 }
 
-/// Subnormal input and subnormal coefficients are flushed at the boundary (IEEE 754-1985 §7.4
-/// is untouched: this is a value substitution outside the arithmetic) and a decaying tail drains
+/// Subnormal input and subnormal coefficients are flushed at the boundary (the IEEE 754-1985
+/// arithmetic is untouched: this is a value substitution outside it) and a decaying tail drains
 /// to exact zeros; no engine ever outputs a subnormal.
 #[test]
 fn subnormal_storms_are_flushed_and_never_reach_the_output() {

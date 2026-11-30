@@ -27,7 +27,7 @@ This page replaces an earlier release report that described a GitHub release and
 | **G1** Cargo metadata | **PASS** | `license`, `repository`, `documentation`, `readme`, `keywords`, `categories`, `rust-version`, `exclude` set in `Cargo.toml` |
 | **G2** `#![no_std]`, no `alloc`, `#![forbid(unsafe_code)]`, MSRV 1.89.0 | **PASS** | `cargo check --lib --no-default-features` and `cargo check --all-features` on 1.89.0 and stable (hosted jobs `MSRV (Rust 1.89.0)` and `Build & Test`); `forbid(unsafe_code)` covers this crate only: the dependencies contain `unsafe` (`docs/ADVERSARIAL-QA.md` F) |
 | **G3** format and lints | **PASS** | `cargo fmt --check`, `cargo clippy --lib --no-default-features -- -D warnings`, `cargo clippy --all-targets --all-features -- -D warnings` (hosted job `Format, Clippy & Docs`) |
-| **G4** tests | **PASS** | hosted `Build & Test` on Linux, macOS and Windows plus the MSRV job; absurd and hostile inputs (`tests/absurd_use_cases.rs`), panic-source scan (`tests/panic_free_source.rs`), f64-oracle suites, device-scenario host mirror |
+| **G4** tests | **PASS** | hosted `Build & Test` on Linux, macOS and Windows plus the MSRV job; absurd and hostile inputs (`tests/absurd_use_cases.rs`), structured parser fuzzing (`tests/parser_fuzz.rs`), panic-source scan (`tests/panic_free_source.rs`), layering rule (`tests/layering.rs`), f64-oracle suites, an `i128` bit-exact oracle for the Q1.31 direct engine (`tests/fixed_q31_exact_oracle.rs`), independent spectral THD/noise measurement (`tests/spectral_distortion.rs`), cost-model hold-out (`tests/auto_cost_model.rs`), device-scenario host mirror |
 | **G5** zero heap activity | **PASS** (`HOST_TESTED`) | `tests/no_alloc_rt.rs` (`GlobalAlloc` counter, positive control) over every engine, `MimoConvolver`, `FilterBank`, `AutoConvolver`; nothing equivalent on a device |
 | **G6** runnable examples | **PASS** | all ten examples of `examples/` ran with exit code 0 in release mode with all features |
 | **G7** API docs | **PASS** | `RUSTDOCFLAGS=-D warnings cargo doc --no-deps --all-features`; the README code blocks are doctests |
@@ -37,7 +37,7 @@ This page replaces an earlier release report that described a GitHub release and
 | **G11** consumer validation | **PASS** | a fresh crate depending on the unpacked `.crate` ran `AutoConvolver` (text artifact) and a manual `HybridConvolver` in release mode: `CONSUMER_OK`, `simd_active=true` |
 | **G12** remote CI | **PASS** | all hosted checks of the last merged pull request (14 of 14) and of `main` after the history rewrite; `Release Candidate Verification` (manual, dry-run only) not yet dispatched for the release commit |
 | **G13** rights and contributions | **PARTIAL** | rights holder declared, contributor confirmation posted (PR #42), DCO sign-off enforced from 2026-11-30. **Open:** independent legal review, copyright in AI-assisted code (unsettled, no indemnity), no CLA |
-| **G14** independent code review | **OPEN** | no reviewer other than the maintainer and the authoring assistant has read the code; the organization's rules ask for one before a release |
+| **G14** independent code review | **OPEN** | no reviewer other than the maintainer and the authoring assistant has read the code; the organization's rules ask for one before a release. A colleague's adversarial analysis (made with a language model, 2026-11-30) raised eight findings; seven were reproduced and acted on, one was already documented (`docs/ADVERSARIAL-QA.md` H). That analysis is not the independent code review the rule asks for |
 | **G15** owner approval, tag and `cargo publish` | **OPEN** | the maintainer's explicit order, the registry token in `CARGO_REGISTRY_TOKEN`, the date in `CHANGELOG.md` `[0.1.0]`, the tag `v0.1.0` |
 
 ## 3. Packaging check
@@ -57,6 +57,8 @@ Run on 2026-11-30 on the tree of the pull request that carries this page (toolch
 - Not done: filter exchange for the non-uniform, hybrid and fixed-point engines (#17), non-uniform and fixed-point MIMO (#18), a prepare-time `calibrate` mode, any WCET analysis.
 - `src/legacy.rs` keeps deprecated aliases (`partitioned` names) for a release that no user ever had: dropping it before the first publication is an option for the maintainer.
 - Input is trusted: a non-finite sample poisons the output for a bounded time (`docs/REALTIME_CONTRACT.md`).
+- Open after the external review (`docs/ADVERSARIAL-QA.md` H): device runs with interrupts, DMA and cache pressure (F05); a switch to turn the subnormal guard off, which is not linear (F06); IMD, error PSD and DC in the spectral measurement (F07); the cost model on another CPU, compiler or device, it was tested out of sample only on the Ryzen host (F08); cargo-fuzz coverage-guided fuzzing of the parsers; comparison with CMSIS-DSP, FFTW, RustFFT and zita-convolver; replication on more boards.
+- The Q1.31 hybrid changed behavior in the review (a head or tail partial sum outside the range no longer clips the total) and its staging grew from `2 * B` to `3 * B` words: nothing was published with the old behavior.
 
 ## 5. Publication procedure (for the maintainer)
 
