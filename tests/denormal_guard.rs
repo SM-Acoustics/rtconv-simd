@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! IEEE 754 subnormal protection (`simd_kernels::DENORMAL_GUARD`): tiny inputs and coefficients
 //! are flushed to zero consistently in every `f32` engine, so decaying signals end in exact
 //! zeros and IRs with subnormal taps behave exactly like their flushed counterparts.

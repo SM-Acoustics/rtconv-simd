@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! The cost model of the automatic layer against the measurements it was fitted to (issues #30
 //! and #24). Nothing is timed here: the recorded rows of the repository are parsed and compared
 //! with the predictions of the `SelectionProfile` of the same target, so the test is

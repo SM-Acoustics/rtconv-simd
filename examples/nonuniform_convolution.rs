@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 #[cfg(feature = "nonuniform")]
 fn main() {
     use rtconv_simd::{

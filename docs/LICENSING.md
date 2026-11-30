@@ -1,0 +1,146 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Licensing history and rights-holder record
+
+This page records what the repository's license was and is, who wrote what according to git, the
+notices that must travel with older code, and what has not been confirmed. It is a record of facts
+and of the basis for a decision, **not legal advice**; the maintainers decide, and the open items at
+the end need their confirmation (SM-ENG-005 asks for rights-holder review of license changes).
+
+## Current license
+
+`MPL-2.0` (Mozilla Public License 2.0, [`LICENSE`](../LICENSE), [`LICENSES/MPL-2.0.txt`](../LICENSES/MPL-2.0.txt)).
+Every tracked file has an SPDX header or an entry in [`REUSE.toml`](../REUSE.toml); `reuse lint` checks it.
+The MPL is a file-level copyleft: a file under it stays under it when distributed, modified or not,
+and modified files must be published; files of other authors that only use the crate are not
+affected. Distribution, not use, triggers the obligations (running a modified file as an internal
+tool or behind a network service does not). The files carry no "Incompatible With Secondary
+Licenses" notice, so MPL-covered code may be combined into a larger work under the GPL (MPL-2.0 §3.3).
+
+## History
+
+| Period | Reference | License | Evidence |
+| :--- | :--- | :--- | :--- |
+| up to 2026-11-24 | tags `v0.1.0`, `v0.2.0` | `MIT OR Apache-2.0`, "Copyright (c) 2026 rtconv_simd Contributors" | `Cargo.toml` at both tags; `LICENSE-MIT` and `LICENSE-APACHE` before commit `49ff381` |
+| 2026-11-25 to this change | `main` only | `GPL-3.0-or-later` | commit `49ff381`; **no tag and no crates.io release** was made under it (the crate was never published) |
+| from this change | `main` | `MPL-2.0` | this commit |
+
+The tags keep their original terms for everyone who has them; this change does not and cannot
+withdraw those grants. Anyone who took a snapshot of `main` while it was GPL has that snapshot under
+the GPL.
+
+## Who wrote what (from git, as of `df37c08`, before the header commit)
+
+| Author as recorded | Commits on `main` | Surviving lines (`git blame`, tracked `.rs`, `.md`, `.toml`, `.yml`, `.py`, `.sh`) | Active between |
+| :--- | ---: | ---: | :--- |
+| `Salatiel` (one person, recorded under two e-mail identities) | 71 | 17,445 | 2026-11-22 to 2026-11-29 |
+| `Claude` (AI-assisted commits made in the maintainer's Claude Code sessions) | 14 | 11,555 | 2026-11-23 and 2026-11-28 |
+| `AdhonisBR` | 6 | 9,437 | 2026-11-24 only |
+| `SalatielBM22` | 1 | 157 | 2026-11-22 |
+| `dependabot[bot]` | 1 | 7 | 2026-11-23 |
+
+Recent commits made with Claude carry a `Co-Authored-By` trailer. The identity and role of each
+author, and who holds the copyright in each author's work, are **not recorded in the repository**;
+the table says who made the commits, not who owns the result.
+
+## Basis for the change
+
+1. **Code written up to 2026-11-24 (including all of `AdhonisBR`'s commits)** was offered under
+   `MIT OR Apache-2.0`. Both licenses allow the code to be combined into a work under other terms,
+   provided the notices below are kept. They are kept.
+2. **Code written from 2026-11-25** was committed by `Salatiel` and `Claude` only, in the
+   maintainer's own sessions; the maintainer relicenses their own contributions. No third-party
+   human contribution exists after the GPL transition.
+3. The older notices must travel with substantial portions of the older code. The `MIT` license
+   text and the `Apache-2.0` notice of the first two releases follow.
+
+### Preserved notice: MIT License (releases up to `v0.2.0`)
+
+```text
+MIT License
+
+Copyright (c) 2026 rtconv_simd Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Preserved notice: Apache License 2.0 (releases up to `v0.2.0`)
+
+```text
+Apache License, Version 2.0
+
+Copyright (c) 2026 rtconv_simd Contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
+(The Apache file in the first two releases was this notice, not the full license text; the full
+text is at the URL above.)
+
+## Rights holders, as declared by the maintainer
+
+- The maintainer, Salatiel Mangabeira Barbosa (GitHub `SalatielBM22`), who leads SM Acoustics, holds
+  the copyright in his own work. SM Acoustics is a trade and organization name, not a registered
+  legal entity, so the notice names the person and the brand: "Salatiel Mangabeira Barbosa
+  (SM Acoustics) and contributors". "And contributors" covers authors who keep their own copyright
+  in what they contributed; it gives the maintainer no right over their work beyond the license they
+  grant.
+- A contributor (GitHub `AdhonisBR`) committed on 2026-11-24, while the repository was
+  `MIT OR Apache-2.0`. That grant covers those commits; the confirmation below makes it explicit.
+
+### Contributor confirmation (posted by the contributor on the pull request of this change)
+
+> I confirm that the commits I authored in `SM-Acoustics/rtconv-simd` (`git log --author=AdhonisBR`,
+> all dated 2026-11-24) were contributed under the repository's license at that time,
+> `MIT OR Apache-2.0`, that I had the right to contribute them, and that I agree they may be
+> distributed as part of the project under `MPL-2.0` as well.
+
+Status: **confirmed** on 2026-11-30, by a comment from the `AdhonisBR` account itself with exactly this text: <https://github.com/SM-Acoustics/rtconv-simd/pull/42#issuecomment-7265199083>.
+
+## Not settled
+
+- **Copyright in AI-assisted work.** About a quarter to a third of the surviving lines were
+  committed by `Claude` under the maintainer's direction, and other contributions were made with AI
+  assistance too. The tool provider's terms assign the output to the user only to the extent the
+  provider has any rights ("if any"); whether and in whom copyright subsists in such output is
+  unsettled and depends on the jurisdiction and on the human contribution. The `MPL-2.0` grant
+  covers whatever rights exist; enforcing it against copiers of purely generated parts is
+  uncertain. Take advice before relying on copyright in those files.
+- **No indemnity.** The provider gives no indemnity for the outputs under the terms the maintainer
+  uses; the algorithms come from the publications cited in the documentation and no third-party
+  code was knowingly copied, but that cannot be guaranteed for generated code.
+- **Contributions after this change.** Under the MPL each contributor licenses their contribution
+  under the MPL and keeps their copyright; the maintainer cannot later relicense those
+  contributions (for example to add a commercial license) without each contributor's consent. A
+  CLA or a DCO is not in place; `CONTRIBUTING.md` section 7 states only the inbound terms.
+- **Independent legal review** (SM-ENG-005) has not been done. It is advisable before the first
+  crates.io release, at least for the points above.

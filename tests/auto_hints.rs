@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Environment hints of the automatic layer (`AutoHints`): the callback length and the objective
 //! change the engine where the cost model says so, the stream rate is checked against the
 //! artifact's, invalid hints are refused, and the `const fn` workspace bounds cover every engine

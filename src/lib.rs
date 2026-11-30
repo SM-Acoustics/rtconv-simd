@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! `rtconv_simd`: zero-latency, allocation-free, `#![no_std]` FIR convolution with
 //! `fearless_simd` acceleration, Q1.31 and Q1.15 block-floating-point stacks for FPU-less MCUs, FIR
 //! artifact decoding, and a zero-configuration automatic layer.

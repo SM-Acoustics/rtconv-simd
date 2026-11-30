@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # ESP32-P4 run 1: engine x taps cycle sweep (2026-11-29)
 
 Raw data for issues #24 and #30: cycles per callback of the `f32` engines on the ESP32-P4, for

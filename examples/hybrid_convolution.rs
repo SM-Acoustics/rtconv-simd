@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Zero-latency hybrid FIR convolution with time-distributed FDL tail spreading.
 
 use rtconv_simd::{HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend};

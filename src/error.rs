@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Typed errors for configuration, preparation, and boundary validation.
 
 use crate::formats::artifact::ArtifactError;

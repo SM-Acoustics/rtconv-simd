@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Host side of the ESP32-C6 on-device verification (`hardware/esp32c6-embassy`).
 //!
 //! Runs the same integer-only scenarios as the firmware and pins their output hashes in

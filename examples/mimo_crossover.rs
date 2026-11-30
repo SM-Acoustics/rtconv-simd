@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! One input, three crossover ways: the input block is transformed once and each way is
 //! inverse-transformed once (`MimoConvolver`), against three independent mono convolvers that
 //! transform every block three times in each direction.

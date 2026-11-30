@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Contributing to `rtconv-simd`
 
 Thank you for your interest in contributing to `rtconv-simd`. This crate is maintained under the SM-Acoustics organization as an independent L1 DSP library (aligned with the proposed organization standards in [`SM-Acoustics/.github`](https://github.com/SM-Acoustics/.github), currently *Proposed v1*).
@@ -55,3 +60,10 @@ Include:
 - Work on a scoped branch (`fix/...`, `feat/...`, `docs/...`) targeting `main`.
 - Fill out the PR checklist with reproducible commands and provenance labels (`PROVEN`, `INFERRED`, `OPEN`).
 - An Architecture Decision Record (ADR) is required for breaking public API changes, changes to workspace ownership/layout semantics, new mandatory core dependencies, or any proposal to relax `#![forbid(unsafe_code)]` or `#![no_std]`.
+
+## 7. Licensing of contributions
+
+- The crate is licensed under [`MPL-2.0`](LICENSE). A contribution is licensed under the same terms as the file it adds or changes, and you keep the copyright in what you write.
+- Every new file starts with the two-line SPDX header used everywhere else (`SPDX-FileCopyrightText: <year> Salatiel Mangabeira Barbosa (SM Acoustics) and contributors` and `SPDX-License-Identifier: MPL-2.0`; `//` in Rust, `#` in scripts and TOML, an HTML comment in Markdown). Files that cannot carry one are listed in `REUSE.toml`. CI runs `reuse lint`.
+- Do not submit code copied from a source whose license does not allow it to be redistributed under the MPL (GPL, LGPL and AGPL code, proprietary code, code without a license). Say in the pull request where any third-party code or data came from and under which license.
+- Generated code is your responsibility the same way: you must be able to license what you submit.

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 # FPU-less binary guard (issue #32): compile-only, no hardware access.
 #
 # Fails when the given ELF (the hardware/esp32c6 harness, riscv32imac) links

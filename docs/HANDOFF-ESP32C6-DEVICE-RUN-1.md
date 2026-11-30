@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Handoff: ESP32-C6 device run 1 (2026-11-28) — audit and next steps
 
 Audience: the agent working on the owner's PC with the board attached. Written by the cloud

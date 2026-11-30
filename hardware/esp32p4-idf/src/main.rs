@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! On-device calibration of `rtconv-simd` on ESP32-P4 (Rust `std` on ESP-IDF through `esp-idf-sys`),
 //! for issues #24 and #30. The board's chip is a revision v1.3: ESP-IDF builds for revisions below
 //! 3.0 (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`) and from 3.0 on are mutually exclusive, and `esp-hal`

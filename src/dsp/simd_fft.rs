@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Embedded `#![no_std]`, zero-allocation SIMD FFT backend (`SimdFixedFftBackend`)
 //! for `N = 64 ..= 16384` using `fearless_simd 1.3.0`.
 //!

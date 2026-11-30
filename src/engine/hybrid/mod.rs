@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Zero-latency hybrid: a direct-form head plus a uniform FFT tail, one file per numeric domain.
 //!
 //! - [`f32`](mod@f32): `f32`, with optional time-distributed tail spreading.

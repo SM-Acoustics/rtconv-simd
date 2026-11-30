@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 # Backs up the whole flash of a connected ESP32-C6, verifies the backup, then flashes and runs
 # the rtconv-simd on-device verification firmware (esp-hal + embassy, pure Rust) and saves the
 # report. Runs on the machine the board is plugged into (Linux, macOS, or Git Bash on Windows).

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Q1.15 fixed-point numeric contract, rounding, saturation, and conversion helpers.
 //!
 //! ## Representation

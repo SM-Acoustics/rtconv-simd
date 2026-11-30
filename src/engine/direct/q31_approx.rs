@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Opt-in **approximate** Q1.31 direct FIR for linear-phase (FIR Type I) filters.
 //!
 //! **Not bit-exact.** [`crate::FixedQ31DirectConvolver`] stays the exact, default engine and
