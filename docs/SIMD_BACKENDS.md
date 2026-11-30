@@ -20,4 +20,4 @@ SPDX-License-Identifier: MPL-2.0
 
 ## Disassembly Verification (`PROVEN`, `HOST_ONLY`)
 
-Inspecting `cargo rustc --lib --release -- --emit=asm` on `x86_64-pc-windows-gnu` (0.2.0 baseline) confirmed **`96` hardware FMA (`vfmadd`/`vfmsub`/`vfnmadd`), `527` 256-bit `ymm`, and `5,251` 128-bit `xmm`** references emitted directly inside `librtconv_simd` (up from `FMA=0, YMM=0` in the WO-001 baseline).
+Inspecting `cargo rustc --lib --release -- --emit=asm` on `x86_64-pc-windows-gnu` (pre-publication `0.2.0` milestone as baseline) confirmed **`96` hardware FMA (`vfmadd`/`vfmsub`/`vfnmadd`), `527` 256-bit `ymm`, and `5,251` 128-bit `xmm`** references emitted directly inside `librtconv_simd` (up from `FMA=0, YMM=0` in the WO-001 baseline).
