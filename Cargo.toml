@@ -21,6 +21,8 @@ exclude = [
     "hardware/*",
     # Host half of the on-device check; includes its scenarios from `hardware/`.
     "tests/esp32c6_device_scenarios.rs",
+    # Checks the cost model against the recorded device reports under `hardware/`.
+    "tests/auto_cost_model.rs",
     "scripts/*",
     "AGENTS.md",
     "VALIDATION.md",
