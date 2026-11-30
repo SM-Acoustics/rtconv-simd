@@ -6,14 +6,14 @@
 //! Covers:
 //! 1. 100% `NonUniformPlan::validate` compliance across all cost models, clearance policies,
 //!    Q1.15 ceilings (`B <= 1024`), zero-scratch MCU presets, and negative/edge inputs.
-//! 2. Exhaustive brute-force optimality proof on small impulse responses (`N <= 384`).
+//! 2. Exhaustive brute-force optimality check on small impulse responses (`N <= 384`).
 //! 3. Dominance over `NonUniformPlan::default_profile` under the same `CostModel`.
-//! 4. Formal verification of the sample-time Strategy-1 clearance offset `c = 1`
+//! 4. Boundary check of the sample-time Strategy-1 clearance offset `c = 1`
 //!    (`D_s = 2*B_s - 1` vs `D_s = 2*B_s - 2`) directly on `NonUniformScheduler` and
 //!    `NonUniformConvolver`.
 //! 5. Primary-source reproduction of Wefers (2015) §6.5.3, §6.5.4, §6.12 (`N = 88,200, B = 128`),
 //!    and Appendix A.2.1 / A.2.4 / A.2.5 tables, plus sample-time vs block-mode comparison.
-//! 6. `f64` reference oracle (`SNR > 100 dB` for `f32` up to `65,536` taps) and AES17 997 Hz
+//! 6. `f64` reference oracle (`SNR > 100 dB` for `f32` up to `65,536` taps) and AES17-style 997 Hz
 //!    (`-60 dBFS` & `-1 dBFS`) verification for optimized `f32` and `Q1.15` NUPC plans.
 #![cfg(feature = "nonuniform")]
 
@@ -205,7 +205,7 @@ fn optimizer_negative_and_error_cases() {
 }
 
 // ------------------------------------------------------------------------------------------
-// 2. Exhaustive brute-force optimality proof on small IR lengths
+// 2. Exhaustive brute-force optimality check on small IR lengths
 // ------------------------------------------------------------------------------------------
 
 fn brute_force_best_cost(
@@ -328,7 +328,7 @@ fn brute_force_best_cost(
 }
 
 #[test]
-fn dp_matches_exhaustive_brute_force_optimality_proof() {
+fn dp_matches_exhaustive_brute_force_optimality_check() {
     let models = [
         ("theoretical", CostModel::theoretical()),
         ("x86_avx2", CostModel::x86_avx2_calibrated()),
@@ -411,11 +411,12 @@ fn optimized_plan_never_exceeds_default_profile_cost() {
 }
 
 // ------------------------------------------------------------------------------------------
-// 4. Formal proof test of sample-time Strategy-1 clearance offset `c = 1`
+// 4. Boundary check of sample-time Strategy-1 clearance offset `c = 1` (the derivation is in
+//    `src/plan/optimizer.rs`; this test checks it on `B in {32, 64, 128, 256}`)
 // ------------------------------------------------------------------------------------------
 
 #[test]
-fn formal_sample_time_clearance_c_equals_1_boundary() {
+fn sample_time_clearance_c_equals_1_boundary_check() {
     for &b in &[32usize, 64, 128, 256] {
         // Policy formula check: `offset >= 2*B - 1` <=> `slack >= B - 1` (`c = 1`).
         assert_eq!(ClearancePolicy::Strategy1.min_slack_samples(b, 64), b - 1);
@@ -748,7 +749,7 @@ fn wefers_2015_section_6_12_and_appendix_a2_exact_reproduction() {
 }
 
 // ------------------------------------------------------------------------------------------
-// 6. `f64` Oracle (`SNR > 100 dB`) and AES17 997 Hz (`-60 dBFS` & `-1 dBFS`) on optimized plans
+// 6. `f64` Oracle (`SNR > 100 dB`) and AES17-style 997 Hz (`-60 dBFS` & `-1 dBFS`) on optimized plans
 // ------------------------------------------------------------------------------------------
 
 fn xorshift64(state: &mut u64) -> f64 {
@@ -773,7 +774,8 @@ fn make_decaying_ir(len: usize, seed: u64) -> Vec<f64> {
             (v as f32) as f64
         })
         .collect();
-    // Normalize L1 norm <= 0.85 so ITU-R BS.1770-5 inter-sample peak cannot exceed unity.
+    // Normalize L1 norm <= 0.85: a sample-peak bound (|y| <= ||h||_1 |x|) that keeps the output below full
+    // scale; the true peak is read with the BS.1770-5 Annex 2 meter in `aes17_audio_metrics`.
     let l1: f64 = h.iter().map(|v| v.abs()).sum();
     if l1 > 0.85 {
         let scale = 0.85 / l1;
@@ -960,7 +962,7 @@ fn q15_optimized_plans_aes17_997hz_honest_bfp_metrics() {
     for &(ir_len, sig_len) in &[(1_024usize, 3_072usize), (4_096usize, 6_144usize)] {
         let (plan, _) = optimize_helper(ir_len, 64, 1024, &model, ClearancePolicy::Strategy2);
         let ir64 = make_decaying_ir(ir_len, 0x1515 ^ ir_len as u64);
-        // Quantize IR to Q1.15 cleanly (already L1 <= 0.85 -> zero ITU-R BS.1770-5 clipping).
+        // Quantize IR to Q1.15 cleanly (already L1 <= 0.85 -> zero Q1.15 saturation).
         let ir_q15: Vec<i16> = ir64
             .iter()
             .map(|&v| (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16)

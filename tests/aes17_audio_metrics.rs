@@ -1,21 +1,38 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! AES17 & ITU-R BS.1770-5 digital audio verification suite (`997 Hz` @ `48 kHz`).
+//! AES17-style digital audio stimuli (`997 Hz` @ `48 kHz`) with an oracle-null residual metric and an
+//! ITU-R BS.1770-5 Annex 2 true-peak reading.
 //!
-//! - Reference frequency: `997 Hz` (IEC 61606 / ITU-R BS.1770-5 Annex 1 Note 2, prime
-//!   non-submultiple of `44.1 kHz` and `48 kHz` to prevent coherent quantization and FFT
-//!   bin locking).
+//! What this suite is and is not (issue #31). It drives the engines with 997 Hz sines at fixed
+//! levels and measures the residual against an exact `f64` convolution (a null test, which for a
+//! deterministic LTI engine is stronger than a notch-filter measurement but a different metric).
+//! It does **not** measure BS.1770 loudness (Annex 1: K-weighting, 400 ms gating, LKFS), and AES17
+//! itself is not among the documents the project works from; "AES17" below names the stimulus
+//! style (997 Hz at -60 / -1 / 0 dBFS), not conformance.
+//!
+//! - Reference frequency: `997 Hz`. ITU-R BS.1770-5 (11/2023) Annex 1, Note 2, quoting IEC 61606:
+//!   the reference frequency "shall be the actual frequency 997 Hz". 997 is prime and
+//!   `gcd(997, 48000) = 1`, so sample phases do not repeat within one second; Annex 2,
+//!   Attachment 1 notes that pure tones close to integer factors of the sampling frequency may
+//!   under-read a true-peak meter.
 //! - Levels evaluated:
-//!   - `-60 dBFS`: AES17 Dynamic Range (DR) and low-level linearity / noise floor without masking.
-//!   - `-1 dBFS` and `0 dBFS`: THD+N, zero overflow, zero wrap-around, and controlled
-//!     inter-sample / True-Peak headroom (ITU-R BS.1770-5 Annex 2) via L1-normalized FIRs.
+//!   - `-60 dBFS`: dynamic range (residual against the oracle) and low-level linearity.
+//!   - `-1 dBFS` and `0 dBFS`: residual, zero saturation, and the **true peak** of the output
+//!     read with the Annex 2 meter (`tests/common/true_peak.rs`): every case asserts
+//!     `TP <= 20 log10(||h||_1 A 10^(delta/20) + G max|err|)`: `||h||_1 A` bounds the sample peak
+//!     (BIBO), `delta` (+0.009 dB) is the interpolator's largest per-phase gain at 997 Hz, `G = 2.02`
+//!     its largest sum of absolute coefficients and `max|err|` the residual against the oracle
+//!     (the meter is linear). The bound is for these steady-state stimuli: `||h||_1` does not
+//!     bound the true peak of arbitrary inputs.
 //! - Sizes evaluated:
 //!   - `f32`: `N = 512, 1024, 2048, 4096, 8192, 16384` (`block_size = 256..=8192`).
 //!   - `Q1.15 / BFP`: `N = 64..=2048` (`block_size = 32..=1024`), comparing measured DR & THD+N
 //!     against the theoretical Q1.15 quantization ceiling
 //!     `SNR_q = 6.02 * B + 10.8 - 20 * log10(X_m / sigma_x)` (`~98.1 dB` FS sine for 16-bit Q1.15)
 //!     and recording per-stage BFP degradation across `log2(N)` stages.
+
+mod common;
 
 use rtconv_simd::{
     FftBackend, FftSize, MicroFftBackend, SimdBackend, SimdFixedFftBackend, UniformConfig,
@@ -37,7 +54,7 @@ fn sine_997hz_f64(len: usize, level_dbfs: f64) -> Vec<f64> {
 }
 
 /// Builds a realistic causal decaying FIR whose L1 norm equals `target_l1 <= 1.0`
-/// (guaranteeing bounded sample and inter-sample True-Peak headroom per ITU-R BS.1770-5 Annex 2)
+/// (a sample-peak bound `|y| <= ||h||_1 |x|`; the true peak is then read with the Annex 2 meter)
 /// and whose gain at `997 Hz` is strongly non-zero (low-pass / resonant decay around 1 kHz).
 #[cfg(feature = "fixed-fft")]
 fn make_l1_bounded_ir_f64(len: usize, target_l1: f64) -> Vec<f64> {
@@ -94,7 +111,22 @@ fn oracle_convolve_f64(ir: &[f64], x: &[f64]) -> Vec<f64> {
     out
 }
 
-/// AES17 metrics evaluated on steady-state segment `actual[skip..]` vs exact `f64` oracle
+/// True-peak bound of `common::true_peak::assert_true_peak_bound` for the 997 Hz stimulus at 48 kHz.
+fn assert_true_peak_bound(
+    label: &str,
+    level_dbfs: f64,
+    ir_exact: &[f64],
+    reference: &[f64],
+    out: &[f64],
+    skip: usize,
+    in_lsb: f64,
+) {
+    common::true_peak::assert_true_peak_bound(
+        label, level_dbfs, TONE_HZ, FS_HZ, ir_exact, reference, out, skip, in_lsb,
+    );
+}
+
+/// AES17-style metrics evaluated on steady-state segment `actual[skip..]` vs exact `f64` oracle
 /// `reference[skip..]`.
 ///
 /// Returns `(snr_db, thd_n_db, dr_aes17_db, max_abs_err)`:
@@ -192,6 +224,15 @@ fn run_f32_aes17_for_backend<F: FftBackend + Clone>(label: &str, fft: F) {
             );
 
             let (snr_db, thd_n_db, dr_db, max_abs) = aes17_metrics(&reference, &out_f64, skip);
+            assert_true_peak_bound(
+                &format!("f32 {label} N={n_fft}"),
+                level_dbfs,
+                &ir_exact,
+                &reference,
+                &out_f64,
+                skip,
+                0.0,
+            );
             println!(
                 "AES17 f32 {label:<20} N={n_fft:<5} level={level_dbfs:>5.1} dBFS | SNR={snr_db:6.2} dB | THD+N={thd_n_db:7.2} dB | DR={dr_db:6.2} dB | max_err={max_abs:.2e}"
             );
@@ -240,13 +281,13 @@ fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
     );
 
     // Sweep N = 64..=2048 (log2(N) = 6..=11) with a unity-passband delayed impulse (isolates FFT
-    // BFP stage noise cleanly) AND an L1-bounded multi-tap FIR (checks realistic convolution +
-    // ITU-R BS.1770-5 headroom without wrap-around).
+    // BFP stage noise cleanly) AND an L1-bounded multi-tap FIR (checks realistic convolution, no
+    // wrap-around, and the Annex 2 true peak).
     for &b in &[32usize, 64, 128, 256, 512, 1024] {
         let n_fft = 2 * b;
         let stages = n_fft.trailing_zeros();
 
-        // Case A: L1-bounded realistic causal FIR (`sum |h| = 0.85`, headroom > 1.4 dB for true peak)
+        // Case A: L1-bounded realistic causal FIR (`sum |h| = 0.85`: sample-peak headroom 1.4 dB; the true peak is asserted below)
         let ir_len = (2 * b).min(1536);
         let ir_f64 = make_l1_bounded_ir_f64(ir_len, 0.85);
         let ir_q15: Vec<i16> = ir_f64.iter().map(|&v| f64_to_q15(v)).collect();
@@ -297,6 +338,15 @@ fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
 
                 let out_f64: Vec<f64> = out_q15.iter().map(|&v| q15_to_f64(v)).collect();
                 let (snr_db, thd_n_db, dr_db, max_abs) = aes17_metrics(&reference, &out_f64, skip);
+                assert_true_peak_bound(
+                    &format!("Q15 {case_label} N={n_fft}"),
+                    level_dbfs,
+                    ir_ref,
+                    &reference,
+                    &out_f64,
+                    skip,
+                    1.0 / 32768.0,
+                );
                 let loss_vs_ceil = ceil_snr - snr_db;
 
                 println!(
@@ -417,6 +467,15 @@ fn aes17_q15_nonuniform_with_n512_n1024_n2048_stages() {
 
         let out_f64: Vec<f64> = out_q15.iter().map(|&v| q15_to_f64(v)).collect();
         let (snr_db, thd_n_db, dr_db, max_abs) = aes17_metrics(&reference, &out_f64, skip);
+        assert_true_peak_bound(
+            "Q15 NUPC (up to N2048)",
+            level_dbfs,
+            &ir_exact,
+            &reference,
+            &out_f64,
+            skip,
+            1.0 / 32768.0,
+        );
         println!(
             "AES17 Q15 NUPC (up to N2048) level={level_dbfs:>5.1} dBFS | SNR={snr_db:5.2} dB (ceil={ceil_snr:5.2}) | THD+N={thd_n_db:6.2} dB | DR={dr_db:5.2} dB (ceil={ceil_dr:5.2}) | max_err={max_abs:.2e}"
         );
@@ -500,6 +559,15 @@ fn aes17_q31_engines_dr_and_thdn_above_115_db() {
             assert_eq!(sats, 0, "{engine} level={level}: clipped");
             let out: Vec<f64> = y.iter().map(|&v| v as f64 / Q31).collect();
             let (snr_db, thd_n_db, dr_db, max_abs) = aes17_metrics(&reference, &out, skip);
+            assert_true_peak_bound(
+                &format!("Q31 {engine} L={ir_len}"),
+                level,
+                &ir_exact,
+                &reference,
+                &out,
+                skip,
+                1.0 / 2147483648.0,
+            );
             println!(
                 "AES17 Q31 {engine:<11} L={ir_len:<5} level={level:>5.1} dBFS | SNR={snr_db:6.2} dB | THD+N={thd_n_db:7.2} dB | DR={dr_db:6.2} dB | max_err={max_abs:.2e}"
             );

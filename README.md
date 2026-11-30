@@ -35,17 +35,18 @@ The engine never reads a clock, never allocates, never spawns a thread and never
 
 - **No configuration**: `AutoConvolver::from_bytes(include_bytes!("filter.wav"), 0, ws)` parses a filter file (one input among others: `AutoConvolver::prepare_*` takes plain coefficients) and chooses everything else:
   - the numeric domain, at compile time: `f32` where the target has a hardware FPU, Q1.31/BFP where it does not (Q1.15 in the compact `native-q15` profile);
-  - the engine and partition size, from an operation-count cost model;
+  - the engine and partition size, from a per-target cost model fitted to measurements on the Ryzen host, the ESP32-C6 and the ESP32-P4 (see [How `AutoConvolver` chooses](#quick-start-automatic));
   - fixed-point gain headroom, applied automatically.
 - **Strict real-time core**: `#![no_std]`, `#![forbid(unsafe_code)]`, no heap at all.
   - Every buffer is a caller slice, sized by checked arithmetic (or by a `const fn` usable in `static`s).
-  - A standalone `GlobalAlloc` harness checks for **0 allocations** in artifact parsing, `prepare()`, `process_*()` and `reset()`.
+  - A standalone `GlobalAlloc` harness checks for **0 allocations** in artifact parsing, `prepare()`, `process_*()` and `reset()`, including the filter exchange.
+  - Library code has no `unwrap`/`expect`/`panic!` outside unit tests (a source scan in CI), and the public API is driven with absurd lengths, non-finite and subnormal data and hostile files in `tests/absurd_use_cases.rs`.
 - **Zero algorithmic latency on long IRs**: a direct-form head is combined with partitioned FFT tails (Gardner 1995), either in `HybridConvolver` (with time-distributed `SPREAD`) or in the multi-stage `NonUniformConvolver`.
 - **Desktop SIMD and FPU-less MCUs**:
   - `f32` is accelerated with `fearless_simd 1.3.0` (SSE2, SSE4.2, AVX2+FMA, NEON, WASM SIMD128).
   - The Q1.15 stack uses true block-floating-point FFTs. Its SNR stays within about 2 dB of the Q1.15 output-rounding limit across input levels (see [benchmarks](#numerical-accuracy-host_tested)).
-- **Phase-agnostic and bit-honest**: any finite causal FIR is processed as given. Tap order, gain, phase and delay are preserved, with no hidden normalization or windowing. The one exception is that magnitudes below `2^-63` (≈ −379 dBFS) are flushed to zero to stay out of IEEE 754 subnormal arithmetic (see [Real-Time Guarantees](#real-time-guarantees-and-limits)).
-- **Evidence-labelled claims**: `HOST_TESTED`, `CI_VERIFIED`, `CROSS_COMPILE_VERIFIED` and `DEVICE_VERIFIED` are kept separate. There are no synthetic cycle counts and no WCET promises. See the [adversarial review](./docs/REVIEW-2026-11-ADVERSARIAL.md).
+- **Phase-agnostic and bit-honest**: any finite causal FIR is processed as given. Tap order, gain, phase and delay are preserved, with no hidden normalization or windowing. The one exception is that magnitudes below `2^-63` (≈ −379 dBFS) are flushed to zero, an application-level substitution outside the arithmetic (which stays IEEE 754 conforming), to stay out of subnormal arithmetic (see [Real-Time Guarantees](#real-time-guarantees-and-limits)).
+- **Evidence-labelled claims**: `HOST_TESTED`, `CI_VERIFIED`, `CROSS_COMPILE_VERIFIED` and `DEVICE_VERIFIED` are kept separate. Cycle counts are read from the device's own counter on the boards named below or not claimed, and there are no WCET promises. See the [adversarial questions and answers](./docs/ADVERSARIAL-QA.md) and the [adversarial review](./docs/REVIEW-2026-11-ADVERSARIAL.md).
 
 ---
 
@@ -93,7 +94,7 @@ All core engines are mono; use one instance per channel, or the `auto` stereo wr
 | :--- | :--- | :--- | :---: | :--- |
 | **`AutoConvolver` / `AutoStereoConvolver`** | `auto` (default) | `f32` with an FPU, Q1.31 without (Q1.15 only with `native-q15`) | `0` | Loading FIR artifacts with zero configuration |
 | **`DirectConvolver`** | core | `f32` (SIMD / scalar) | `0` | Short FIRs (≲ 128 taps by the cost model), crossovers |
-| **`UniformConvolver`** | core | `f32` (uniform 50 % overlap-save FDL) | `0`¹ | Block-aligned FFT convolution (`B ∈ {32..=8192}`) |
+| **`UniformConvolver`** | core | `f32` (uniform 50 % overlap-save FDL; glitch-free filter exchange by frequency-domain crossfade through `FilterBank`) | `0`¹ | Block-aligned FFT convolution (`B ∈ {32..=8192}`); switching presets without a click |
 | **`MimoConvolver`** | core | `f32` (`P` inputs x `Q` outputs, shared transforms; `auto::crossover_from_artifact` loads one way per channel of a multi-channel artifact) | `0`¹ | Crossovers (1 input, N ways from a multi-channel artifact), binaural, true stereo; 1 forward FFT per input and 1 inverse per output instead of `P x Q` of each |
 | **`HybridConvolver`** | core | `f32` (direct head + FDL tail, `SPREAD`) | `0` | Medium/long IRs on desktop and FPU MCUs (`B ∈ {32..=8192}`) |
 | **`FixedQ31HybridConvolver`** | `fixed-q31` | Q1.31 (`i32`; exact direct head + BFP FFT tail, burst) | `0` | 24/32-bit audio on FPU-less MCUs and desktop (`B ∈ {32..=1024}`); no Q1.15 hybrid by design |
@@ -143,6 +144,7 @@ Typed errors (`ArtifactError`) cover truncation, unsupported formats, non-finite
 ```toml
 [dependencies]
 rtconv-simd = { git = "https://github.com/SM-Acoustics/rtconv-simd", branch = "main" }
+# once published on crates.io: rtconv-simd = "0.1"
 ```
 
 > **Planned work**: [`docs/ROADMAP.md`](./docs/ROADMAP.md) and issue [#13](https://github.com/SM-Acoustics/rtconv-simd/issues/13).
@@ -209,15 +211,23 @@ More: [`examples/`](./examples) (`direct_fir`, `hybrid_convolution`, `nonuniform
 
 ## Benchmarks & Numerical Verification
 
-### Timing (`HOST_ONLY`)
+### Efficiency at a glance
 
-Measured at 48 kHz, 32-sample blocks (`666.67 µs` budget); full GUM Type A uncertainty (`k = 2`) and tail percentile tables in [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md).
+One 64-sample callback at 48 kHz (a budget of 1.333 ms), the engine `AutoConvolver` runs for each length (told the callback length), on the three platforms measured for this crate. Full tables, raw data, commands and limits: [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md) sections 10 and 11.
 
-- **Windows 11 / AMD Ryzen 3 PRO 2300U (pre-publication `0.2.0` milestone as baseline, `N ≤ 256`)**: `Hybrid(H128/T128) SPREAD` at 16,383 taps worst-phase p99 = **5.20 µs (0.78 % of budget)**.
-- **Linux x86-64 / Intel Xeon 2.30 GHz (PR-A/B/C `#14`–`#16`, `N64..=N16384`, `SimdFixedFftBackend`, `n = 4096`)**:
-  - `65,536` taps (`H = 32`, time-distributed NUPC): `NUPC optimized (Strategy1)` achieves **`8.78 ± 0.30 µs`** (`p95 = 15.12 µs`, `p99 = 39.79 µs` = `5.97%` of budget) on SSE2 — beating `Hybrid(H512/T512) SPREAD` (`8.84 ± 0.20 µs`, `p95 = 17.59 µs`) — and **`9.75 ± 0.38 µs`** (`p99 = 48.02 µs`) on AVX2+FMA; at `16,384` taps AVX2+FMA, `NUPC Strategy1` achieves **`p99 = 15.25 µs`** (`2.29%` of budget, beating `Hybrid(H512)` `15.62 µs`).
-  - Deterministic sliding-window op-trace (`tests/time_distributed_fft.rs`): `Strategy1` peak/mean op ratio stays **`1.21×–1.76×`** across `4k–64k` taps (`2.69×` lower peak ops than monolithic at `64k`), while `2 * B_s` bitmask rings save `−21` to `−37 KiB` on large `f32` plans and `−16 KiB` scratch + `−75%` delay rings on high-offset `Q1.15` plans.
-  - Isolated `RFFT + IFFT` (`N = 128..=8192`): `SimdFixedFft(AVX2)` reaches up to **`1.28×`** over zero-stack `MicroFftBackend` (`PhastFftBackend` reaches **`3.25×`**).
+| Taps | Ryzen 3 PRO 2300U (`HOST_ONLY`, SSE2, WSL2, pinned): best measured candidate, mean (p99) | ESP32-C6, Q1.31, 160 MHz (`DEVICE_VERIFIED`, one board): mean (worst) cycles, share of the 213k-cycle budget | ESP32-P4 **rev v1.3**, `f32`, 360 MHz (`DEVICE_VERIFIED`, one chip): mean (worst) cycles, share of the 480k-cycle budget |
+| ---: | :--- | :--- | :--- |
+| 256 | 3.3 µs (4.6) = 0.25 % | 165k (167k) = 77 % (78 %) | 58.6k (63.1k) = 12 % (13 %) |
+| 1,024 | 3.8 µs (5.3) = 0.29 % | 249k (259k) = 117 % (121 %): **over budget** | 80.2k (90.7k) = 17 % (19 %) |
+| 2,048 | 4.5 µs (6.4) = 0.34 % | 350k (391k) = 164 % (183 %): **over budget** | 100.7k (113.6k) = 21 % (24 %) |
+| 4,096 | 5.1 µs (9.9) = 0.38 % | 488k (654k) = 229 %: **over budget** (the `hybrid_64` candidate; `auto` was run on the board up to 2,048 taps) | 123.9k (145.1k) = 26 % (30 %) |
+| 8,192 | 7.0 µs (19.2) = 0.53 % | not measured | 172.8k (240.1k) = 36 % (50 %) |
+
+How to read it. The ESP32-C6 has no FPU and 160 MHz: with 64-sample callbacks its exact Q1.31 engines hold the 48 kHz budget up to about 600 taps and miss it from 1,024 (a callback of 128 samples or a lower sample rate moves the limit). The ESP32-P4 figures are for chip revision v1.3 with interrupts masked around each timed callback, so they exclude interrupt, RTOS-tick and second-core interference; a revision 3.0 chip (400 MHz) is another part and was not measured. The host `p99` comes from a shared virtual machine and can move by 2×. None of this is a WCET proof. The older host measurements (Windows, Xeon container) stay in [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md) sections 1-9:
+
+- **Windows 11 / AMD Ryzen 3 PRO 2300U (pre-publication `0.2.0` milestone as baseline, `N ≤ 256`)**: `Hybrid(H128/T128) SPREAD` at 16,383 taps worst-phase p99 = **5.20 µs (0.78 % of a 666.67 µs, 32-sample budget)**.
+- **Linux x86-64 / Intel Xeon 2.30 GHz (PR-A/B/C `#14`–`#16`, `N64..=N16384`, `SimdFixedFftBackend`, `n = 4096`)**: at `65,536` taps (`H = 32`) the time-distributed `NUPC optimized (Strategy1)` reaches **`8.78 ± 0.30 µs`** (`p99 = 39.79 µs` = `5.97 %` of budget) on SSE2, level with `Hybrid(H512/T512) SPREAD` (`8.84 ± 0.20 µs`); deterministic sliding-window op trace: `Strategy1` peak/mean op ratio `1.21×–1.76×` across `4k–64k` taps; isolated `RFFT + IFFT` (`N = 128..=8192`): `SimdFixedFft(AVX2)` up to `1.28×` over zero-stack `MicroFftBackend`.
+- **Filter exchange** (`HOST_ONLY`): the exchanged block costs +26 % to +29 % over a static block at 1-2 partitions, up to about +75 % at 64 partitions ([section 11](./docs/BENCHMARKS.md)).
 
 ### Numerical accuracy (`HOST_TESTED`)
 
@@ -225,7 +235,7 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 
 - **FFT `f64` DFT oracle (`N64..=N16384`, all `f32` backends)**: forward SNR **`132.5–143.0 dB`**, roundtrip SNR **`131.9–140.1 dB`** (`> 120 dB` gate).
 - **`f32` engines** (all backends, IR lengths `1..=131,072`, random host fragmentation `1..3·B`): SNR **`> 100 dB`** against an independent `f64` oracle (`131.77 dB` on 131,072-tap NUPC up to `N16384`).
-- **AES17 (`997 Hz` @ `48 kHz`)**:
+- **AES17-style stimulus (`997 Hz` @ `48 kHz`; oracle-null residual, not an AES17 conformance claim) with the ITU-R BS.1770-5 Annex 2 true peak read by a test meter**:
   - `f32` (`N512..=N16384`): SNR/THD+N **`127.9–135.9 dB`** across `−60 / −1 / 0 dBFS`, DR **`193.4–201.8 dB`** at `−60 dBFS`, zero overshoot.
   - `Q1.15` (`N64..=N2048`): at `−60 dBFS`, input-block BFP preserves **`97.87–98.65 dB` DR** (`0.00 dB` loss vs Q1.15 ceiling). Since issue #23 the engines transform with 32-bit mantissas (`fft_q31` core, ≥ `155 dB` oracle SNR); at `−1 dBFS` a pure tone is now limited by the 16-bit BFP storage of the partition spectra (`81.89 dB` unity impulse at `N=64`, previously `76.72 dB`), and a 4,096-tap rePhase-style FIR on noise reaches `82.36 dB` against an `85.18 dB` output-rounding ceiling (previously `72.00 dB`).
 - **`FixedQ15Uniform` / `FixedQ15NonUniform`** (decaying 1,500-tap IR):
@@ -242,17 +252,20 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 
 ## Real-Time Guarantees and Limits
 
-- **Verified invariants (`HOST_ONLY`)**:
+- **Verified invariants (`HOST_TESTED`)**:
   - `#![no_std]` and `#![forbid(unsafe_code)]`.
-  - 0 heap allocations or deallocations (standalone `harness = false` `GlobalAlloc` binary with a positive control), covering every `f32` (`N64..=N16384`) and Q1.15 (`N64..=N2048`) engine, artifact parsing, and `AutoConvolver`.
-  - No locks, threads or I/O; bounded loops; typed `ConvError` / `ArtifactError` rejections; `< 512 B` peak stack across all engines.
-  - **IEEE 754 subnormal guard.** Every `f32` engine flushes values below `simd_kernels::DENORMAL_GUARD = 2^-63` (≈ −379 dBFS) at its boundaries: inputs, coefficients, spectra, FDL slots, accumulators and outputs (`tests/denormal_guard.rs`, up to `N16384`).
-    - Without the guard, on x86 without FTZ/DAZ, decaying or near-silent signals made `DirectConvolver` up to 80× slower and `HybridConvolver` up to 50× slower, and an f64 FIR with a deep tail made it 15× slower permanently.
-    - With the guard, every case runs at the normal-signal cost (`benches/denormal_bench.rs`, [`docs/ROADMAP.md` §4](./docs/ROADMAP.md)).
+  - 0 heap allocations or deallocations (standalone `harness = false` `GlobalAlloc` binary with a positive control), covering every `f32` (`N64..=N16384`), Q1.15 (`N64..=N2048`) and Q1.31 engine, `MimoConvolver`, the filter exchange, artifact parsing, and `AutoConvolver` with hints.
+  - No locks, threads or I/O in the engines; bounded loops; typed `ConvError` / `ArtifactError` rejections. No `unwrap`/`expect`/`panic!` in library code outside unit tests (`tests/panic_free_source.rs`); absurd lengths, non-finite and subnormal data and hostile files are driven through the public API in debug and release builds (`tests/absurd_use_cases.rs`).
+  - **Stack.** Static call-graph bounds of the callbacks are below 512 B for the Q1.15 and Q1.31 engines (compile-only). Measured high-water marks on the ESP32-C6 are a separate fact: 3 of 6 firmware paths meet a 512 B budget (net `process_i32` 440 B, stereo interleaved 488 B); the Q1.15 compact `process_i16` path measures 524 B, and the Q1.31 `process_i16` and `process_f32` conversion wrappers 568 B and 840 B ([`docs/REALTIME_CONTRACT.md`](./docs/REALTIME_CONTRACT.md)).
+  - **IEEE 754 subnormal guard.** Every `f32` engine flushes values below `simd_kernels::DENORMAL_GUARD = 2^-63` (≈ −379 dBFS) at its boundaries: inputs, coefficients, spectra, FDL slots, accumulators and outputs (`tests/denormal_guard.rs`, up to `N16384`, and `tests/absurd_use_cases.rs`). It is a value substitution around the arithmetic, which stays conforming (IEEE Std 754-1985 §7.4 delivers denormalized results by default); why `2^-63` and the clause numbers are in the contract.
+    - Without the guard, on x86 without FTZ/DAZ, decaying or near-silent signals made `DirectConvolver` up to 80× slower and `HybridConvolver` up to 50× slower, and an f64 FIR with a deep tail made it 15× slower permanently. With the guard, every case runs at the normal-signal cost (`benches/denormal_bench.rs`, [`docs/BENCHMARKS.md` §6](./docs/BENCHMARKS.md)).
+    - On the ESP32-P4 FPU (rev v1.3) subnormal operands cost +10 % on a multiply-accumulate loop and +2.3 % in the direct engine, which flushes: that FPU has no large penalty and the engines do not depend on it. The ESP32-C6 engines are integer-only.
 - **Limits**:
-  - Host benchmarks are not WCET certifications.
-  - `NonUniformBudget` is an operation-count admission model, not a timing proof.
-  - `FixedQ15NonUniformConvolver` now keeps its per-stage `i64` accumulators and FFT scratch inside the caller `&mut [i16]` workspace, keeping `instance_bytes` compact (`< 4 KiB`, still included in `NonUniformBudget` admission).
+  - Host benchmarks and the device cycle counts are not WCET certifications; the P4 numbers are taken with interrupts masked, so they exclude interrupt, RTOS and second-core interference.
+  - **Trusted input.** The engines do not scan their input: a `NaN` or infinity poisons the output for `P + 1` blocks (uniform engine) or `L` samples (direct engine) and then heals; `reset()` clears it at once. Non-finite coefficients are refused by `prepare`.
+  - **Sizes.** `AutoConvolver` sizes and selects up to `AUTO_MAX_TAPS = 2^22` taps; above it the `const fn` sizes are `usize::MAX`.
+  - `NonUniformBudget` is an operation-count admission model, not a timing proof. `FixedQ15NonUniformConvolver` keeps its per-stage `i64` accumulators and FFT scratch inside the caller `&mut [i16]` workspace (`instance_bytes < 4 KiB`, included in the admission).
+  - The exchanged block of a filter exchange is the engine's worst callback (about +26 % to +75 % over a static block).
   - See [`docs/REALTIME_CONTRACT.md`](./docs/REALTIME_CONTRACT.md) and [`docs/MEMORY_MODEL.md`](./docs/MEMORY_MODEL.md).
 
 ---
@@ -261,13 +274,13 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 
 | Target | Build | Tests | Hardware | Numeric path |
 | :--- | :--- | :--- | :---: | :--- |
-| **Linux x86-64** | `CI_VERIFIED` (stable + MSRV 1.89.0) | `CI_VERIFIED` | `CI_HOST_ONLY` | SSE2/SSE4.2/AVX2+FMA + Q1.15/BFP |
+| **Linux x86-64** | `CI_VERIFIED` (stable + MSRV 1.89.0) | `CI_VERIFIED` | `CI_HOST_ONLY`; cost-model calibration and exchange cost `HOST_ONLY` on a Ryzen 3 PRO 2300U under WSL2 | SSE2/SSE4.2/AVX2+FMA + Q1.15/BFP |
 | **Windows x86-64** (MSVC & GNU) | `CI_VERIFIED` + `HOST_TESTED` | `CI_VERIFIED` + `HOST_TESTED` | `HOST_ONLY` | as above |
 | **macOS Apple Silicon** | `CI_VERIFIED` | `CI_VERIFIED` | `CI_HOST_ONLY` | NEON + Q1.15/BFP |
-| **ESP32-C6** (`riscv32imac-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features, `hardware/esp32c6` harness, `hardware/esp32c6-embassy` firmware) | host mirror; 8/8 scenarios bit-exact on silicon (1 board, 2 runs) | numerics `DEVICE_VERIFIED`; real-time performance `FAIL` (2,048 taps: 2.2× the block budget on average, 2.9× worst block; [`docs/ESP32C6-DEVICE-RUN-2.md`](./docs/ESP32C6-DEVICE-RUN-2.md)) | Q1.31/BFP auto domain (Q1.15 compact profile) |
-| **ESP32-P4** (`riscv32imafc-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features); `hardware/esp32p4-idf` firmware builds locally (ESP-IDF v6.1) | engines agree on silicon (0 ppm of the peak); `AutoConvolver` within 1.02 of the best measured candidate (cycles) | numerics and cycle counts `DEVICE_VERIFIED` on **one chip rev v1.3, 360 MHz** (Waveshare ESP32-P4-WIFI6-POE-ETH): a rev 3 chip (400 MHz) is another part; selection profile `DeviceVerified` | `f32` scalar (no PIE/RVV) |
+| **ESP32-C6** (`riscv32imac-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features, `hardware/esp32c6` harness, `hardware/esp32c6-embassy` firmware, size guards) | host mirror; 8/8 scenarios bit-exact on silicon (1 board, 8 runs) | `DEVICE_VERIFIED` for **one board**: numerics, Q1.31 cycle sweeps, stack marks. Real time at 48 kHz with 64-sample callbacks: met up to about 600 taps, **missed** at 1,024 and above (2,048 taps: 1.64× the budget on average, 1.83× worst; [`docs/ESP32C6-DEVICE-RUN-2.md`](./docs/ESP32C6-DEVICE-RUN-2.md), [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md) §10). Q1.15 not swept again | Q1.31/BFP auto domain (Q1.15 compact profile) |
+| **ESP32-P4** (`riscv32imafc-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features); `hardware/esp32p4-idf` firmware builds locally (ESP-IDF v6.1), not in CI | engines agree on silicon (0 ppm of the peak); `AutoConvolver` within 1.02 of the best measured candidate (mean cycles) | numerics and cycle counts `DEVICE_VERIFIED` on **one chip, revision v1.3, 360 MHz** (Waveshare ESP32-P4-WIFI6-POE-ETH; interrupts masked): a revision 3.0 chip (400 MHz) is another part; selection profile `DeviceVerified` for that revision | `f32` scalar (no PIE/RVV) |
 | **Cortex-M4F/M7** (`thumbv7em-none-eabihf`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | `f32` scalar |
-| **Cortex-M0** (`thumbv6m-none-eabi`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | Q1.15/BFP |
+| **Cortex-M0** (`thumbv6m-none-eabi`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` (selection profile is an `Estimate`) | Q1.31/BFP |
 | **ARM64 bare-metal / WASM** | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | NEON / SIMD128 or fallback |
 
 See [`docs/PORTABILITY.md`](./docs/PORTABILITY.md) and [`hardware/esp32c6/README.md`](./hardware/esp32c6/README.md).
@@ -276,9 +289,9 @@ See [`docs/PORTABILITY.md`](./docs/PORTABILITY.md) and [`hardware/esp32c6/README
 
 ## Documentation
 
-- **Guides**: [`ARCHITECTURE`](./docs/ARCHITECTURE.md) · [`MEMORY_MODEL`](./docs/MEMORY_MODEL.md) · [`SIMD_BACKENDS`](./docs/SIMD_BACKENDS.md) · [`REALTIME_CONTRACT`](./docs/REALTIME_CONTRACT.md) · [`BENCHMARKS`](./docs/BENCHMARKS.md) · [`PORTABILITY`](./docs/PORTABILITY.md)
-- **Review**: [`docs/REVIEW-2026-11-ADVERSARIAL.md`](./docs/REVIEW-2026-11-ADVERSARIAL.md) (findings, fixes, literature, residual risks)
-- **History**: [`ROADMAP`](./docs/ROADMAP.md) · [`CHANGELOG`](./CHANGELOG.md) · work-order reports `docs/WO-RTCONV-004*.md`
+- **Guides**: [`ARCHITECTURE`](./docs/ARCHITECTURE.md) · [`MEMORY_MODEL`](./docs/MEMORY_MODEL.md) · [`SIMD_BACKENDS`](./docs/SIMD_BACKENDS.md) · [`REALTIME_CONTRACT`](./docs/REALTIME_CONTRACT.md) · [`BENCHMARKS`](./docs/BENCHMARKS.md) · [`PORTABILITY`](./docs/PORTABILITY.md) · [`Q31-APPROX-DIRECT`](./docs/Q31-APPROX-DIRECT.md)
+- **Review**: [`ADVERSARIAL-QA`](./docs/ADVERSARIAL-QA.md) (the questions an adversarial reader asks, answered with evidence and limits) · [`REVIEW-2026-11-ADVERSARIAL`](./docs/REVIEW-2026-11-ADVERSARIAL.md) (findings, fixes, literature, residual risks) · [`RELEASE_READINESS`](./docs/RELEASE_READINESS.md)
+- **History and licensing**: [`ROADMAP`](./docs/ROADMAP.md) · [`CHANGELOG`](./CHANGELOG.md) · [`LICENSING`](./docs/LICENSING.md) · [`HISTORY-REWRITE`](./docs/HISTORY-REWRITE.md)
 - **Contributing**: [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md) · [`SECURITY.md`](./SECURITY.md)
 
 ## License

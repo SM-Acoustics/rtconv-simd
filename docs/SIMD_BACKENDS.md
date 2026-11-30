@@ -20,4 +20,4 @@ SPDX-License-Identifier: MPL-2.0
 
 ## Disassembly Verification (`PROVEN`, `HOST_ONLY`)
 
-Inspecting `cargo rustc --lib --release -- --emit=asm` on `x86_64-pc-windows-gnu` (pre-publication `0.2.0` milestone as baseline) confirmed **`96` hardware FMA (`vfmadd`/`vfmsub`/`vfnmadd`), `527` 256-bit `ymm`, and `5,251` 128-bit `xmm`** references emitted directly inside `librtconv_simd` (up from `FMA=0, YMM=0` in the WO-001 baseline).
+Inspecting `cargo rustc --lib --release -- --emit=asm` on `x86_64-pc-windows-gnu` (pre-publication `0.2.0` milestone as baseline) confirmed **`96` hardware FMA (`vfmadd`/`vfmsub`/`vfnmadd`), `527` 256-bit `ymm`, and `5,251` 128-bit `xmm`** references emitted directly inside `librtconv_simd` (up from `FMA=0, YMM=0` before `SimdFixedFftBackend` existed, when only `MicroFftBackend` was built). On RISC-V (ESP32-C6, ESP32-P4) the `f32` path is the scalar fallback; the ESP32-P4 numbers in `docs/BENCHMARKS.md` section 10.4 are for that scalar path (PIE SIMD unused).
