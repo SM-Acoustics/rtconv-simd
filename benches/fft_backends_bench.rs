@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! WO-RTCONV-002 Benchmark Suite:
 //! - Separated stage breakdown: RFFT, IFFT, CMAC, and full FDL
 //! - Backend comparison: MicroFftBackend vs SimdFixedFft (Scalar, SSE2, AVX2) vs PhastFftBackend

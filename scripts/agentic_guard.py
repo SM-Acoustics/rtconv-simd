@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
 """Review newly added code for high-confidence unfinished work and disabled tests.
 
 This is a bounded static PR gate; it does not prove functional correctness.

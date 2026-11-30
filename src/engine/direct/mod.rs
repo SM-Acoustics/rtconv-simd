@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Time-domain (direct-form) FIR engines: no transform, zero latency, one file per domain.
 //!
 //! - [`f32`](mod@f32): `f32` with `fearless_simd` dot products.

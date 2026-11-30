@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # WO-RTCONV-004B — Non-Uniform Partitioned Convolution (NUPC)
 
 **Work Order**: `RTCONV-004B`  

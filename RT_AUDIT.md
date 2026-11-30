@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Real-Time Invariants & Panic/Allocation Audit (`RT_AUDIT.md`) — WO-RTCONV-002
 
 ## 1. Real-Time Design Invariants (`RT_DESIGN_PASS`)

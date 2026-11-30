@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Release Readiness — `rtconv-simd` v0.1.0
 
 **Release Status (2026-11-22)**: `GITHUB_RELEASE_PUBLISHED / CRATES_IO_PENDING_OWNER_AUTH`. The public repository and GitHub release [`v0.1.0`](https://github.com/SM-Acoustics/rtconv-simd/releases/tag/v0.1.0) were created after all CI, MSRV, embedded cross-compilation, and release dry-run gates passed. The first crates.io upload has **not** occurred because registry credentials are not configured. `DEVICE_VERIFIED` remains `NO`.

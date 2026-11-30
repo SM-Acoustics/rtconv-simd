@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! `f32` Non-Uniform Partitioned Convolver (see the parent module for the algorithm).
 
 use super::stages::{

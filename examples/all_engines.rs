@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Example demonstrating `DirectConvolver`, `UniformConvolver`, and `HybridConvolver`
 //! using purely static/stack buffers (zero heap allocation, `no_std`-compatible pattern).
 

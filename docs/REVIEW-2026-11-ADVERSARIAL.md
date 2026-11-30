@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Adversarial DSP Review — `rtconv-simd` (2026-11-23)
 
 **Scope**: every engine, FFT backend, fixed-point path, scheduler, budget model, document claim and CI

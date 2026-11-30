@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # WO-RTCONV-004D — Fixed-Point Q1.15 / Block Floating Point FFT & FDL Convolver
 
 > **Superseded numbers (2026-11-23)**: the adversarial review ([`REVIEW-2026-11-ADVERSARIAL.md`](./REVIEW-2026-11-ADVERSARIAL.md)) found that this BFP implementation did not normalize quiet blocks (SNR fell with signal level) and that the fixed NUPC rounded each stage separately. Both were fixed. The SNR figures below are historical records of the work order, not current behaviour.

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # ESP32-C6 device run 2 (2026-11-28): measured clock, cycle profile, stack
 
 Follow-up to [`HANDOFF-ESP32C6-DEVICE-RUN-1.md`](HANDOFF-ESP32C6-DEVICE-RUN-1.md), steps 2 to 4 of its

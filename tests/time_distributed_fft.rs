@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Verification suite for Issue #16 (PR-C):
 //! - Bit-exact staged vs. monolithic FFT/IFFT across `N64..=N16384` (`SimdFixedFftBackend`,
 //!   Scalar & SIMD) and `N64..=N2048` (`fft_q15` BFP).

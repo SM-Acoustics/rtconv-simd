@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Engine x taps cycle sweep for the auto-selection calibration (issues #24 and #30).
 //!
 //! Compiled only with the `sweep` feature. For every filter length of [`TAPS`] it measures, in

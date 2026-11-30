@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-License-Identifier: MPL-2.0
+
 //! Single quarter-wave `f64`-derived IEEE 754 RNE twiddle ROM for `SimdFixedFftBackend`.
 //!
 //! Stores `TW_COS_Q[k] = cos(2 * pi * k / 16384)` for `k = 0..=4096` (`4097` `f32` values =

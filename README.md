@@ -1,8 +1,13 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # RTConv SIMD (`rtconv-simd`)
 
 **A zero-latency, zero-allocation convolution engine in pure Rust, from AVX2/NEON desktops to FPU-less RISC-V microcontrollers. Hand it coefficients from anywhere (a slice, a generator, a measurement, a file) and it delivers what the platform it runs on can sustain.**
 
-`#![no_std]` · `#![forbid(unsafe_code)]` · no heap (`alloc` is never used) · MSRV `1.89.0` · `GPL-3.0-or-later`
+`#![no_std]` · `#![forbid(unsafe_code)]` · no heap (`alloc` is never used) · MSRV `1.89.0` · `MPL-2.0`
 
 `rtconv-simd` (library crate `rtconv_simd`) is a real-time FIR convolution **engine**: the part of an audio product that turns an impulse response into samples, and nothing else. It provides:
 
@@ -278,6 +283,6 @@ See [`docs/PORTABILITY.md`](./docs/PORTABILITY.md) and [`hardware/esp32c6/README
 
 ## License
 
-Licensed under the GNU General Public License v3.0 or later ([`GPL-3.0-or-later`](./LICENSE)).
+Licensed under the Mozilla Public License, version 2.0 ([`MPL-2.0`](./LICENSE)), a file-level copyleft: you may use `rtconv-simd` in any product, open or closed; if you distribute it you tell recipients where to get the source of its files, and if you modify one of its files you publish that modified file under the MPL. Files of your own that only use the crate stay yours.
 
-Commercial dual-licensing is available upon request from the copyright holder (SM Acoustics) for proprietary or closed-source integration.
+Copyright 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors. Every file carries an SPDX header and the repository follows the [REUSE](https://reuse.software) specification (`reuse lint` runs in CI). The releases `v0.1.0` and `v0.2.0` were published as `MIT OR Apache-2.0` and remain available under those terms. The history, the authorship record and the basis for this change are in [`docs/LICENSING.md`](docs/LICENSING.md).

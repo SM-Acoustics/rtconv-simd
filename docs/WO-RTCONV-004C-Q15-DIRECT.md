@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # WO-RTCONV-004C — Fixed-Point Q1.15 Direct FIR (`FixedQ15DirectConvolver`)
 
 **Work Order**: `RTCONV-004C`  

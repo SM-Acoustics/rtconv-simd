@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # ESP32-C6 on-device verification (`hardware/esp32c6-embassy`)
 
 Pure-Rust firmware (esp-hal 1.2 + esp-rtos/embassy, `riscv32imac-unknown-none-elf`) that runs

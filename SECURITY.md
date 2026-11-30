@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Security Policy
 
 This policy aligns with the SM-Acoustics organization security guidelines ([`SM-Acoustics/.github/SECURITY.md`](https://github.com/SM-Acoustics/.github/blob/main/SECURITY.md)).
