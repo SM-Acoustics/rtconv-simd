@@ -87,6 +87,9 @@ pub enum ConvError {
         /// Requested output index.
         output: usize,
     },
+    /// A [`FilterBank`](crate::FilterBank) was built for another block size, FFT size or
+    /// partition capacity than the engine it was handed to (filter exchange, issue #17).
+    FilterBankMismatch,
     /// A FIR artifact (WAV / raw / text) could not be parsed or decoded.
     Artifact(ArtifactError),
 }
@@ -173,6 +176,10 @@ impl fmt::Display for ConvError {
                     "path {input} -> {output} is outside the convolver's inputs and outputs"
                 )
             }
+            Self::FilterBankMismatch => write!(
+                f,
+                "filter bank does not match the engine (block size, FFT size or partition capacity)"
+            ),
             Self::Artifact(e) => write!(f, "FIR artifact error: {e}"),
         }
     }
