@@ -11,5 +11,5 @@ pub mod q15;
 #[cfg(rtconv_q31)]
 pub mod q31;
 
-pub use f32::{UniformConfig, UniformConvolver, UniformMemoryRequirements};
+pub use f32::{FilterBank, UniformConfig, UniformConvolver, UniformMemoryRequirements};
 pub use mimo::{MimoConfig, MimoConvolver, MimoMemoryRequirements};
