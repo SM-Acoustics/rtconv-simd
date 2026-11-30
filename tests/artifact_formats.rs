@@ -201,11 +201,16 @@ fn raw_float_auto_detection_f32_and_f64() {
     art.decode_f32(0, &mut out).unwrap();
     assert!((out[10] as f64 - taps[10]).abs() < 1e-7);
 
-    // Exact-valued f64 Dirac: low mantissa words are zero.
+    // Exact-valued f64 Dirac: low mantissa words are zero, so the bytes are also a valid f32
+    // file. Detection refuses to guess (F02); the explicit encoding settles it.
     let mut dirac = vec![0.0f64; 64];
     dirac[3] = 1.0;
     let bytes = interleave(&[dirac], SampleEncoding::F64);
-    let art = FirArtifact::parse(&bytes).unwrap();
+    assert_eq!(
+        FirArtifact::parse(&bytes).unwrap_err(),
+        ArtifactError::AmbiguousRaw
+    );
+    let art = FirArtifact::parse_raw(&bytes, SampleEncoding::F64, 1).unwrap();
     assert_eq!(art.encoding(), Some(SampleEncoding::F64));
     assert_eq!(art.frames(), 64);
 
@@ -418,4 +423,141 @@ fn text_to_q15_rounds_ties_to_even() {
     let mut q = [0i16; 3];
     assert_eq!(art.decode_q15(0, 0, &mut q).unwrap(), 0);
     assert_eq!(q, [0, 2, 2]);
+}
+
+// ---- adversarial review, findings F02 and F03 ------------------------------------------------
+
+/// F03: the frame size of a raw layout is a checked product. A huge channel count used to
+/// overflow `channels * bytes` (a panic in debug builds, a wrapped frame size in release builds
+/// that could make a misaligned file look aligned).
+#[test]
+fn raw_with_an_absurd_channel_count_is_refused_not_wrapped() {
+    let bytes = [0u8; 64];
+    for channels in [usize::MAX, usize::MAX / 2 + 1, usize::MAX / 4 + 1, 1 << 62] {
+        for enc in [
+            SampleEncoding::PcmU8,
+            SampleEncoding::PcmI16,
+            SampleEncoding::PcmI24,
+            SampleEncoding::PcmI32,
+            SampleEncoding::F32,
+            SampleEncoding::F64,
+        ] {
+            let r = FirArtifact::parse_raw(&bytes, enc, channels);
+            assert!(
+                matches!(
+                    r,
+                    Err(ArtifactError::MisalignedRaw { .. } | ArtifactError::InvalidChannelCount)
+                ),
+                "channels {channels:#x} {enc:?}: {r:?}"
+            );
+        }
+    }
+    // Wrap-around witnesses: a channel count whose product with the sample width wraps to
+    // exactly the buffer length (64) made a 64-byte buffer look like an aligned file of
+    // `channels` channels and one frame in release builds (and panicked in debug builds).
+    for enc in [
+        SampleEncoding::PcmU8,
+        SampleEncoding::PcmI16,
+        SampleEncoding::PcmI24,
+        SampleEncoding::PcmI32,
+        SampleEncoding::F32,
+        SampleEncoding::F64,
+    ] {
+        let w = enc.bytes() as u128;
+        if w == 1 {
+            continue; // a one-byte sample cannot overflow the product
+        }
+        let wrap = 1u128 << usize::BITS;
+        let channels = (1..=w)
+            .map(|k| (k * wrap + bytes.len() as u128, w))
+            .find(|(total, w)| total % w == 0 && total / w < wrap)
+            .map(|(total, w)| (total / w) as usize)
+            .unwrap();
+        assert_eq!(channels.wrapping_mul(w as usize), bytes.len());
+        let r = FirArtifact::parse_raw(&bytes, enc, channels);
+        assert!(
+            r.is_err(),
+            "{enc:?} with {channels:#x} channels wrapped to the buffer length and was accepted"
+        );
+    }
+}
+
+/// F02: the same bytes are a valid `f32` file and a valid `f64` file. `[0.0f32, 1.0]` is the
+/// `f64` `0.0078125`; an echo pattern with every even tap zero and odd taps of similar size is the same situation (a decaying half-band filter is not: its tiny taps make the f64 reading implausible). The
+/// automatic detection must not pick one silently.
+#[test]
+fn raw_bytes_that_are_valid_as_f32_and_as_f64_are_reported_as_ambiguous() {
+    // f32 [0.0, 1.0] == f64 [0.0078125]
+    let mut f32_bytes = Vec::new();
+    for v in [0.0f32, 1.0] {
+        f32_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    let as_f64 = FirArtifact::parse_raw(&f32_bytes, SampleEncoding::F64, 1).unwrap();
+    let mut one = [0.0f32; 1];
+    as_f64.decode_f32(0, &mut one).unwrap();
+    assert_eq!(one[0], 0.0078125, "the byte-level coincidence is real");
+    assert_eq!(
+        FirArtifact::parse(&f32_bytes).unwrap_err(),
+        ArtifactError::AmbiguousRaw
+    );
+
+    // An f32 echo pattern: odd taps in [0.5, 1) (0.99^k), even taps zero.
+    let taps: Vec<f32> = (0..64)
+        .map(|k| if k % 2 == 1 { 0.99f32.powi(k) } else { 0.0 })
+        .collect();
+    let mut hb = Vec::new();
+    for v in &taps {
+        hb.extend_from_slice(&v.to_le_bytes());
+    }
+    assert_eq!(
+        FirArtifact::parse(&hb).unwrap_err(),
+        ArtifactError::AmbiguousRaw
+    );
+    // The explicit entry point settles it, and gives all 64 taps.
+    let art = FirArtifact::parse_raw(&hb, SampleEncoding::F32, 1).unwrap();
+    assert_eq!(art.frames(), 64);
+
+    // Exact-valued f64 data is the mirror image: ambiguous, resolved by the explicit encoding.
+    let mut dirac = vec![0.0f64; 64];
+    dirac[3] = 1.0;
+    let bytes = interleave(&[dirac], SampleEncoding::F64);
+    assert_eq!(
+        FirArtifact::parse(&bytes).unwrap_err(),
+        ArtifactError::AmbiguousRaw
+    );
+    assert_eq!(
+        FirArtifact::parse_raw(&bytes, SampleEncoding::F64, 1)
+            .unwrap()
+            .frames(),
+        64
+    );
+    // All-zero bytes carry no evidence of either encoding or of the length.
+    assert_eq!(
+        FirArtifact::parse(&[0u8; 64]).unwrap_err(),
+        ArtifactError::UnrecognizedBinary
+    );
+}
+
+/// A WAV whose `data` chunk declares more bytes than the file holds is a cut-off file: it must
+/// not become a shorter filter without a word. Only the streamed-writer size `0xFFFF_FFFF` is
+/// accepted, as before.
+#[test]
+fn a_wav_cut_inside_the_data_chunk_is_refused() {
+    let good = wav(&[coeffs(64, 0)], SampleEncoding::F32, false, false);
+    assert_eq!(FirArtifact::parse(&good).unwrap().frames(), 64);
+    // Cut in the middle of the data chunk, header sizes left as written.
+    let cut = &good[..good.len() - 40];
+    assert_eq!(
+        FirArtifact::parse_wav(cut).unwrap_err(),
+        ArtifactError::Truncated
+    );
+    // Cut inside a frame.
+    let cut = &good[..good.len() - 1];
+    assert!(FirArtifact::parse_wav(cut).is_err());
+    // Streamed writer: RIFF and data sizes are 0xFFFFFFFF, the file just ends.
+    let mut streamed = good.clone();
+    streamed[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    let data_at = streamed.windows(4).position(|w| w == b"data").unwrap();
+    streamed[data_at + 4..data_at + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(FirArtifact::parse(&streamed).unwrap().frames(), 64);
 }

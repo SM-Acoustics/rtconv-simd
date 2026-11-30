@@ -26,9 +26,10 @@ use fearless_simd_macros::simd;
 /// (−144 dBFS) and under `f32` resolution of any audible signal.
 ///
 /// Standard and policy. The guard is an application-level value substitution made around the
-/// arithmetic, not a change of it: IEEE Std 754-1985 §7.4 delivers results denormalized by
-/// default (and signals underflow only on loss of accuracy), so flush-to-zero in the arithmetic
-/// would not be a conforming default, and the standard says nothing about speed. The `f32`
+/// arithmetic, not a change of it: under IEEE Std 754-1985 every operation delivers the nearest
+/// representable value (§4, §4.1) and the single format includes the denormalized numbers
+/// (§3.2.1, item 4), so flush-to-zero in the arithmetic would depart from the default behavior;
+/// §7.4 only governs when underflow is signaled, and the standard says nothing about speed. The `f32`
 /// operations here stay conforming; the slowdown is a property of the implementation (x86 microcode
 /// assists, measured in `benches/denormal_bench.rs`; +10 % on a multiply-accumulate loop on the
 /// ESP32-P4 FPU, see `docs/BENCHMARKS.md`). Why `2^-63`: the single format has `p = 24` and

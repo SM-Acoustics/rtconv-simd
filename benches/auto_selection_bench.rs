@@ -21,7 +21,7 @@
 //! timing only, not a formal WCET proof.
 //!
 //! ```text
-//! cargo bench --bench auto_selection_bench -- [--quick] [--runs N] [--lens 32,64]
+//! cargo bench --bench auto_selection_bench -- [--quick] [--runs N] [--lens 32,64] [--taps 100,700]
 //! ```
 //!
 //! The CSV goes to stdout (`#`-prefixed lines are comments), so
@@ -310,7 +310,11 @@ mod bench {
         let lens: Vec<usize> = arg_val("--lens")
             .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
             .unwrap_or_else(|| vec![32, 64, 128, 256]);
-        let grid = if quick { TAPS_QUICK } else { TAPS_FULL };
+        // `--taps` replaces the fitting grid: used for the hold-out run, which measures points the
+        // cost model was not fitted to (issue #30, adversarial review F08).
+        let grid: Vec<usize> = arg_val("--taps")
+            .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
+            .unwrap_or_else(|| if quick { TAPS_QUICK } else { TAPS_FULL }.to_vec());
 
         let backend = SimdBackend::detect_or_baseline();
         println!(
@@ -325,7 +329,7 @@ mod bench {
 
         let mut rows = Vec::new();
         for &cb in &lens {
-            for &taps in grid {
+            for &taps in &grid {
                 let start = rows.len();
                 bench_all(taps, cb, runs, ovh, backend, &mut rows);
                 for r in &rows[start..] {
@@ -348,7 +352,7 @@ mod bench {
         println!("# regret of AutoConvolver (auto / best candidate - 1); 'best' is per statistic");
         println!("# taps,callback,auto_engine,tmean_regret_pct,best_tmean,p99_regret_pct,best_p99");
         for &cb in &lens {
-            for &taps in grid {
+            for &taps in &grid {
                 let at: Vec<&Row> = rows
                     .iter()
                     .filter(|r| r.taps == taps && r.cb == cb)

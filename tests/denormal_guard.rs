@@ -332,3 +332,97 @@ fn nonuniform_time_distributed_strategy1_flushes_subnormals() {
     assert_eq!(y, y_ref, "NUPC Strategy-1 staged subnormal mismatch");
     assert_eq!(y.iter().filter(|v| v.is_subnormal()).count(), 0);
 }
+
+// ---- adversarial review, finding F06 -----------------------------------------------------------
+//
+// The guard replaces values with |v| < 2^-63 by zero: the input samples, the coefficients, the
+// pre-transformed spectra and, in the direct engine, the output samples. That is a non-linear
+// map g, so the engine with the guard is not strictly linear: a sum of two sub-guard values
+// that crosses the guard survives, while each of them alone is flushed. These tests state the
+// property and the bound that remains: every flushed value is off by less than 2^-63, an
+// input flush reaches an output scaled by |h[k]|, an output flush is off by less than 2^-63.
+
+/// Two inputs below the guard sum to a value above it: the guard sees them one at a time.
+#[test]
+fn the_guard_is_not_strictly_linear_but_the_violation_is_one_guard_wide() {
+    let g = DENORMAL_GUARD;
+    let (a, b) = (0.6 * g, 0.6 * g);
+    assert_eq!(flush_tiny(a), 0.0);
+    assert_eq!(flush_tiny(b), 0.0);
+    assert_ne!(flush_tiny(a + b), flush_tiny(a) + flush_tiny(b));
+    assert_eq!(flush_tiny(a + b), a + b);
+
+    // Through an engine: h = [4, 1]; x1 = x2 = 0.6 g at n = 0, so y(x1 + x2)[0] = 4.8 g
+    // survives the output flush too, while y(x1)[0] = y(x2)[0] = 0.
+    let ir = [4.0f32, 1.0];
+    let run = |x: &[f32]| -> Vec<f32> {
+        let cfg = DirectConfig { max_ir_len: 2 };
+        let mut ws = vec![0.0f32; 4];
+        let mut c =
+            DirectConvolver::prepare(&ir, cfg, &mut ws, SimdBackend::detect_or_baseline()).unwrap();
+        let mut y = vec![0.0f32; x.len()];
+        c.process_block(x, &mut y).unwrap();
+        y
+    };
+    let y1 = run(&[a, 0.0, 0.0]);
+    let y2 = run(&[b, 0.0, 0.0]);
+    let y12 = run(&[a + b, 0.0, 0.0]);
+    assert!(y1.iter().chain(&y2).all(|&v| v == 0.0));
+    assert!(y12[0] != 0.0, "the sum survives the guard");
+    // Deviation: two flushed inputs (each reaches the output scaled by |h|) and three output
+    // flushes (y1, y2, y12), each below 2^-63.
+    let l1: f64 = ir.iter().map(|&v| v.abs() as f64).sum();
+    let bound = (2.0 * l1 + 3.0) * g as f64;
+    for n in 0..3 {
+        let dev = (y12[n] as f64 - (y1[n] as f64 + y2[n] as f64)).abs();
+        assert!(dev <= bound, "n={n}: deviation {dev:e} exceeds {bound:e}");
+    }
+}
+
+/// Over random tiny-amplitude input pairs the superposition error stays within
+/// `2^-63 * (3 ||h||_1 + 3)` (three signals `x1`, `x2`, `x1 + x2`, each with inputs flushed and
+/// outputs flushed), which is below -350 dBFS for `||h||_1 < 10`: the guard changes nothing a
+/// 24-bit or 32-bit signal path can represent.
+#[test]
+fn superposition_error_of_the_guard_is_below_minus_350_dbfs() {
+    let ir = deep_tail_ir(256);
+    let l1: f64 = ir.iter().map(|&v| v.abs() as f64).sum();
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut unit = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        (s >> 40) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+    };
+    // Inputs of 0..2 guards of magnitude: some flushed, some not.
+    let len = 512;
+    let x1: Vec<f32> = (0..len).map(|_| unit() * 2.0 * DENORMAL_GUARD).collect();
+    let x2: Vec<f32> = (0..len).map(|_| unit() * 2.0 * DENORMAL_GUARD).collect();
+    let x12: Vec<f32> = x1.iter().zip(&x2).map(|(&a, &b)| a + b).collect();
+    let run = |x: &[f32]| -> Vec<f32> {
+        let cfg = DirectConfig {
+            max_ir_len: ir.len(),
+        };
+        let mut ws = vec![0.0f32; 2 * ir.len()];
+        let mut c =
+            DirectConvolver::prepare(&ir, cfg, &mut ws, SimdBackend::detect_or_baseline()).unwrap();
+        let mut y = vec![0.0f32; x.len()];
+        c.process_block(x, &mut y).unwrap();
+        y
+    };
+    let (y1, y2, y12) = (run(&x1), run(&x2), run(&x12));
+    let worst = (0..len)
+        .map(|n| (y12[n] as f64 - (y1[n] as f64 + y2[n] as f64)).abs())
+        .fold(0.0f64, f64::max);
+    // Each output sees up to `ir.len()` flushed inputs per signal, each off by < 2^-63 * |h[k]|,
+    // plus its own output flush (< 2^-63), for three signals; the f32 rounding of the sums is
+    // far below that.
+    let bound = (3.0 * l1 + 3.0) * DENORMAL_GUARD as f64;
+    println!("superposition error: worst {worst:e}, bound {bound:e}, ||h||_1 = {l1:.3}");
+    assert!(worst <= bound, "worst {worst:e} > bound {bound:e}");
+    assert!(
+        20.0 * bound.log10() < -350.0,
+        "bound is {:.1} dBFS",
+        20.0 * bound.log10()
+    );
+}
