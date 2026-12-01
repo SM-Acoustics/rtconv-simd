@@ -1,0 +1,142 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Provenance of third-party code
+
+The only third-party source in this repository is the vendored subset of **pffft**, under
+`crates/rtconv-kernels-native-sys/vendor/pffft/`. It is compiled only by the optional native
+backend (`rtconv-kernels-native`, feature `native-kernels`); the `rtconv-simd` crate itself contains
+no C and no third-party code. Notices to ship with a binary: [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md).
+
+## Upstream and pin
+
+| | |
+| :--- | :--- |
+| Project | pffft, "a pretty fast FFT" (FFTPACK-derived, SIMD) |
+| Repository | <https://github.com/marton78/pffft> |
+| Pin | tag `v1.3.2` = commit `74d3570c5f291814454447888ae6bcc4d986b4e3` (merge of PR #145, branch `release/1.3`, 2026-11-29) |
+| Retrieved | 2026-11-30, `git clone`, then `git cat-file blob v1.3.2:<path>` per file: raw blobs, no filter applied |
+| Local patches | **none**: every file is byte-identical to the upstream blob (table below, checked by `scripts/verify-vendored.py`) |
+| Not a submodule | the files are copied into the repository, so the pin cannot move |
+
+### Why `v1.3.2` and not the current `master`
+
+`master` at the time of the audit was `7b366d025dd34c3344656806bbac6f679870acd2` (2026-11-29). It is
+**not** a descendant of `v1.3.2` (that tag lives on `release/1.3`); both contain the allocation-failure fix
+(`pffft_new_setup` returns `NULL`, upstream issue #142) and the MSVC alignment fix. `master` additionally:
+
+- grows `pffft_priv_impl.h` from 92 KB to 179 KB (roughly +2,200 / -340 lines): prefetching, cache-blocked "split"
+  transforms, fused reordering, exact twiddle-angle reduction, and a tuning table. **No 8-lane `f32`
+  (AVX2) path**: every `f32` SIMD header defines `SIMD_SZ 4` (or 1 for the scalar build), the only AVX file
+  is `pf_avx_double.h`, and `pf_sse1_float.h` says that 256-bit vectors "would need work";
+- adds ~340 lines to `pffft_common.c` that **identify the CPU inside `pffft_new_setup`** (`cpuid`, reading
+  `/proc/cpuinfo` and `/sys/devices/system/cpu`, the Windows registry on Arm) to choose tuning thresholds.
+  That is setup-time only, but it is file and OS access the native backend does not need, in a library whose
+  documentation promises a setup that only allocates;
+- adds `pffft_types.h`, `pffft_tuning.h`, `pffft_new_setup_tuned`, `pffft_default_tuning`, `pffft_cpu_describe`.
+
+Neither the throughput gain of `master` nor its extra numerical care (twiddles) is needed to introduce the
+backend, and none of it is measured here. Moving the pin is a reviewed change: update the table, run
+`scripts/verify-vendored.py`, the differential tests and the benchmarks.
+
+## Vendored files
+
+Columns: path inside `vendor/pffft/` (same as upstream), upstream git blob id, SHA-256, size in bytes,
+license text (see below). The table is machine-read by `scripts/verify-vendored.py`.
+
+<!-- vendored-files:begin -->
+| File | Git blob id | SHA-256 | Bytes | License text |
+| :--- | :--- | :--- | ---: | :--- |
+| `include/pffft/pffft.h` | `f9d72579e0f38d89a9d0a17eec1c3129ab78594f` | `0935379f8b7904b1140050b2c6196c1b86dc08b11fc67da8773df965678469fb` | 13307 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `LICENSE.txt` | `1ee09cd56c1767a1ca1f81df90b4e62d9d33bab1` | `6c99fce38c991ff104307ecebe20ff014b5e1f5d9e3426da292da8417c7a78cd` | 1686 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/pffft.c` | `52320c6d732e7658a403d01955dfc4de9f63625b` | `342c3d411ed6236db1d787cf3347ee8e8c8315bed3ad2a05a732f3bad667956b` | 5668 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/pffft_common.c` | `955889f7ea507006f0e68f4292fbb00e2f10e15f` | `3e89b8c5d345227f5e8f3a35ba04c6713b119687c752834784cdf48823ed0467` | 1808 | none upstream (covered by `LICENSE.txt`) |
+| `src/pffft_priv_impl.h` | `d695f80f39bad09097e70df6f87c7cce011c9395` | `8d9ab3fccc169e1c25fa8effe59b4cf383317fcf0c36c49847d9117e0dca331f` | 92021 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/simd/pf_altivec_float.h` | `d0e37b08eec947a20d2d71af5e38d29a4b22ce59` | `dc42daac1418a8a265655b6edf74e218a41dfa3fe425d6b300ebb39ba918eb25` | 3929 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/simd/pf_float.h` | `a7bab51e233174a58d174f3b1117f7dbf181472a` | `23af7d983f35c7ac9fa8c58f0bb20994f78c827da8d1780fe1afad74d5ff92f9` | 3064 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/simd/pf_fma_x86.h` | `fac388d8f94f66ea22d38c7c09d16fc38319b6e9` | `3356625968c71b6ec71dcef8b15e6cca17794f3ccef84671c1c210224ecddcbe` | 3842 | `LicenseRef-pffft-simd-fma-x86` |
+| `src/simd/pf_helium_float.h` | `67542945e5959cb678e702554f05d5c99ab130c6` | `b577a8ef42ace740023e45522b40e9995384dbe56964343b5ae4dbf35cc1979f` | 5014 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/simd/pf_neon_float.h` | `d1b56ca8307f0cfa9321d178859d185ae762290e` | `85a7c5ffda1e8870556f2e1107041521440c0d499ddbd6e4cecaf9498474284c` | 5909 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/simd/pf_rvv_float.h` | `67ee86d3c936d2bb6a366981fcf87477c9ef01e1` | `c1e2282c5331f9c53beaf5db088b45e34dbf27374d0b423c133bf69948e7fa6b` | 5396 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/simd/pf_scalar_float.h` | `fb4719c8eea3bf85729f5d99c0959f35f490bcd5` | `70a7480163508ab457909c65a8398d889846cc24df6f5169d617a12106bd237d` | 4754 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/simd/pf_sse1_float.h` | `b8bc821465757626868738218f28ff8bac2de1e3` | `19e728e2bcae40d9b8aae748d481306c4f595f49650ec4e3d4bb7589a9bacf4c` | 3376 | `LicenseRef-pffft-FFTPACK-UCAR` |
+| `src/simd/pf_wasm_float.h` | `101cfc01b6dc28e4d7f72e5ed8e8697f75c96f9a` | `674b554458a5f4464ac31bac7f72c54abf869d68e1b32025ea15aa547b57236c` | 4069 | `LicenseRef-pffft-FFTPACK-UCAR` |
+<!-- vendored-files:end -->
+
+Total: 153,843 bytes, 14 files.
+
+### Left out, and why
+
+| Upstream | Reason |
+| :--- | :--- |
+| `src/fmv.h`, `PF_TARGET_CLONES` | used only by the C++ files (`pf_mixer.cpp`, `pf_cic.cpp`, `pf_carrier.cpp`); the `f32` FFT has no run-time dispatch |
+| `include/pffft/pffft_double.h`, `src/pffft_double.c`, `src/simd/pf_*_double.h` | double precision; not used (this is also where the 32-byte AVX alignment lives) |
+| `src/fftpack.c`, `src/fftpack.h`, `src/sse2neon.h` | not referenced by the `f32` core |
+| `pffastconv.*`, `pf_mixer.*`, `pf_cic.*`, `pf_carrier.*`, `pffft.hpp`, `*.cpp` | fast convolution and DSP helpers, C++ wrappers: the partitioned convolution here uses `pffft_zconvolve_accumulate` |
+| tests, benchmarks, examples, CMake files | not needed to build the library |
+| submodules `greenffts`, `kissfft`, `ooura`, `pocketfft` | benchmark comparisons; their licenses are not reviewed here |
+
+## Licensing
+
+All vendored code is permissively licensed, with no copyleft: compatible with distributing it next to
+MPL-2.0 files. MPL-2.0 is file-level: the vendored files stay under their own terms and are never relicensed;
+nothing under `crates/*` other than `vendor/` is third-party. **This is a record of facts, not legal advice**
+(same status as `docs/LICENSING.md`); the maintainers decide, and SM-ENG-005 asks for rights-holder review.
+
+- **The text is not the SPDX `BSD-3-Clause` text.** The upstream `LICENSE.txt` is the UCAR/NCAR FFTPACK
+  license (with the copyrights of Dario Mambro, Hayati Ayguen and Julien Pommier). It has the same three
+  conditions as BSD-3-Clause (keep the notice in source, reproduce it in binary documentation, no endorsement
+  by NCAR/UCAR) but different wording, so it has its own identifier,
+  `LicenseRef-pffft-FFTPACK-UCAR` ([`LICENSES/`](../LICENSES/LicenseRef-pffft-FFTPACK-UCAR.txt), verbatim).
+- `src/simd/pf_fma_x86.h` carries a second text (`LicenseRef-pffft-simd-fma-x86`): BSD-3-Clause wording with
+  "PFFFT" in place of the NCAR names in the endorsement clause.
+- `src/pffft_common.c` has **no license header upstream**; it is covered by the upstream `LICENSE.txt` (same
+  project, same authors) and annotated as such in `REUSE.toml`.
+- Per-file copyright holders as written in the files: `LICENSE.txt`: UCAR 2004, Julien Pommier 2013,
+  Hayati Ayguen 2019, Dario Mambro 2020; `pffft.h`: Pommier 2013 (+ UCAR quoted); `pffft.c`: Pommier 2013,
+  Ayguen 2020 (+ UCAR); `pffft_priv_impl.h`: Pommier 2013, Ayguen 2020, Mambro 2020 (+ UCAR);
+  `pf_altivec_float.h`, `pf_float.h`, `pf_neon_float.h`, `pf_sse1_float.h`: Pommier 2013;
+  `pf_scalar_float.h`: Pommier 2013, Ayguen 2020; `pf_wasm_float.h`: Pommier 2013, Marton Danoczy 2026;
+  `pf_helium_float.h`: Márton Danóczy 2026; `pf_rvv_float.h`: Michael Neuling 2026;
+  `pf_fma_x86.h`: Pommier 2013, hayguen@web.de 2024; `pffft_common.c`: none stated.
+- Obligations when **distributing a binary** that contains the native backend: reproduce the notices of
+  [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md). Distributing only `rtconv-simd` (no `crates/`) carries
+  none of them.
+- Excluded by the work order and by policy: GPL/LGPL code (FFTW, VOLK) and ML runtimes.
+
+## Audit findings that the safe wrapper relies on
+
+Read from the vendored `v1.3.2` source; each claim is reproducible with the command shown.
+
+| Finding | Evidence | Where it is used |
+| :--- | :--- | :--- |
+| No file-scope mutable state | `git grep -nE '^\s*(static\|extern)\s+[^()]*(=\|;)\s*$'` over `pffft_priv_impl.h`, `pffft_common.c`, `pffft.c`, excluding `const`/`inline`, prints nothing | `Send`/`Sync` of `Setup` |
+| A setup is written only by `pffft_new_setup` | every `s->field = ...` is in that function; transform and convolve functions take `const SETUP_STRUCT *` and contain no cast that drops `const` | same |
+| Upstream states the setup is shareable | `pffft.h`: "can be shared by many threads as it contains only read-only data" | same |
+| Allocation only in setup | `malloc`/`free` at `pffft_new_setup`/`pffft_destroy_setup`, `Valigned_malloc`; the only other allocation is `VLA_ARRAY_ON_STACK` when `work == NULL` | the wrapper never passes `NULL`, see below |
+| `work == NULL` uses the stack | `FUNC_TRANSFORM_INTERNAL`: `stack_allocate = (scratch == 0 ? Ncvec*2 : 1)` | `Setup::transform` takes a mandatory aligned `work`; `RealFft` owns its own |
+| `assert(VALIGNED(...))` is real | `FUNC_TRANSFORM_INTERNAL` asserts `finput` and `foutput`; `zreorder` and the spectral products assert theirs; **`scratch` is not asserted** | validation of all buffers in safe Rust; negative tests |
+| `f32` alignment is 16 bytes | `VALIGNED`: `& 0xF` for SSE, RVV and the 4-lane scalar fallback; `& 0x3` for NEON, WASM, Helium | `REQUIRED_ALIGN_BYTES = 16` |
+| ISA is chosen at compile time | `pf_sse1_float.h` / `pf_fma_x86.h` select on `__x86_64__`/`_M_X64`; FMA only with `__FMA__` or MSVC `/arch:AVX2`; `fmv.h` is C++-only | `build.rs` passes no ISA flag; baseline of the target |
+| Layout and scale | `pffft.h`: ordered real = `N/2` interleaved complex, DC in `re[0]`, Nyquist in `im[0]`; transforms are not normalized | `Layout`, `Direction::Backward` docs, `1/N` |
+| `zconvolve_accumulate` multiplies DC and Nyquist as real values | `FUNC_ZCONVOLVE_ACCUMULATE`: `abr0 + ar0*br0*scaling`, `abi0 + ai0*bi0*scaling` | differential test against the `f64` reference |
+| Valid real sizes | `pffft_is_valid_size`: `N = 32 * 2^a * 3^b * 5^c` for the 4-lane code | `Setup::new_real` |
+
+## Build adaptations (outside the vendored files)
+
+`crates/rtconv-kernels-native-sys/build.rs` compiles nothing unless the crate's `pffft` feature is on (it is,
+through `rtconv-kernels-native/native-kernels`), so `cargo build/test --workspace` needs no C compiler. When on,
+it compiles `pffft.c` and `pffft_common.c` with:
+`PFFFT_STATIC_DEFINE` (pffft.h's own switch for a static library; without it MSVC rejects the definitions),
+`NDEBUG` unless the profile is debug or feature `c-asserts` is on, `-ffp-contract=off` or `/fp:precise`, no ISA
+flag, warnings off for third-party code. It fails if `CFLAGS` or anything else adds `-ffast-math`, `-Ofast`,
+`/fp:fast` and the like.
+
+## Updating the pin
+
+1. Clone upstream, check out the new tag, read its diff against the pinned one (for `src/` and `include/`).
+2. Copy the same 14 paths with `git cat-file blob <tag>:<path>`; add or drop files only with a reason.
+3. Regenerate the table above (path, blob id, SHA-256, size), update the pin, license groups and holders.
+4. `python3 scripts/verify-vendored.py`, `scripts/regen-bindings.sh --check`, then the native tests and benchmarks.

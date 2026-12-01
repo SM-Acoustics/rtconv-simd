@@ -3,3 +3,8 @@
 *.toml text eol=lf
 *.md text eol=lf
 *.yml text eol=lf
+
+# Vendored third-party code is kept byte for byte (no line-ending or other conversion); the
+# provenance check (scripts/verify-vendored.py, docs/PROVENANCE.md) compares the bytes with upstream.
+crates/rtconv-kernels-native-sys/vendor/** -text
+LICENSES/LicenseRef-pffft-*.txt -text
