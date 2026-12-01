@@ -16,6 +16,15 @@
 //! `build.rs` appends `-mno-fma` on x86 for gcc and clang. `cc` puts builder flags after its own
 //! defaults, so this overrides what it inherits from `RUSTFLAGS` (`-C target-feature=+fma`).
 //! Flags from `CFLAGS` come last and could undo it, so they are checked here.
+//!
+//! ## Limits
+//! The rule reads the argument list that `cc` builds, so it protects against an accidental
+//! configuration, not a deliberate one. It does not see response files (`CFLAGS=@file`,
+//! `_CL_=@file`), flags inside the compiler variable (`CC="gcc -ffast-math"`), compiler pass-through
+//! (`-Xclang -target-feature -Xclang +fma`, `CCC_OVERRIDE_OPTIONS`, clang-cl's `/clang:`), or flags
+//! it does not list (`-mfpmath=387`, `-fno-honor-nans`). Nothing checks the effect: compiling a
+//! probe file with the same flags and refusing `__FMA__` or `__FAST_MATH__` would. See
+//! docs/NATIVE_KERNELS.md, "Limits of that rule".
 
 /// Flags that always change IEEE 754 results (compared in lower case, whole argument).
 const NUMERICS_FLAGS: [&str; 9] = [

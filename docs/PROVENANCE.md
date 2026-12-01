@@ -137,7 +137,9 @@ contraction (`-ffp-contract` other than `off`, `/fp:contract`, `-ffp-model`) and
 again. Why FMA: with `__FMA__` defined (or `/arch:AVX2` in `cl`) pffft switches to explicit `_mm_fmadd_ps`
 intrinsics, which `-ffp-contract=off` does not stop; `cc` also maps `RUSTFLAGS=-C target-feature=+fma` to `-mfma`,
 which `-mno-fma` overrides. `-C target-cpu` is not mapped. The rule is unit-tested without a C compiler
-(`crates/rtconv-kernels-native-sys/tests/build_flags.rs`).
+(`crates/rtconv-kernels-native-sys/tests/build_flags.rs`). It protects against an accidental configuration only:
+response files, flags inside `CC`, `-Xclang`, `CCC_OVERRIDE_OPTIONS` and unlisted flags get through (see
+[`NATIVE_KERNELS.md`](NATIVE_KERNELS.md), "Limits of that rule").
 
 ## Updating the pin
 
@@ -150,8 +152,10 @@ which `-mno-fma` overrides. `-C target-cpu` is not mapped. The rule is unit-test
 
 State: 2026-12-01, branch `feat/native-kernels-pffft` on top of `main` `e679f1d`. The table was run locally on the
 tree that fixes the findings of the independent review (F1 to F4, see below); it was first run on `dd88569`. Hosted
-CI of the pull request passed on `dd88569` (`reuse lint` included, without compiling the native crates) and on
-`79afff5`, which added the `native` job of `.github/workflows/ci.yml`.
+CI of the pull request passed (all 16 checks) on `dd88569` (`reuse lint` included, without compiling the native
+crates), on `79afff5`, which added the `native` job of `.github/workflows/ci.yml`, and on `13c5cf2`, which fixed F1
+to F4. Two independent reviews by a separate AI session ended in CONDITIONAL_PASS (on `dd88569` and on `13c5cf2`);
+what they left open is listed in the pull request, and is not a human review.
 Behaviour of the backend: [`NATIVE_KERNELS.md`](NATIVE_KERNELS.md).
 
 Environments: **Windows 11**, `x86_64-pc-windows-msvc`, rustc 1.100.1, MSVC `cl` 14.44 (Build Tools 2022);
@@ -186,7 +190,7 @@ wider path.
 | F2: each of the 5 `check` calls of `Setup::reorder` and `Setup::zconvolve_accumulate` removed in turn (temporary mutation, file restored byte for byte) | 5 of 5 caught by `reorder_and_the_spectral_product_check_every_buffer_on_its_own` (1 by a failed assertion, 4 by the test process dying, not examined further: the debug build keeps pffft's alignment asserts) |
 | `hardware/*` crates | each still resolves its manifest (`cargo metadata`) outside the workspace |
 | `unsafe` | 0 in `rtconv-simd/src` (`forbid(unsafe_code)` unchanged); 11 sites in the wrapper sources, each with `SAFETY:`; in the benchmark, one raw call to measure the FFI boundary; in tests: the allocator hook of `no_c_alloc.rs`, the deliberate misaligned call of `negative.rs` and the pre-existing `tests/no_alloc_rt.rs` |
-| `scripts/agentic_guard.py` classifier over the added lines (10,444, uncommitted tree) | 0 errors; 10 review flags (`Ok(())` ending the checked calls of `setup.rs` and `fft_backend.rs`, not stubs) |
+| `scripts/agentic_guard.py --base main` (the classifier CI runs, over the added lines of `main...HEAD`) | 0 errors; 10 review flags (`Ok(())` ending the checked calls of `setup.rs` and `fft_backend.rs`, not stubs) |
 
 Measured error of the native transforms against an `f64` reference, next to the two Rust backends
 (`cargo test -p rtconv-kernels-native --features native-kernels --test differential -- --nocapture`):
