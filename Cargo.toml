@@ -27,6 +27,21 @@ exclude = [
     "AGENTS.md",
 ]
 
+# `crates/` holds the optional native (C) backend; see docs/PROVENANCE.md. `rtconv-simd` stays the
+# only default member, so a plain `cargo build` / `cargo test` here never needs a C compiler. The
+# `hardware/*` crates depend on this one by path and keep their own lockfiles: they must stay out
+# of the workspace, and `exclude` takes explicit paths (a glob is not honoured).
+[workspace]
+members = [
+    "crates/rtconv-kernels-native-sys",
+    "crates/rtconv-kernels-native",
+]
+exclude = [
+    "hardware/esp32c6",
+    "hardware/esp32c6-embassy",
+    "hardware/esp32p4-idf",
+]
+
 [package.metadata.docs.rs]
 all-features = true
 

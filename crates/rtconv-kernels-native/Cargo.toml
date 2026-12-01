@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "rtconv-kernels-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/SM-Acoustics/rtconv-simd"
+description = "Safe Rust wrapper over the optional native (C) DSP kernels of rtconv-simd. Off by default: enable `native-kernels` to compile pffft."
+publish = false
+
+[features]
+default = []
+# Compiles the vendored pffft and enables everything in this crate. Needs a C compiler (not libclang).
+# Off, the crate only selects between the Rust backends and `forbid(unsafe_code)` applies.
+native-kernels = ["dep:rtconv-kernels-native-sys", "rtconv-kernels-native-sys/pffft"]
+# Keeps pffft's `assert()` calls active in release builds (they always are in debug builds).
+c-asserts = ["rtconv-kernels-native-sys?/c-asserts"]
+
+[dependencies]
+# Pure Rust: the `FftBackend` contract and the Rust backends to choose from. `std` for run-time
+# CPU detection.
+rtconv-simd = { path = "../..", default-features = false, features = ["std"] }
+rtconv-kernels-native-sys = { path = "../rtconv-kernels-native-sys", optional = true }
+
+[dev-dependencies]
+# The end-to-end tests also run the non-uniform engine.
+rtconv-simd = { path = "../..", default-features = false, features = ["std", "nonuniform"] }
+
+# Replaces the C allocator in its own process, so it cannot share the test harness.
+[[test]]
+name = "no_c_alloc"
+harness = false
+required-features = ["native-kernels"]
+
+[[bench]]
+name = "native_bench"
+harness = false
+required-features = ["native-kernels"]
