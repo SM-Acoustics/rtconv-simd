@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "rtconv-kernels-native-sys"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+# Our files are MPL-2.0; `vendor/pffft` keeps its own license (see THIRD-PARTY-NOTICES.md).
+license = "MPL-2.0"
+repository = "https://github.com/SM-Acoustics/rtconv-simd"
+description = "Raw FFI to a vendored, pinned subset of marton78/pffft v1.3.2 (single-precision FFT). Internal to the rtconv-simd workspace: use rtconv-kernels-native."
+publish = false
+links = "pffft"
+build = "build.rs"
+
+[features]
+default = []
+# Compiles the vendored pffft and exposes its bindings. Off, this crate is empty and needs no C
+# compiler, which keeps `cargo build/test --workspace` free of C: workspace commands build every
+# member, features or not. `rtconv-kernels-native/native-kernels` turns it on.
+pffft = []
+# Keep pffft's `assert()` calls (buffer alignment) active in release builds too. They are always
+# active in debug builds; the sanitizer runs use this feature.
+c-asserts = ["pffft"]
+
+[build-dependencies]
+cc = "1"
