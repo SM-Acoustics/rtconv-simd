@@ -144,7 +144,10 @@ flag, warnings off for third-party code. It fails if `CFLAGS` or anything else a
 ## Verification record
 
 State: 2026-12-01, working tree of branch `feat/native-kernels-pffft` on top of `main` `e679f1d`
-(uncommitted), the whole table re-run after the benchmark phase. Nothing here was run on hosted CI. Behaviour of the backend: [`NATIVE_KERNELS.md`](NATIVE_KERNELS.md).
+(uncommitted), the whole table re-run after the benchmark phase. The table was run locally. Hosted CI of the
+pull request (head `dd88569`) passed, `reuse lint` included, without compiling the native crates; the `native` job
+of `.github/workflows/ci.yml` was added after that and reports on the pull request.
+Behaviour of the backend: [`NATIVE_KERNELS.md`](NATIVE_KERNELS.md).
 
 Environments: **Windows 11**, `x86_64-pc-windows-msvc`, rustc 1.100.1, MSVC `cl` 14.44 (Build Tools 2022);
 **WSL2 Ubuntu 24.04**, `x86_64`, gcc 13.3, clang 18.1.3, rustc 1.99.1 (stable), 1.89.0 (MSRV), 1.101.0-nightly
@@ -181,8 +184,7 @@ Measured error of the native transforms against an `f64` reference, next to the 
 native SNR 132.8 dB or better over 110 cases, at worst 3.3 dB below the scalar Rust backend and up to 4.6 dB above
 it; the tests assert 120 dB and 6 dB.
 
-**Not verified**: hosted CI; `reuse lint` (tool not installed, so the `REUSE.toml` annotations are written to the
-specification but unchecked); any target other than `x86_64` Windows MSVC and Linux (AArch64/NEON, ARMv7, Helium,
+**Not verified**: any target other than `x86_64` Windows MSVC and Linux (AArch64/NEON, ARMv7, Helium,
 RVV, WASM, AltiVec, i686, macOS: the vendored headers support them, this repository has not built or run them);
 MSVC AddressSanitizer, Rust-side UBSan, ThreadSanitizer, Miri; the abort test on Windows (Unix-only: the CRT's
 `abort` may open a dialog); the allocation proof outside Linux/glibc, and for the non-uniform tail-spreading and
