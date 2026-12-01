@@ -34,3 +34,8 @@ rtconv-simd = { path = "../..", default-features = false, features = ["std", "no
 name = "no_c_alloc"
 harness = false
 required-features = ["native-kernels"]
+
+[[bench]]
+name = "native_bench"
+harness = false
+required-features = ["native-kernels"]

@@ -140,3 +140,51 @@ flag, warnings off for third-party code. It fails if `CFLAGS` or anything else a
 2. Copy the same 14 paths with `git cat-file blob <tag>:<path>`; add or drop files only with a reason.
 3. Regenerate the table above (path, blob id, SHA-256, size), update the pin, license groups and holders.
 4. `python3 scripts/verify-vendored.py`, `scripts/regen-bindings.sh --check`, then the native tests and benchmarks.
+
+## Verification record
+
+State: 2026-12-01, working tree of branch `feat/native-kernels-pffft` on top of `main` `e679f1d`
+(uncommitted), the whole table re-run after the benchmark phase. Nothing here was run on hosted CI. Behaviour of the backend: [`NATIVE_KERNELS.md`](NATIVE_KERNELS.md).
+
+Environments: **Windows 11**, `x86_64-pc-windows-msvc`, rustc 1.100.1, MSVC `cl` 14.44 (Build Tools 2022);
+**WSL2 Ubuntu 24.04**, `x86_64`, gcc 13.3, clang 18.1.3, rustc 1.99.1 (stable), 1.89.0 (MSRV), 1.101.0-nightly
+(2026-10-23). Both hosts compile and run pffft's `SSE1` path (4 lanes; `simd_arch()` reports it): the CPU
+also has AVX2 and FMA, but the C library is built for the baseline of the target and pffft's `f32` code has no
+wider path.
+
+| Check | Result |
+| :--- | :--- |
+| `python scripts/verify-vendored.py` | 14 files byte-identical to the table |
+| `scripts/regen-bindings.sh --check` (bindgen-cli 0.73.2, clang 18.1.3) | `bindings.rs` up to date |
+| Default workspace build with **no usable C compiler** (`CC` pointing nowhere), wrapper depending on `rtconv-simd` | 202 tests pass; with `--features native-kernels` it fails with `ToolNotFound` (the gate works) |
+| `cargo test` in the root, as in the Phase 0 baseline | 189 passed, 0 failed, same as before the change; no native crate built |
+| `cargo test --workspace` (Windows MSVC) | 202 passed, 0 failed, no C compiled |
+| `cargo test --workspace --features native-kernels` | Windows MSVC: 230 passed, 0 failed. Linux gcc 13.3: 232 passed, 0 failed (two more: the Unix-only abort test) |
+| Wrapper tests, MSVC release profile (`NDEBUG`, C asserts off) | 41 passed |
+| Wrapper tests, Linux gcc 13.3 and clang 18.1.3 | pass, including `raw_misaligned_call_dies_on_the_c_assert` (the child dies of SIGABRT on `VALIGNED`) |
+| AddressSanitizer + LeakSanitizer, C and Rust (nightly `-Zsanitizer=address`, C by clang) | 43 tests pass, no report; the C library has 32 `__asan_` references (control build: 0). `no_c_alloc` is skipped there (`NOT_TESTED`: the sanitizer owns the allocator) |
+| UBSan in trap mode, clang 18 (`-fsanitize=undefined -fsanitize-trap=undefined`) | 43 tests and `no_c_alloc` pass, no trap; 5,400 `ud1` traps in the library (control: 0) |
+| UBSan in trap mode, gcc 13 (`-fsanitize-undefined-trap-on-error`) | 43 tests and `no_c_alloc` pass, no trap; 3,832 `ud2` traps in the library (control: 0) |
+| MSRV 1.89.0 | `cargo check --workspace` with `native-kernels` passes; wrapper tests pass with it (43, and `no_c_alloc`) and without it |
+| `cargo clippy -D warnings` (Linux): workspace, all targets (benchmark included), with and without `native-kernels`, and the two commands of `ci.yml` unchanged; `cargo doc -D warnings` of the wrapper both ways | clean |
+| `cargo fmt --all -- --check` | clean |
+| `cargo check --lib --no-default-features` (host) and `cargo build --release --lib` for `thumbv6m-none-eabi`, `riscv32imac-unknown-none-elf`, `riscv32imafc-unknown-none-elf`, `aarch64-unknown-none`, with and without default features | all pass |
+| Allocations while processing (`tests/no_c_alloc.rs`, Linux glibc, C `malloc` and Rust) | 0 allocations and 0 frees for every engine x scalar / Rust SIMD / native, filter exchange, reset and raw calls; the counters were first shown to see pffft's own setup |
+| Sensitivity (temporary mutations, files restored byte for byte) | inverse left unscaled: contract test and all 5 end-to-end engine tests fail; a C-only `malloc` added to the native forward transform: `no_c_alloc` fails (66 allocations); `supports_staged_fft` not forwarded by `AnyFft`: its test fails |
+| End to end (`tests/convolution_e2e.rs`) | 11 scenarios x 4 choices: 132.0 dB SNR or better; native at most 0.2 dB below scalar |
+| `hardware/*` crates | each still resolves its manifest (`cargo metadata`) outside the workspace |
+| `unsafe` | 0 in `rtconv-simd/src` (`forbid(unsafe_code)` unchanged); 11 sites in the wrapper sources, each with `SAFETY:`; in the benchmark, one raw call to measure the FFI boundary; in tests: the allocator hook of `no_c_alloc.rs`, the deliberate misaligned call of `negative.rs` and the pre-existing `tests/no_alloc_rt.rs` |
+| `scripts/agentic_guard.py` classifier over the added lines (10,444, uncommitted tree) | 0 errors; 10 review flags (`Ok(())` ending the checked calls of `setup.rs` and `fft_backend.rs`, not stubs) |
+
+Measured error of the native transforms against an `f64` reference, next to the two Rust backends
+(`cargo test -p rtconv-kernels-native --features native-kernels --test differential -- --nocapture`):
+native SNR 132.8 dB or better over 110 cases, at worst 3.3 dB below the scalar Rust backend and up to 4.6 dB above
+it; the tests assert 120 dB and 6 dB.
+
+**Not verified**: hosted CI; `reuse lint` (tool not installed, so the `REUSE.toml` annotations are written to the
+specification but unchecked); any target other than `x86_64` Windows MSVC and Linux (AArch64/NEON, ARMv7, Helium,
+RVV, WASM, AltiVec, i686, macOS: the vendored headers support them, this repository has not built or run them);
+MSVC AddressSanitizer, Rust-side UBSan, ThreadSanitizer, Miri; the abort test on Windows (Unix-only: the CRT's
+`abort` may open a dialog); the allocation proof outside Linux/glibc, and for the non-uniform tail-spreading and
+hybrid modes beyond the configurations listed in the test; callback timing inside a real audio host. Performance:
+[`NATIVE_KERNELS.md`](NATIVE_KERNELS.md#benchmarks) (one CPU).
