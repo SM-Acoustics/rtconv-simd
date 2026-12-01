@@ -106,6 +106,8 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets --features native-kernels -- -D warnings
           cargo doc --no-deps -p rtconv-kernels-native --features native-kernels
+      - name: Rule that refuses C compiler flags (no C compiler needed)
+        run: cargo test -p rtconv-kernels-native-sys
       - run: cargo test -p rtconv-kernels-native --features native-kernels
       - run: cargo test --release -p rtconv-kernels-native --features native-kernels
       # The test passes with NOT_TESTED where it cannot interpose the allocator: require PASS here.

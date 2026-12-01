@@ -309,7 +309,16 @@ allocator) and `benches/native_bench.rs` (one raw call, to measure the boundary)
   never needed (bindings are committed; regenerate and check with `scripts/regen-bindings.sh`).
 - No ISA flag is passed: pffft is built for the target's baseline (x86-64: SSE, reported as `SSE1`), never for
   the host, and has no run-time dispatch. A wider ISA needs its own translation unit and its own gate.
-- IEEE 754: `-ffp-contract=off` or `/fp:precise`; the build fails on any fast-math flag, `CFLAGS` included.
+  `RUSTFLAGS=-C target-cpu=native` does not reach the C compiler, but `-C target-feature` does (the `cc` crate
+  maps it to `-m` flags): `+avx2` only re-encodes the same SSE1 code, and `simd_arch()` keeps reporting `SSE1`.
+- FMA is kept off, because it changes the numbers: with `__FMA__` defined (`-mfma`, `-march=haswell`, or `cl`'s
+  `/arch:AVX2`) pffft uses explicit fused multiply-add intrinsics, which `-ffp-contract=off` does not stop. On x86
+  gcc and clang the build adds `-mno-fma`, which overrides `+fma` inherited from `RUSTFLAGS`; flags that turn FMA
+  on after it (`CFLAGS=-mfma`, `-mavx512f`) fail the build, and so does any FMA-enabling flag for `cl`.
+- IEEE 754: `-ffp-contract=off` or `/fp:precise`. The build checks the final argument list, `CFLAGS` and `cl`'s
+  `CL` and `_CL_` included, and fails on fast-math flags (`-ffast-math`, `-Ofast`, `-fassociative-math`,
+  `-freciprocal-math`, `/fp:fast`, ...), on `-ffp-contract` other than `off`, `/fp:contract` and `-ffp-model`.
+  The rule is `build_flags.rs`, unit-tested without a C compiler.
 - Targets without an operating system (`target_os = "none"`) are refused: pffft needs `malloc` and `libm`.
 
 ## Plugging in another native backend (for example `esp-dsp` or `CMSIS-DSP`)

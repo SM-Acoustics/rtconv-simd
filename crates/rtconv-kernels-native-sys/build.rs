@@ -7,11 +7,17 @@
 //! - **Instruction set.** pffft's `f32` code picks SSE / NEON / ... only from the compiler's
 //!   predefined macros; it has no run-time dispatch (`fmv.h` belongs to the C++ files, which are
 //!   not vendored). No ISA flag is passed here, so the library is built for the baseline of the
-//!   *target* (x86-64: SSE, AArch64: NEON), never for the host: `-C target-cpu=native` in
-//!   `RUSTFLAGS` does not reach the C compiler, and the library cannot execute an instruction the
-//!   target lacks. A faster ISA needs its own, separately gated translation unit.
-//! - **Floating point.** IEEE 754 semantics: contraction into FMA is off (`-ffp-contract=off`,
-//!   `/fp:precise`) and the build fails when any flag, `CFLAGS` included, asks for fast-math.
+//!   *target* (x86-64: SSE, AArch64: NEON), never for the host: `-C target-cpu` in `RUSTFLAGS`
+//!   does not reach the C compiler. `-C target-feature` does: `cc` maps it to `-m` flags, so a
+//!   global `+avx2` widens the encoding of the same SSE1 code path. A faster ISA needs its own,
+//!   separately gated translation unit.
+//! - **Floating point.** IEEE 754 semantics, checked by `build_flags.rs` on the final argument list
+//!   (`CFLAGS` and the `CL`/`_CL_` variables of `cl` included): fast-math flags and any effective
+//!   contraction (`-ffp-contract` other than `off`, `/fp:contract`, `-ffp-model`) fail the build.
+//!   On x86, gcc and clang get `-mno-fma`, because with `__FMA__` defined pffft switches to explicit
+//!   `_mm_fmadd_ps` intrinsics, which no contraction flag disables; it overrides `+fma` inherited
+//!   from `RUSTFLAGS`, and flags that turn FMA on again after it (`CFLAGS=-mfma`) fail the build.
+//!   `cl` and `clang-cl` have no such flag, so any FMA-enabling flag fails there.
 //! - **Asserts.** pffft checks buffer alignment with `assert`. They stay active in debug builds
 //!   and with the `c-asserts` feature, and are compiled out (`NDEBUG`) otherwise. The safe wrapper
 //!   validates alignment first either way, so no assert is reachable through it.
@@ -22,17 +28,12 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-/// Substrings (lower case) of compiler flags that change IEEE 754 results.
-const FORBIDDEN_FLAGS: [&str; 5] = [
-    "fast-math",
-    "ofast",
-    "/fp:fast",
-    "unsafe-math",
-    "finite-math-only",
-];
+#[path = "build_flags.rs"]
+mod build_flags;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build_flags.rs");
     println!("cargo:rerun-if-changed=vendor/pffft");
 
     // Without the `pffft` feature nothing is compiled: a `--workspace` build must not need a C
@@ -70,28 +71,50 @@ fn main() {
         build.define("NDEBUG", None);
     }
 
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let x86 = matches!(target_arch.as_str(), "x86" | "x86_64");
     let tool = build.get_compiler();
-    let compiler_family = if tool.is_like_msvc() {
+    let msvc_like = tool.is_like_msvc();
+    let compiler_family = if msvc_like {
         build.flag("/fp:precise");
         "msvc"
     } else {
         build.flag_if_supported("-ffp-contract=off");
-        if tool.is_like_clang() {
-            "clang"
-        } else if tool.is_like_gnu() {
-            "gnu"
+        if tool.is_like_clang() || tool.is_like_gnu() {
+            if x86 {
+                build.flag("-mno-fma");
+            }
+            if tool.is_like_clang() { "clang" } else { "gnu" }
         } else {
             "other"
         }
     };
 
-    for arg in build.get_compiler().args() {
-        let arg = arg.to_string_lossy().to_ascii_lowercase();
-        assert!(
-            !FORBIDDEN_FLAGS.iter().any(|bad| arg.contains(bad)),
-            "refusing C flag {arg:?}: the native backend must keep IEEE 754 semantics"
-        );
+    // The final list: defaults (with what `cc` inherits from RUSTFLAGS), this script's flags, then
+    // CFLAGS. `cl` also reads `CL` and `_CL_` itself, where `cc` cannot see them.
+    let args: Vec<String> = build
+        .get_compiler()
+        .args()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let mut problems = build_flags::violations(&args, msvc_like, x86);
+    if msvc_like {
+        for variable in ["CL", "_CL_"] {
+            println!("cargo:rerun-if-env-changed={variable}");
+            if let Ok(value) = env::var(variable) {
+                for problem in build_flags::msvc_env_violations(&value) {
+                    problems.push(format!("{variable}: {problem}"));
+                }
+            }
+        }
     }
+    assert!(
+        problems.is_empty(),
+        "refusing the C compiler flags: the native backend keeps IEEE 754 single precision and \
+         the SSE1 code path (see build_flags.rs).\n  {}",
+        problems.join("\n  ")
+    );
 
     build.compile("pffft_rtconv");
     if target_family.contains("unix") {

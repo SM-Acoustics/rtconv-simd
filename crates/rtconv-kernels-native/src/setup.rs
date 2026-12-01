@@ -70,7 +70,7 @@ pub struct Setup {
 // SAFETY: a `PFFFT_Setup` is written only by `pffft_new_setup`; afterwards every pffft function
 // takes it as `const PFFFT_Setup *` and writes nothing through it. Checked in the vendored v1.3.2
 // (the only stores to the setup are in `pffft_new_setup`; there is no file-scope mutable state;
-// `docs/PROVENANCE.md`, "Thread-safety audit") and documented upstream ("this struct can be
+// `docs/PROVENANCE.md`, "Audit findings that the safe wrapper relies on") and documented upstream ("this struct can be
 // shared by many threads as it contains only read-only data", `pffft.h`). `pffft_destroy_setup`
 // runs once, in `Drop`, which has exclusive access. Moving the owner to another thread and
 // sharing `&Setup` are therefore sound.

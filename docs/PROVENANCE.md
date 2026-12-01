@@ -119,7 +119,7 @@ Read from the vendored `v1.3.2` source; each claim is reproducible with the comm
 | `work == NULL` uses the stack | `FUNC_TRANSFORM_INTERNAL`: `stack_allocate = (scratch == 0 ? Ncvec*2 : 1)` | `Setup::transform` takes a mandatory aligned `work`; `RealFft` owns its own |
 | `assert(VALIGNED(...))` is real | `FUNC_TRANSFORM_INTERNAL` asserts `finput` and `foutput`; `zreorder` and the spectral products assert theirs; **`scratch` is not asserted** | validation of all buffers in safe Rust; negative tests |
 | `f32` alignment is 16 bytes | `VALIGNED`: `& 0xF` for SSE, RVV and the 4-lane scalar fallback; `& 0x3` for NEON, WASM, Helium | `REQUIRED_ALIGN_BYTES = 16` |
-| ISA is chosen at compile time | `pf_sse1_float.h` / `pf_fma_x86.h` select on `__x86_64__`/`_M_X64`; FMA only with `__FMA__` or MSVC `/arch:AVX2`; `fmv.h` is C++-only | `build.rs` passes no ISA flag; baseline of the target |
+| ISA is chosen at compile time | `pf_sse1_float.h` / `pf_fma_x86.h` select on `__x86_64__`/`_M_X64`; FMA only with `__FMA__` or MSVC `/arch:AVX2`; `fmv.h` is C++-only | `build.rs` passes no ISA flag (baseline of the target) and `-mno-fma` on x86 gcc/clang; `build_flags.rs` refuses what turns FMA on again |
 | Layout and scale | `pffft.h`: ordered real = `N/2` interleaved complex, DC in `re[0]`, Nyquist in `im[0]`; transforms are not normalized | `Layout`, `Direction::Backward` docs, `1/N` |
 | `zconvolve_accumulate` multiplies DC and Nyquist as real values | `FUNC_ZCONVOLVE_ACCUMULATE`: `abr0 + ar0*br0*scaling`, `abi0 + ai0*bi0*scaling` | differential test against the `f64` reference |
 | Valid real sizes | `pffft_is_valid_size`: `N = 32 * 2^a * 3^b * 5^c` for the 4-lane code | `Setup::new_real` |
@@ -131,8 +131,13 @@ through `rtconv-kernels-native/native-kernels`), so `cargo build/test --workspac
 it compiles `pffft.c` and `pffft_common.c` with:
 `PFFFT_STATIC_DEFINE` (pffft.h's own switch for a static library; without it MSVC rejects the definitions),
 `NDEBUG` unless the profile is debug or feature `c-asserts` is on, `-ffp-contract=off` or `/fp:precise`, no ISA
-flag, warnings off for third-party code. It fails if `CFLAGS` or anything else adds `-ffast-math`, `-Ofast`,
-`/fp:fast` and the like.
+flag (but `-mno-fma` on x86 gcc and clang), warnings off for third-party code. It then checks the final argument
+list (`CFLAGS`, and `CL`/`_CL_` for `cl`, included) with `build_flags.rs` and fails on fast-math flags, on any
+contraction (`-ffp-contract` other than `off`, `/fp:contract`, `-ffp-model`) and on flags that turn FMA on
+again. Why FMA: with `__FMA__` defined (or `/arch:AVX2` in `cl`) pffft switches to explicit `_mm_fmadd_ps`
+intrinsics, which `-ffp-contract=off` does not stop; `cc` also maps `RUSTFLAGS=-C target-feature=+fma` to `-mfma`,
+which `-mno-fma` overrides. `-C target-cpu` is not mapped. The rule is unit-tested without a C compiler
+(`crates/rtconv-kernels-native-sys/tests/build_flags.rs`).
 
 ## Updating the pin
 
@@ -143,10 +148,10 @@ flag, warnings off for third-party code. It fails if `CFLAGS` or anything else a
 
 ## Verification record
 
-State: 2026-12-01, working tree of branch `feat/native-kernels-pffft` on top of `main` `e679f1d`
-(uncommitted), the whole table re-run after the benchmark phase. The table was run locally. Hosted CI of the
-pull request (head `dd88569`) passed, `reuse lint` included, without compiling the native crates; the `native` job
-of `.github/workflows/ci.yml` was added after that and reports on the pull request.
+State: 2026-12-01, branch `feat/native-kernels-pffft` on top of `main` `e679f1d`. The table was run locally on the
+tree that fixes the findings of the independent review (F1 to F4, see below); it was first run on `dd88569`. Hosted
+CI of the pull request passed on `dd88569` (`reuse lint` included, without compiling the native crates) and on
+`79afff5`, which added the `native` job of `.github/workflows/ci.yml`.
 Behaviour of the backend: [`NATIVE_KERNELS.md`](NATIVE_KERNELS.md).
 
 Environments: **Windows 11**, `x86_64-pc-windows-msvc`, rustc 1.100.1, MSVC `cl` 14.44 (Build Tools 2022);
@@ -159,22 +164,26 @@ wider path.
 | :--- | :--- |
 | `python scripts/verify-vendored.py` | 14 files byte-identical to the table |
 | `scripts/regen-bindings.sh --check` (bindgen-cli 0.73.2, clang 18.1.3) | `bindings.rs` up to date |
-| Default workspace build with **no usable C compiler** (`CC` pointing nowhere), wrapper depending on `rtconv-simd` | 202 tests pass; with `--features native-kernels` it fails with `ToolNotFound` (the gate works) |
+| Default workspace build with **no usable C compiler** (`CC` pointing nowhere), wrapper depending on `rtconv-simd` | 211 tests pass (Windows and Linux); with `--features native-kernels` it fails with `ToolNotFound` (the gate works) |
 | `cargo test` in the root, as in the Phase 0 baseline | 189 passed, 0 failed, same as before the change; no native crate built |
-| `cargo test --workspace` (Windows MSVC) | 202 passed, 0 failed, no C compiled |
-| `cargo test --workspace --features native-kernels` | Windows MSVC: 230 passed, 0 failed. Linux gcc 13.3: 232 passed, 0 failed (two more: the Unix-only abort test) |
-| Wrapper tests, MSVC release profile (`NDEBUG`, C asserts off) | 41 passed |
+| `cargo test --workspace` (Windows MSVC) | 211 passed, 0 failed, no C compiled (202 plus 9 flag-rule tests) |
+| `cargo test --workspace --features native-kernels` | Windows MSVC: 240 passed, 0 failed. Linux gcc 13.3: 242 passed, 0 failed (two more: the Unix-only abort test) |
+| Wrapper and `-sys` tests, MSVC release profile (`NDEBUG`, C asserts off) | 51 passed (42 wrapper, 9 flag rule) |
 | Wrapper tests, Linux gcc 13.3 and clang 18.1.3 | pass, including `raw_misaligned_call_dies_on_the_c_assert` (the child dies of SIGABRT on `VALIGNED`) |
-| AddressSanitizer + LeakSanitizer, C and Rust (nightly `-Zsanitizer=address`, C by clang) | 43 tests pass, no report; the C library has 32 `__asan_` references (control build: 0). `no_c_alloc` is skipped there (`NOT_TESTED`: the sanitizer owns the allocator) |
-| UBSan in trap mode, clang 18 (`-fsanitize=undefined -fsanitize-trap=undefined`) | 43 tests and `no_c_alloc` pass, no trap; 5,400 `ud1` traps in the library (control: 0) |
-| UBSan in trap mode, gcc 13 (`-fsanitize-undefined-trap-on-error`) | 43 tests and `no_c_alloc` pass, no trap; 3,832 `ud2` traps in the library (control: 0) |
-| MSRV 1.89.0 | `cargo check --workspace` with `native-kernels` passes; wrapper tests pass with it (43, and `no_c_alloc`) and without it |
+| AddressSanitizer + LeakSanitizer, C and Rust (nightly `-Zsanitizer=address`, C by clang) | 44 tests pass, no report; the C library has 32 `__asan_` references (control build: 0). `no_c_alloc` is skipped there (`NOT_TESTED`: the sanitizer owns the allocator) |
+| UBSan in trap mode, clang 18 (`-fsanitize=undefined -fsanitize-trap=undefined`) | 44 tests and `no_c_alloc` pass, no trap; 5,400 `ud1` traps in the library (control: 0) |
+| UBSan in trap mode, gcc 13 (`-fsanitize-undefined-trap-on-error`) | 44 tests and `no_c_alloc` pass, no trap; 3,832 `ud2` traps in the library (control: 0) |
+| MSRV 1.89.0 | `cargo check --workspace` with `native-kernels` passes; wrapper and `-sys` tests pass with it (53, and `no_c_alloc`); the flag-rule tests alone (9) pass without a C compiler |
 | `cargo clippy -D warnings` (Linux): workspace, all targets (benchmark included), with and without `native-kernels`, and the two commands of `ci.yml` unchanged; `cargo doc -D warnings` of the wrapper both ways | clean |
 | `cargo fmt --all -- --check` | clean |
 | `cargo check --lib --no-default-features` (host) and `cargo build --release --lib` for `thumbv6m-none-eabi`, `riscv32imac-unknown-none-elf`, `riscv32imafc-unknown-none-elf`, `aarch64-unknown-none`, with and without default features | all pass |
 | Allocations while processing (`tests/no_c_alloc.rs`, Linux glibc, C `malloc` and Rust) | 0 allocations and 0 frees for every engine x scalar / Rust SIMD / native, filter exchange, reset and raw calls; the counters were first shown to see pffft's own setup |
 | Sensitivity (temporary mutations, files restored byte for byte) | inverse left unscaled: contract test and all 5 end-to-end engine tests fail; a C-only `malloc` added to the native forward transform: `no_c_alloc` fails (66 allocations); `supports_staged_fft` not forwarded by `AnyFft`: its test fails |
 | End to end (`tests/convolution_e2e.rs`) | 11 scenarios x 4 choices: 132.0 dB SNR or better; native at most 0.2 dB below scalar |
+| F1: C flags the review showed to get through (gcc 13.3 and clang 18, FMA instructions counted with `objdump -d`; control: the previous `build.rs`) | previous script: `RUSTFLAGS=-C target-feature=+avx2,+fma` 193 (gcc) and 196 (clang), `CFLAGS="-mfma -ffp-contract=fast"` 261 and 200, `-fassociative-math` accepted. Now `-mfma -ffp-contract=fast`, `-fassociative-math`, `-freciprocal-math`, `-ffast-math`, `-Ofast`, `-mavx512f` fail the build; `RUSTFLAGS=+avx2,+fma`, `CFLAGS=-march=haswell` and `-mavx2` build with 0 FMA instructions; the baseline is unchanged (0 FMA, 0 `ymm`) |
+| F1 on `cl` (Windows MSVC) | `_CL_=/fp:fast`, `_CL_=/arch:AVX2`, `CL=/arch:AVX2`, `CFLAGS=/arch:AVX2`, `/fp:contract`, `/fp:fast` fail the build; a harmless `_CL_=/W3` builds |
+| F3: directory called `geofast` (standalone copy of the crate) | the previous script refused every build there; the new one builds |
+| F2: each of the 5 `check` calls of `Setup::reorder` and `Setup::zconvolve_accumulate` removed in turn (temporary mutation, file restored byte for byte) | 5 of 5 caught by `reorder_and_the_spectral_product_check_every_buffer_on_its_own` (1 by a failed assertion, 4 by the test process dying, not examined further: the debug build keeps pffft's alignment asserts) |
 | `hardware/*` crates | each still resolves its manifest (`cargo metadata`) outside the workspace |
 | `unsafe` | 0 in `rtconv-simd/src` (`forbid(unsafe_code)` unchanged); 11 sites in the wrapper sources, each with `SAFETY:`; in the benchmark, one raw call to measure the FFI boundary; in tests: the allocator hook of `no_c_alloc.rs`, the deliberate misaligned call of `negative.rs` and the pre-existing `tests/no_alloc_rt.rs` |
 | `scripts/agentic_guard.py` classifier over the added lines (10,444, uncommitted tree) | 0 errors; 10 review flags (`Ok(())` ending the checked calls of `setup.rs` and `fft_backend.rs`, not stubs) |

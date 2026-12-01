@@ -425,6 +425,105 @@ fn in_place_transform_validates_like_the_others() {
     );
 }
 
+/// `reorder` and `zconvolve_accumulate` are public API of a safe wrapper that no engine calls yet,
+/// so each of their buffers is refused on its own, whatever the others are: taking one `check` out
+/// of `setup.rs` must break this test. The bad buffer lives in a larger block of memory the test
+/// owns, so that a call wrongly let through would write inside it (and show) instead of beyond it.
+#[test]
+fn reorder_and_the_spectral_product_check_every_buffer_on_its_own() {
+    let n = 64;
+    let setup = Setup::new_real(n).unwrap();
+    let good_a = aligned_from(&random_signal(5, n));
+    let good_b = aligned_from(&random_signal(6, n));
+    let mut good_out = AlignedBuf::zeroed(n).unwrap();
+    let mut backing = AlignedBuf::zeroed(n + 8).unwrap();
+
+    // (offset, length): wrong lengths at an aligned start, then right length at a start that is
+    // not 16-byte aligned.
+    let mut cases = vec![(0, 0), (0, 1), (0, n - 1), (0, n + 1), (0, n + 8)];
+    cases.extend((1..=3).map(|skip| (skip, n)));
+
+    for (skip, len) in cases {
+        let end = skip + len;
+        let error = |what| {
+            if skip == 0 {
+                NativeError::LengthMismatch {
+                    what,
+                    expected: n,
+                    actual: len,
+                }
+            } else {
+                NativeError::Misaligned {
+                    what,
+                    required: REQUIRED_ALIGN_BYTES,
+                }
+            }
+        };
+        let untouched = |buf: &AlignedBuf| buf.as_slice().iter().all(|&v| v == SENTINEL);
+        let label = format!("offset {skip}, length {len}");
+
+        for direction in [Direction::Forward, Direction::Backward] {
+            backing.as_mut_slice().fill(SENTINEL);
+            good_out.as_mut_slice().fill(SENTINEL);
+            let r = setup.reorder(
+                direction,
+                &backing.as_slice()[skip..end],
+                good_out.as_mut_slice(),
+            );
+            assert_eq!(r, Err(error(Buffer::Input)), "reorder input, {label}");
+            assert!(untouched(&good_out), "reorder input, {label}");
+
+            let r = setup.reorder(
+                direction,
+                good_a.as_slice(),
+                &mut backing.as_mut_slice()[skip..end],
+            );
+            assert_eq!(r, Err(error(Buffer::Output)), "reorder output, {label}");
+            assert!(untouched(&backing), "reorder output, {label}");
+        }
+
+        let a = good_a.as_slice();
+        let b = good_b.as_slice();
+        good_out.as_mut_slice().fill(SENTINEL);
+        let r = setup.zconvolve_accumulate(
+            &backing.as_slice()[skip..end],
+            b,
+            good_out.as_mut_slice(),
+            1.0,
+        );
+        assert_eq!(r, Err(error(Buffer::SpectrumA)), "product a, {label}");
+        let r = setup.zconvolve_accumulate(
+            a,
+            &backing.as_slice()[skip..end],
+            good_out.as_mut_slice(),
+            1.0,
+        );
+        assert_eq!(r, Err(error(Buffer::SpectrumB)), "product b, {label}");
+        assert!(untouched(&good_out), "product a and b, {label}");
+
+        let r = setup.zconvolve_accumulate(a, b, &mut backing.as_mut_slice()[skip..end], 1.0);
+        assert_eq!(r, Err(error(Buffer::SpectrumAb)), "product ab, {label}");
+        assert!(untouched(&backing), "product ab, {label}");
+    }
+
+    // The same calls with all buffers right do run.
+    setup
+        .reorder(
+            Direction::Forward,
+            good_a.as_slice(),
+            good_out.as_mut_slice(),
+        )
+        .unwrap();
+    setup
+        .zconvolve_accumulate(
+            good_a.as_slice(),
+            good_b.as_slice(),
+            good_out.as_mut_slice(),
+            1.0,
+        )
+        .unwrap();
+}
+
 #[test]
 fn real_fft_uses_its_own_aligned_scratch_so_work_is_never_a_parameter() {
     let n = 512;
