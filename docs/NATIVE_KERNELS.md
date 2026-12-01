@@ -307,10 +307,14 @@ allocator) and `benches/native_bench.rs` (one raw call, to measure the boundary)
 
 - Without `native-kernels` nothing needs a C compiler. With it, the `cc` crate compiles pffft; `libclang` is
   never needed (bindings are committed; regenerate and check with `scripts/regen-bindings.sh`).
-- No ISA flag is passed: pffft is built for the target's baseline (x86-64: SSE, reported as `SSE1`), never for
-  the host, and has no run-time dispatch. A wider ISA needs its own translation unit and its own gate.
+- No ISA-widening flag is passed: pffft is built for the target's baseline (x86-64: SSE, reported as `SSE1`),
+  never for the host, and has no run-time dispatch. The one target flag the build adds is `-mno-fma`, on x86
+  gcc and clang (next point). A wider ISA needs its own translation unit and its own gate.
   `RUSTFLAGS=-C target-cpu=native` does not reach the C compiler, but `-C target-feature` does (the `cc` crate
-  maps it to `-m` flags): `+avx2` only re-encodes the same SSE1 code, and `simd_arch()` keeps reporting `SSE1`.
+  maps it to `-m` flags). With `+avx2` the object also contains `ymm` instructions (8 with gcc, 40 with clang,
+  counted with `objdump`), while the SSE1 code path stays the one selected and `simd_arch()` keeps reporting
+  `SSE1`. The independent review found the outputs of pffft bit-identical over 110
+  sizes with `-mavx2 -mno-fma` and with `-march=haswell -mno-fma`; no test in this repository repeats that.
 - FMA is kept off, because it changes the numbers: with `__FMA__` defined (`-mfma`, `-march=haswell`, or `cl`'s
   `/arch:AVX2`) pffft uses explicit fused multiply-add intrinsics, which `-ffp-contract=off` does not stop. On x86
   gcc and clang the build adds `-mno-fma`, which overrides `+fma` inherited from `RUSTFLAGS`; flags that turn FMA
@@ -319,6 +323,14 @@ allocator) and `benches/native_bench.rs` (one raw call, to measure the boundary)
   `CL` and `_CL_` included, and fails on fast-math flags (`-ffast-math`, `-Ofast`, `-fassociative-math`,
   `-freciprocal-math`, `/fp:fast`, ...), on `-ffp-contract` other than `off`, `/fp:contract` and `-ffp-model`.
   The rule is `build_flags.rs`, unit-tested without a C compiler.
+- **Limits of that rule.** It reads the argument list that the `cc` crate builds, so it protects against an
+  accidental configuration, not against a deliberate one. It does not see: a response file (`CFLAGS=@file`,
+  `_CL_=@file`), flags inside the compiler variable (`CC="gcc -ffast-math"`), compiler-specific pass-through
+  (clang's `-Xclang -target-feature -Xclang +fma`, `CCC_OVERRIDE_OPTIONS`, clang-cl's `/clang:`; the last one was
+  not tried), and flags it does not list (`-mfpmath=387`, `-fno-honor-nans`, `-fno-honor-infinities`). A build made
+  that way is outside what this repository tests, and nothing checks the effect (that `__FMA__` and
+  `__FAST_MATH__` are undefined); a probe that compiles a small file with the same flags would. The review
+  reproduced 193 to 196 FMA instructions through a response file and through `-Xclang`.
 - Targets without an operating system (`target_os = "none"`) are refused: pffft needs `malloc` and `libm`.
 
 ## Plugging in another native backend (for example `esp-dsp` or `CMSIS-DSP`)

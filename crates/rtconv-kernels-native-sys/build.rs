@@ -6,10 +6,11 @@
 //!
 //! - **Instruction set.** pffft's `f32` code picks SSE / NEON / ... only from the compiler's
 //!   predefined macros; it has no run-time dispatch (`fmv.h` belongs to the C++ files, which are
-//!   not vendored). No ISA flag is passed here, so the library is built for the baseline of the
-//!   *target* (x86-64: SSE, AArch64: NEON), never for the host: `-C target-cpu` in `RUSTFLAGS`
-//!   does not reach the C compiler. `-C target-feature` does: `cc` maps it to `-m` flags, so a
-//!   global `+avx2` widens the encoding of the same SSE1 code path. A faster ISA needs its own,
+//!   not vendored). No ISA-widening flag is passed here (the one target flag is `-mno-fma`, below),
+//!   so the library is built for the baseline of the *target* (x86-64: SSE, AArch64: NEON), never
+//!   for the host: `-C target-cpu` in `RUSTFLAGS` does not reach the C compiler. `-C target-feature`
+//!   does: `cc` maps it to `-m` flags, so a global `+avx2` makes the compiler emit AVX2 instructions
+//!   too, while the SSE1 code path stays the one selected. A faster ISA needs its own,
 //!   separately gated translation unit.
 //! - **Floating point.** IEEE 754 semantics, checked by `build_flags.rs` on the final argument list
 //!   (`CFLAGS` and the `CL`/`_CL_` variables of `cl` included): fast-math flags and any effective
@@ -17,7 +18,8 @@
 //!   On x86, gcc and clang get `-mno-fma`, because with `__FMA__` defined pffft switches to explicit
 //!   `_mm_fmadd_ps` intrinsics, which no contraction flag disables; it overrides `+fma` inherited
 //!   from `RUSTFLAGS`, and flags that turn FMA on again after it (`CFLAGS=-mfma`) fail the build.
-//!   `cl` and `clang-cl` have no such flag, so any FMA-enabling flag fails there.
+//!   `cl` and `clang-cl` have no such flag, so any FMA-enabling flag fails there. This guards against
+//!   an accidental configuration only: see the limits in `build_flags.rs`.
 //! - **Asserts.** pffft checks buffer alignment with `assert`. They stay active in debug builds
 //!   and with the `c-asserts` feature, and are compiled out (`NDEBUG`) otherwise. The safe wrapper
 //!   validates alignment first either way, so no assert is reachable through it.
