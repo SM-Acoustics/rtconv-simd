@@ -120,6 +120,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtconv-kernels-native"
+version = "0.1.0"
+dependencies = [
+ "rtconv-kernels-native-sys",
+ "rtconv-simd",
+]
+
+[[package]]
 name = "rtconv-kernels-native-sys"
 version = "0.1.0"
 dependencies = [
