@@ -29,13 +29,6 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors"
 SPDX-License-Identifier = "MPL-2.0"
 
-# The Developer Certificate of Origin, copied verbatim (its own terms forbid changing it).
-[[annotations]]
-path = "DCO"
-precedence = "aggregate"
-SPDX-FileCopyrightText = "2004, 2006 The Linux Foundation and its contributors"
-SPDX-License-Identifier = "LicenseRef-DCO-1.1"
-
 # Vendored pffft v1.3.2 (docs/PROVENANCE.md): each file keeps the license text it carries upstream,
 # kept in LICENSES/. `override` replaces the MPL-2.0 that the catch-all rule for `**/*.txt` above
 # would add to the vendored LICENSE.txt. The holders are the ones each file names; src/pffft_common.c
