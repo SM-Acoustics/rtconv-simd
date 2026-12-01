@@ -76,3 +76,44 @@ jobs:
         run: cargo test --release --features native-q31
       - name: Standalone Zero-Allocation RT Suite
         run: cargo test --release --all-features --test no_alloc_rt
+
+  # The jobs above cover `rtconv-simd` only, the workspace's default member.
+  native:
+    name: Native kernels (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64 only: where the native backend has been built and tested (docs/NATIVE_KERNELS.md).
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+          components: clippy
+      - run: rustc -vV
+      - name: Vendored pffft is byte-identical to docs/PROVENANCE.md
+        run: python scripts/verify-vendored.py
+      - name: A workspace build without native-kernels compiles no C
+        env:
+          CC: no-c-compiler-here
+        run: cargo check --workspace --all-targets
+      - name: Clippy and docs of the native crates
+        if: runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: |
+          cargo clippy --workspace --all-targets --features native-kernels -- -D warnings
+          cargo doc --no-deps -p rtconv-kernels-native --features native-kernels
+      - name: Rule that refuses C compiler flags (no C compiler needed)
+        run: cargo test -p rtconv-kernels-native-sys
+      - run: cargo test -p rtconv-kernels-native --features native-kernels
+      - run: cargo test --release -p rtconv-kernels-native --features native-kernels
+      # The test passes with NOT_TESTED where it cannot interpose the allocator: require PASS here.
+      - name: Zero C and Rust allocations while processing
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo test -p rtconv-kernels-native --features native-kernels --test no_c_alloc | tee no_c_alloc.log
+          grep -q '^no_c_alloc: PASS' no_c_alloc.log

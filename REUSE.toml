@@ -35,3 +35,92 @@ path = "DCO"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2004, 2006 The Linux Foundation and its contributors"
 SPDX-License-Identifier = "LicenseRef-DCO-1.1"
+
+# Vendored pffft v1.3.2 (docs/PROVENANCE.md): each file keeps the license text it carries upstream,
+# kept in LICENSES/. `override` replaces the MPL-2.0 that the catch-all rule for `**/*.txt` above
+# would add to the vendored LICENSE.txt. The holders are the ones each file names; src/pffft_common.c
+# has no header upstream and is covered by the upstream LICENSE.txt.
+[[annotations]]
+path = [
+    "crates/rtconv-kernels-native-sys/vendor/pffft/LICENSE.txt",
+    "crates/rtconv-kernels-native-sys/vendor/pffft/src/pffft_common.c",
+]
+precedence = "override"
+SPDX-FileCopyrightText = [
+    "2004 the University Corporation for Atmospheric Research (UCAR)",
+    "2013 Julien Pommier",
+    "2019 Hayati Ayguen",
+    "2020 Dario Mambro",
+]
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = "crates/rtconv-kernels-native-sys/vendor/pffft/include/pffft/pffft.h"
+precedence = "override"
+SPDX-FileCopyrightText = [
+    "2004 the University Corporation for Atmospheric Research (UCAR)",
+    "2013 Julien Pommier",
+]
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = "crates/rtconv-kernels-native-sys/vendor/pffft/src/pffft.c"
+precedence = "override"
+SPDX-FileCopyrightText = [
+    "2004 the University Corporation for Atmospheric Research (UCAR)",
+    "2013 Julien Pommier",
+    "2020 Hayati Ayguen",
+]
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = "crates/rtconv-kernels-native-sys/vendor/pffft/src/pffft_priv_impl.h"
+precedence = "override"
+SPDX-FileCopyrightText = [
+    "2004 the University Corporation for Atmospheric Research (UCAR)",
+    "2013 Julien Pommier",
+    "2020 Hayati Ayguen",
+    "2020 Dario Mambro",
+]
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = [
+    "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_altivec_float.h",
+    "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_float.h",
+    "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_neon_float.h",
+    "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_sse1_float.h",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2013 Julien Pommier"
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_scalar_float.h"
+precedence = "override"
+SPDX-FileCopyrightText = ["2013 Julien Pommier", "2020 Hayati Ayguen"]
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_wasm_float.h"
+precedence = "override"
+SPDX-FileCopyrightText = ["2013 Julien Pommier", "2026 Marton Danoczy"]
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_helium_float.h"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Márton Danóczy"
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_rvv_float.h"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Michael Neuling"
+SPDX-License-Identifier = "LicenseRef-pffft-FFTPACK-UCAR"
+
+[[annotations]]
+path = "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_fma_x86.h"
+precedence = "override"
+SPDX-FileCopyrightText = ["2013 Julien Pommier", "2024 hayguen@web.de"]
+SPDX-License-Identifier = "LicenseRef-pffft-simd-fma-x86"
