@@ -6,25 +6,36 @@
 //!
 //! ## Design
 //! - Computes `N`-point RFFT and `N`-point normalized C2R IFFT via an inner
-//!   `M = N / 2`-point split-complex (SoA) DIT FFT (`M = 32 ..= 8192`), halving
+//!   `M = N / 2`-point split-complex (SoA) complex FFT (`M = 32 ..= 8192`), halving
 //!   the complex transform work compared to a full `N`-point complex IFFT.
 //! - Uses caller-provided external scratch (`N` floats = `re[0..M]` + `im[0..M]`),
 //!   avoiding large stack allocations on microcontrollers.
-//! - Single precomputed quarter-wave cosine ROM (`16,388 B` in `.rodata` / Flash,
-//!   derived in `f64` and rounded to `f32` under IEEE 754 RNE via `build.rs`),
-//!   indexed with power-of-two stride across all sizes `N = 64 ..= 16384`.
-//! - Bit-reversal indices are computed via `usize::reverse_bits()` (`0 B` bitrev ROM).
-//! - Stages 1 & 2 (`half = 1, 2`) are fused into a multiplication-free radix-4 pass.
-//! - Stages `half = 4 ..= M/2` use explicit `fearless_simd 1.3.0` vector butterflies
-//!   (`f32x4` for `half = 4` and native `S::f32s` for `half >= LEN`).
-//! - Falls back cleanly to scalar butterflies when `SimdBackend::scalar()` is
-//!   selected or when the target has no SIMD support (e.g. RISC-V).
+//! - Uses precomputed `f64`-derived IEEE 754 RNE twiddle ROM (`65,504 B` contiguous
+//!   per-stage tables by default, or `16,388 B` single quarter-wave table under
+//!   `--features compact-fft-rom`).
+//! - All butterfly stages, R2C/C2R boundary untangling, and output interleaving use
+//!   safe `fearless_simd 1.3.0` vector operations (`#![forbid(unsafe_code)]`), with
+//!   clean scalar fallbacks when `SimdBackend::scalar()` is selected or on targets
+//!   without SIMD support (e.g. RISC-V).
 
 use crate::dsp::backend::SimdBackend;
 use crate::dsp::fft::{FftBackend, FftSize};
-use crate::dsp::simd_fft_tables::{MAX_FFT_SIZE, SIMD_FFT_ROM_BYTES, TW_QUARTER, twiddle_q1};
+use crate::dsp::simd_fft_stockham::{
+    stockham_r4_final_inv_interleave_scalar, stockham_r4_final_inv_interleave_simd,
+    stockham_r4_pass0_split_inv_scalar, stockham_r4_pass0_split_inv_simd,
+    stockham_r4_pass0_time_scalar, stockham_r4_pass0_time_simd, stockham_r4_stage_scalar,
+    stockham_r4_stage_simd, stockham_r8_pass0_split_inv_scalar, stockham_r8_pass0_split_inv_simd,
+    stockham_r8_pass0_time_scalar, stockham_r8_pass0_time_simd,
+};
+#[cfg(feature = "compact-fft-rom")]
+use crate::dsp::simd_fft_tables::load_w1_vec;
+#[cfg(not(feature = "compact-fft-rom"))]
+use crate::dsp::simd_fft_tables::tw_w1_slices;
+use crate::dsp::simd_fft_tables::{
+    FRAC_1_SQRT_2_F32, SIMD_FFT_ROM_BYTES, load_w1_f32x4, load_w1_f32x8, twiddle_w1_scalar,
+};
 use crate::error::ConvError;
-use fearless_simd::{Simd, dispatch, f32x4, prelude::*};
+use fearless_simd::{Simd, dispatch, f32x4, f32x8, prelude::*};
 use fearless_simd_macros::simd;
 
 /// Allocation-free, `#![no_std]` SIMD FFT backend supporting `N = 64 ..= 16384`.
@@ -46,380 +57,425 @@ impl SimdFixedFftBackend {
         self.backend
     }
 
-    /// Exact read-only twiddle table size in bytes (`16,388 B`, single quarter-wave table
-    /// shared across `N64` through `N16384`; `0 B` bit-reversal ROM).
+    /// Exact read-only twiddle table size in bytes (`65,504 B` contiguous per-stage ROM by
+    /// default; `16,388 B` single quarter-wave ROM under `compact-fft-rom`; `0 B` bit-reversal ROM).
     #[inline]
     pub const fn rom_table_bytes() -> usize {
         SIMD_FFT_ROM_BYTES
     }
 }
 
-/// Fused radix-4 pass covering stages `half = 1` and `half = 2` (multiplication-free).
+/// Reverses all 4 lanes of an `f32x4` (`[a, b, c, d] -> [d, c, b, a]`).
 #[inline(always)]
-fn radix4_stage01(re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
-    let mut i = 0;
-    if !inverse {
-        while i + 4 <= m {
-            let r0 = re[i];
-            let i0 = im[i];
-            let r1 = re[i + 1];
-            let i1 = im[i + 1];
-            let r2 = re[i + 2];
-            let i2 = im[i + 2];
-            let r3 = re[i + 3];
-            let i3 = im[i + 3];
+fn reverse_f32x4<S: Simd>(simd: S, v: f32x4<S>) -> f32x4<S> {
+    let a = *v;
+    f32x4::from_slice(simd, &[a[3], a[2], a[1], a[0]])
+}
 
-            let a0r = r0 + r1;
-            let a0i = i0 + i1;
-            let a1r = r0 - r1;
-            let a1i = i0 - i1;
-            let a2r = r2 + r3;
-            let a2i = i2 + i3;
-            let a3r = r2 - r3;
-            let a3i = i2 - i3;
+/// Fused scalar radix-4 pass covering stages `half = 1` and `half = 2` (multiplication-free).
+#[inline(always)]
+fn radix4_stage01_scalar(re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
+    if !inverse {
+        for (rc, ic) in re[..m]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<4>().0.iter_mut())
+        {
+            let (r0, i0) = (rc[0], ic[0]);
+            let (r1, i1) = (rc[1], ic[1]);
+            let (r2, i2) = (rc[2], ic[2]);
+            let (r3, i3) = (rc[3], ic[3]);
+
+            let (a0r, a0i) = (r0 + r1, i0 + i1);
+            let (a1r, a1i) = (r0 - r1, i0 - i1);
+            let (a2r, a2i) = (r2 + r3, i2 + i3);
+            let (a3r, a3i) = (r2 - r3, i2 - i3);
 
             // Forward W_4^1 = -j: (-j) * (a3r + j*a3i) = a3i - j*a3r
-            re[i] = a0r + a2r;
-            im[i] = a0i + a2i;
-            re[i + 2] = a0r - a2r;
-            im[i + 2] = a0i - a2i;
-            re[i + 1] = a1r + a3i;
-            im[i + 1] = a1i - a3r;
-            re[i + 3] = a1r - a3i;
-            im[i + 3] = a1i + a3r;
-
-            i += 4;
+            rc[0] = a0r + a2r;
+            ic[0] = a0i + a2i;
+            rc[2] = a0r - a2r;
+            ic[2] = a0i - a2i;
+            rc[1] = a1r + a3i;
+            ic[1] = a1i - a3r;
+            rc[3] = a1r - a3i;
+            ic[3] = a1i + a3r;
         }
     } else {
-        while i + 4 <= m {
-            let r0 = re[i];
-            let i0 = im[i];
-            let r1 = re[i + 1];
-            let i1 = im[i + 1];
-            let r2 = re[i + 2];
-            let i2 = im[i + 2];
-            let r3 = re[i + 3];
-            let i3 = im[i + 3];
+        for (rc, ic) in re[..m]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<4>().0.iter_mut())
+        {
+            let (r0, i0) = (rc[0], ic[0]);
+            let (r1, i1) = (rc[1], ic[1]);
+            let (r2, i2) = (rc[2], ic[2]);
+            let (r3, i3) = (rc[3], ic[3]);
 
-            let a0r = r0 + r1;
-            let a0i = i0 + i1;
-            let a1r = r0 - r1;
-            let a1i = i0 - i1;
-            let a2r = r2 + r3;
-            let a2i = i2 + i3;
-            let a3r = r2 - r3;
-            let a3i = i2 - i3;
+            let (a0r, a0i) = (r0 + r1, i0 + i1);
+            let (a1r, a1i) = (r0 - r1, i0 - i1);
+            let (a2r, a2i) = (r2 + r3, i2 + i3);
+            let (a3r, a3i) = (r2 - r3, i2 - i3);
 
             // Inverse W_4^{-1} = +j: (+j) * (a3r + j*a3i) = -a3i + j*a3r
-            re[i] = a0r + a2r;
-            im[i] = a0i + a2i;
-            re[i + 2] = a0r - a2r;
-            im[i + 2] = a0i - a2i;
-            re[i + 1] = a1r - a3i;
-            im[i + 1] = a1i + a3r;
-            re[i + 3] = a1r + a3i;
-            im[i + 3] = a1i - a3r;
-
-            i += 4;
+            rc[0] = a0r + a2r;
+            ic[0] = a0i + a2i;
+            rc[2] = a0r - a2r;
+            ic[2] = a0i - a2i;
+            rc[1] = a1r - a3i;
+            ic[1] = a1i + a3r;
+            rc[3] = a1r + a3i;
+            ic[3] = a1i - a3r;
         }
     }
 }
 
-/// Scalar butterfly stage for any `half >= 4` using the strided quarter-wave ROM.
-/// Keeps `base` as the outer loop for sequential L1d cache locality and splits `j` at `half / 2`
-/// into quadrant 1 and quadrant 2 to stay branchless in the inner loop.
+/// Fused 4-wide SIMD radix-4 pass covering stages `half = 1` and `half = 2`
+/// (4 independent butterflies in parallel via 4x4 register transpose, multiplication-free).
+#[inline(always)]
+fn radix4_stage01_simd<S: Simd>(simd: S, re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
+    if !inverse {
+        for (rc, ic) in re[..m]
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<16>().0.iter_mut())
+        {
+            let [r0, r1, r2, r3] = f32x4::load_four_interleaved(simd, rc);
+            let [i0, i1, i2, i3] = f32x4::load_four_interleaved(simd, ic);
+
+            let a0r = r0 + r1;
+            let a0i = i0 + i1;
+            let a1r = r0 - r1;
+            let a1i = i0 - i1;
+            let a2r = r2 + r3;
+            let a2i = i2 + i3;
+            let a3r = r2 - r3;
+            let a3i = i2 - i3;
+
+            f32x4::store_four_interleaved([a0r + a2r, a1r + a3i, a0r - a2r, a1r - a3i], rc);
+            f32x4::store_four_interleaved([a0i + a2i, a1i - a3r, a0i - a2i, a1i + a3r], ic);
+        }
+    } else {
+        for (rc, ic) in re[..m]
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<16>().0.iter_mut())
+        {
+            let [r0, r1, r2, r3] = f32x4::load_four_interleaved(simd, rc);
+            let [i0, i1, i2, i3] = f32x4::load_four_interleaved(simd, ic);
+
+            let a0r = r0 + r1;
+            let a0i = i0 + i1;
+            let a1r = r0 - r1;
+            let a1i = i0 - i1;
+            let a2r = r2 + r3;
+            let a2i = i2 + i3;
+            let a3r = r2 - r3;
+            let a3i = i2 - i3;
+
+            f32x4::store_four_interleaved([a0r + a2r, a1r - a3i, a0r - a2r, a1r + a3i], rc);
+            f32x4::store_four_interleaved([a0i + a2i, a1i + a3r, a0i - a2i, a1i - a3r], ic);
+        }
+    }
+}
+
+/// Scalar butterfly stage for any `half >= 4`, keeping `base` as the outer loop for L1d locality.
 #[inline(always)]
 fn stage_scalar(re: &mut [f32], im: &mut [f32], m: usize, half: usize, inverse: bool) {
     let step = half * 2;
     let q_half = half / 2;
-    let tw_stride = (MAX_FFT_SIZE / 2) / half;
-    let mut base = 0;
-    if !inverse {
-        while base < m {
-            let mut j = 0;
-            let mut idx = 0;
-            while j < q_half {
-                let (wr, wi) = twiddle_q1(idx);
-                let i0 = base + j;
-                let i1 = i0 + half;
-                let ur = re[i0];
-                let ui = im[i0];
-                let vr = re[i1];
-                let vi = im[i1];
-                let tr = vr * wr + vi * wi;
-                let ti = vi * wr - vr * wi;
-                re[i0] = ur + tr;
-                im[i0] = ui + ti;
-                re[i1] = ur - tr;
-                im[i1] = ui - ti;
-                idx += tw_stride;
-                j += 1;
-            }
-            let mut rem = 0;
-            while j < half {
-                let (s, c_neg) = twiddle_q1(rem);
-                let wr = -c_neg;
-                let wi = s;
-                let i0 = base + j;
-                let i1 = i0 + half;
-                let ur = re[i0];
-                let ui = im[i0];
-                let vr = re[i1];
-                let vi = im[i1];
-                let tr = vr * wr + vi * wi;
-                let ti = vi * wr - vr * wi;
-                re[i0] = ur + tr;
-                im[i0] = ui + ti;
-                re[i1] = ur - tr;
-                im[i1] = ui - ti;
-                rem += tw_stride;
-                j += 1;
-            }
-            base += step;
-        }
-    } else {
-        while base < m {
-            let mut j = 0;
-            let mut idx = 0;
-            while j < q_half {
-                let (wr, wi) = twiddle_q1(idx);
-                let i0 = base + j;
-                let i1 = i0 + half;
-                let ur = re[i0];
-                let ui = im[i0];
-                let vr = re[i1];
-                let vi = im[i1];
-                let tr = vr * wr - vi * wi;
-                let ti = vr * wi + vi * wr;
-                re[i0] = ur + tr;
-                im[i0] = ui + ti;
-                re[i1] = ur - tr;
-                im[i1] = ui - ti;
-                idx += tw_stride;
-                j += 1;
-            }
-            let mut rem = 0;
-            while j < half {
-                let (s, c_neg) = twiddle_q1(rem);
-                let wr = -c_neg;
-                let wi = s;
-                let i0 = base + j;
-                let i1 = i0 + half;
-                let ur = re[i0];
-                let ui = im[i0];
-                let vr = re[i1];
-                let vi = im[i1];
-                let tr = vr * wr - vi * wi;
-                let ti = vr * wi + vi * wr;
-                re[i0] = ur + tr;
-                im[i0] = ui + ti;
-                re[i1] = ur - tr;
-                im[i1] = ui - ti;
-                rem += tw_stride;
-                j += 1;
-            }
-            base += step;
-        }
-    }
-}
-
-/// 4-wide SIMD butterfly stage (`half == 4`), works cleanly on SSE2, AVX2, NEON, WASM.
-#[inline(always)]
-fn stage_half4_simd<S: Simd>(simd: S, re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
-    let (c1, s1) = twiddle_q1(TW_QUARTER / 2); // cos(pi/4), sin(pi/4)
-    let tw_cos = [1.0f32, c1, 0.0f32, -c1];
-    let tw_sin = [0.0f32, s1, 1.0f32, s1];
-    let wr = f32x4::from_slice(simd, &tw_cos);
-    let wi = f32x4::from_slice(simd, &tw_sin);
-    let mut base = 0;
-    if !inverse {
-        while base + 8 <= m {
-            let ur = f32x4::from_slice(simd, &re[base..base + 4]);
-            let ui = f32x4::from_slice(simd, &im[base..base + 4]);
-            let vr = f32x4::from_slice(simd, &re[base + 4..base + 8]);
-            let vi = f32x4::from_slice(simd, &im[base + 4..base + 8]);
-
-            let tr = vr.mul_add(wr, vi * wi);
-            let ti = vi.mul_add(wr, -(vr * wi));
-
-            (ur + tr).store_slice(&mut re[base..base + 4]);
-            (ui + ti).store_slice(&mut im[base..base + 4]);
-            (ur - tr).store_slice(&mut re[base + 4..base + 8]);
-            (ui - ti).store_slice(&mut im[base + 4..base + 8]);
-            base += 8;
-        }
-    } else {
-        while base + 8 <= m {
-            let ur = f32x4::from_slice(simd, &re[base..base + 4]);
-            let ui = f32x4::from_slice(simd, &im[base..base + 4]);
-            let vr = f32x4::from_slice(simd, &re[base + 4..base + 8]);
-            let vi = f32x4::from_slice(simd, &im[base + 4..base + 8]);
-
-            let tr = vr.mul_add(wr, -(vi * wi));
-            let ti = vr.mul_add(wi, vi * wr);
-
-            (ur + tr).store_slice(&mut re[base..base + 4]);
-            (ui + ti).store_slice(&mut im[base..base + 4]);
-            (ur - tr).store_slice(&mut re[base + 4..base + 8]);
-            (ui - ti).store_slice(&mut im[base + 4..base + 8]);
-            base += 8;
-        }
-    }
-}
-
-/// Register-hoisted SIMD butterfly stage for `half == 8`: loads all 8 twiddles once outside the
-/// sequential `base` loop (1 native vector on AVX2, 2 `f32x4` vectors on SSE2/NEON/WASM).
-#[inline(always)]
-fn stage_half8_simd<S: Simd>(simd: S, re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
-    let q = TW_QUARTER / 4;
-    let (c1, s1) = twiddle_q1(q);
-    let (c2, s2) = twiddle_q1(2 * q);
-    let (c3, s3) = twiddle_q1(3 * q);
-    let tw_cos = [1.0f32, c1, c2, c3, 0.0f32, -c3, -c2, -c1];
-    let tw_sin = [0.0f32, s1, s2, s3, 1.0f32, s3, s2, s1];
-
-    if S::f32s::LEN == 8 {
-        let wr = S::f32s::from_slice(simd, &tw_cos);
-        let wi = S::f32s::from_slice(simd, &tw_sin);
-        let mut base = 0;
-        if !inverse {
-            while base + 16 <= m {
-                let ur = S::f32s::from_slice(simd, &re[base..base + 8]);
-                let ui = S::f32s::from_slice(simd, &im[base..base + 8]);
-                let vr = S::f32s::from_slice(simd, &re[base + 8..base + 16]);
-                let vi = S::f32s::from_slice(simd, &im[base + 8..base + 16]);
-
-                let tr = vr.mul_add(wr, vi * wi);
-                let ti = vi.mul_add(wr, -(vr * wi));
-
-                (ur + tr).store_slice(&mut re[base..base + 8]);
-                (ui + ti).store_slice(&mut im[base..base + 8]);
-                (ur - tr).store_slice(&mut re[base + 8..base + 16]);
-                (ui - ti).store_slice(&mut im[base + 8..base + 16]);
-                base += 16;
-            }
-        } else {
-            while base + 16 <= m {
-                let ur = S::f32s::from_slice(simd, &re[base..base + 8]);
-                let ui = S::f32s::from_slice(simd, &im[base..base + 8]);
-                let vr = S::f32s::from_slice(simd, &re[base + 8..base + 16]);
-                let vi = S::f32s::from_slice(simd, &im[base + 8..base + 16]);
-
-                let tr = vr.mul_add(wr, -(vi * wi));
-                let ti = vr.mul_add(wi, vi * wr);
-
-                (ur + tr).store_slice(&mut re[base..base + 8]);
-                (ui + ti).store_slice(&mut im[base..base + 8]);
-                (ur - tr).store_slice(&mut re[base + 8..base + 16]);
-                (ui - ti).store_slice(&mut im[base + 8..base + 16]);
-                base += 16;
+    if half == 4 {
+        let c1 = FRAC_1_SQRT_2_F32;
+        let tw_c = [1.0f32, c1, 0.0, -c1];
+        let tw_s = [0.0f32, c1, 1.0, c1];
+        for (br, bi) in re[..m]
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<8>().0.iter_mut())
+        {
+            let (ur, vr) = br.split_at_mut(4);
+            let (ui, vi) = bi.split_at_mut(4);
+            for j in 0..4 {
+                let (wr, wi) = (tw_c[j], tw_s[j]);
+                let (u_r, u_i, v_r, v_i) = (ur[j], ui[j], vr[j], vi[j]);
+                let (tr, ti) = if !inverse {
+                    (v_r * wr + v_i * wi, v_i * wr - v_r * wi)
+                } else {
+                    (v_r * wr - v_i * wi, v_r * wi + v_i * wr)
+                };
+                ur[j] = u_r + tr;
+                ui[j] = u_i + ti;
+                vr[j] = u_r - tr;
+                vi[j] = u_i - ti;
             }
         }
         return;
     }
 
-    let wr0 = f32x4::from_slice(simd, &tw_cos[0..4]);
-    let wi0 = f32x4::from_slice(simd, &tw_sin[0..4]);
-    let wr1 = f32x4::from_slice(simd, &tw_cos[4..8]);
-    let wi1 = f32x4::from_slice(simd, &tw_sin[4..8]);
-    let mut base = 0;
     if !inverse {
-        while base + 16 <= m {
-            let ur0 = f32x4::from_slice(simd, &re[base..base + 4]);
-            let ui0 = f32x4::from_slice(simd, &im[base..base + 4]);
-            let vr0 = f32x4::from_slice(simd, &re[base + 8..base + 12]);
-            let vi0 = f32x4::from_slice(simd, &im[base + 8..base + 12]);
-            let tr0 = vr0.mul_add(wr0, vi0 * wi0);
-            let ti0 = vi0.mul_add(wr0, -(vr0 * wi0));
-            (ur0 + tr0).store_slice(&mut re[base..base + 4]);
-            (ui0 + ti0).store_slice(&mut im[base..base + 4]);
-            (ur0 - tr0).store_slice(&mut re[base + 8..base + 12]);
-            (ui0 - ti0).store_slice(&mut im[base + 8..base + 12]);
+        for (br, bi) in re[..m]
+            .chunks_exact_mut(step)
+            .zip(im[..m].chunks_exact_mut(step))
+        {
+            let (ur, vr) = br.split_at_mut(half);
+            let (ui, vi) = bi.split_at_mut(half);
+            let (ur1, ur2) = ur.split_at_mut(q_half);
+            let (vr1, vr2) = vr.split_at_mut(q_half);
+            let (ui1, ui2) = ui.split_at_mut(q_half);
+            let (vi1, vi2) = vi.split_at_mut(q_half);
+            for j in 0..q_half {
+                let (wr, wi) = twiddle_w1_scalar(q_half, j);
+                let (u_r, u_i, v_r, v_i) = (ur1[j], ui1[j], vr1[j], vi1[j]);
+                let tr = v_r * wr + v_i * wi;
+                let ti = v_i * wr - v_r * wi;
+                ur1[j] = u_r + tr;
+                ui1[j] = u_i + ti;
+                vr1[j] = u_r - tr;
+                vi1[j] = u_i - ti;
 
-            let ur1 = f32x4::from_slice(simd, &re[base + 4..base + 8]);
-            let ui1 = f32x4::from_slice(simd, &im[base + 4..base + 8]);
-            let vr1 = f32x4::from_slice(simd, &re[base + 12..base + 16]);
-            let vi1 = f32x4::from_slice(simd, &im[base + 12..base + 16]);
-            let tr1 = vr1.mul_add(wr1, vi1 * wi1);
-            let ti1 = vi1.mul_add(wr1, -(vr1 * wi1));
-            (ur1 + tr1).store_slice(&mut re[base + 4..base + 8]);
-            (ui1 + ti1).store_slice(&mut im[base + 4..base + 8]);
-            (ur1 - tr1).store_slice(&mut re[base + 12..base + 16]);
-            (ui1 - ti1).store_slice(&mut im[base + 12..base + 16]);
-            base += 16;
+                // Quadrant 2: W_{2*half}^{j + q_half} = (-sin, cos)
+                let (u_r2, u_i2, v_r2, v_i2) = (ur2[j], ui2[j], vr2[j], vi2[j]);
+                let wr2 = -wi;
+                let wi2 = wr;
+                let tr2 = v_r2 * wr2 + v_i2 * wi2;
+                let ti2 = v_i2 * wr2 - v_r2 * wi2;
+                ur2[j] = u_r2 + tr2;
+                ui2[j] = u_i2 + ti2;
+                vr2[j] = u_r2 - tr2;
+                vi2[j] = u_i2 - ti2;
+            }
         }
     } else {
-        while base + 16 <= m {
-            let ur0 = f32x4::from_slice(simd, &re[base..base + 4]);
-            let ui0 = f32x4::from_slice(simd, &im[base..base + 4]);
-            let vr0 = f32x4::from_slice(simd, &re[base + 8..base + 12]);
-            let vi0 = f32x4::from_slice(simd, &im[base + 8..base + 12]);
-            let tr0 = vr0.mul_add(wr0, -(vi0 * wi0));
-            let ti0 = vr0.mul_add(wi0, vi0 * wr0);
-            (ur0 + tr0).store_slice(&mut re[base..base + 4]);
-            (ui0 + ti0).store_slice(&mut im[base..base + 4]);
-            (ur0 - tr0).store_slice(&mut re[base + 8..base + 12]);
-            (ui0 - ti0).store_slice(&mut im[base + 8..base + 12]);
+        for (br, bi) in re[..m]
+            .chunks_exact_mut(step)
+            .zip(im[..m].chunks_exact_mut(step))
+        {
+            let (ur, vr) = br.split_at_mut(half);
+            let (ui, vi) = bi.split_at_mut(half);
+            let (ur1, ur2) = ur.split_at_mut(q_half);
+            let (vr1, vr2) = vr.split_at_mut(q_half);
+            let (ui1, ui2) = ui.split_at_mut(q_half);
+            let (vi1, vi2) = vi.split_at_mut(q_half);
+            for j in 0..q_half {
+                let (wr, wi) = twiddle_w1_scalar(q_half, j);
+                let (u_r, u_i, v_r, v_i) = (ur1[j], ui1[j], vr1[j], vi1[j]);
+                let tr = v_r * wr - v_i * wi;
+                let ti = v_r * wi + v_i * wr;
+                ur1[j] = u_r + tr;
+                ui1[j] = u_i + ti;
+                vr1[j] = u_r - tr;
+                vi1[j] = u_i - ti;
 
-            let ur1 = f32x4::from_slice(simd, &re[base + 4..base + 8]);
-            let ui1 = f32x4::from_slice(simd, &im[base + 4..base + 8]);
-            let vr1 = f32x4::from_slice(simd, &re[base + 12..base + 16]);
-            let vi1 = f32x4::from_slice(simd, &im[base + 12..base + 16]);
-            let tr1 = vr1.mul_add(wr1, -(vi1 * wi1));
-            let ti1 = vr1.mul_add(wi1, vi1 * wr1);
-            (ur1 + tr1).store_slice(&mut re[base + 4..base + 8]);
-            (ui1 + ti1).store_slice(&mut im[base + 4..base + 8]);
-            (ur1 - tr1).store_slice(&mut re[base + 12..base + 16]);
-            (ui1 - ti1).store_slice(&mut im[base + 12..base + 16]);
-            base += 16;
+                let (u_r2, u_i2, v_r2, v_i2) = (ur2[j], ui2[j], vr2[j], vi2[j]);
+                let wr2 = -wi;
+                let wi2 = wr;
+                let tr2 = v_r2 * wr2 - v_i2 * wi2;
+                let ti2 = v_r2 * wi2 + v_i2 * wr2;
+                ur2[j] = u_r2 + tr2;
+                ui2[j] = u_i2 + ti2;
+                vr2[j] = u_r2 - tr2;
+                vi2[j] = u_i2 - ti2;
+            }
         }
     }
 }
 
-/// Loads `lanes` quadrant-1 twiddles starting at `idx0` (`idx_last <= TW_QUARTER`).
+/// 4-wide SIMD butterfly stage (`half == 4`), bounds-check-free via `chunks_exact_mut`.
 #[inline(always)]
-fn load_twiddle_q1_vec<S: Simd>(simd: S, idx0: usize, tw_stride: usize) -> (S::f32s, S::f32s) {
-    let lanes = S::f32s::LEN;
-    let mut wr_buf = [0.0f32; 16];
-    let mut wi_buf = [0.0f32; 16];
-    let mut l = 0;
-    let mut idx = idx0;
-    while l < lanes {
-        let (c, s) = twiddle_q1(idx);
-        wr_buf[l] = c;
-        wi_buf[l] = s;
-        idx += tw_stride;
-        l += 1;
+fn stage_half4_simd<S: Simd>(simd: S, re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
+    let c1 = FRAC_1_SQRT_2_F32;
+    let wr = f32x4::from_slice(simd, &[1.0f32, c1, 0.0f32, -c1]);
+    let wi = f32x4::from_slice(simd, &[0.0f32, c1, 1.0f32, c1]);
+    if !inverse {
+        for (br, bi) in re[..m]
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<8>().0.iter_mut())
+        {
+            let (u_r, v_r) = br.split_at_mut(4);
+            let (u_i, v_i) = bi.split_at_mut(4);
+            let ur = f32x4::from_slice(simd, u_r);
+            let ui = f32x4::from_slice(simd, u_i);
+            let vr = f32x4::from_slice(simd, v_r);
+            let vi = f32x4::from_slice(simd, v_i);
+
+            let tr = vr.mul_add(wr, vi * wi);
+            let ti = vi.mul_sub(wr, vr * wi);
+
+            (ur + tr).store_slice(u_r);
+            (ui + ti).store_slice(u_i);
+            (ur - tr).store_slice(v_r);
+            (ui - ti).store_slice(v_i);
+        }
+    } else {
+        for (br, bi) in re[..m]
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<8>().0.iter_mut())
+        {
+            let (u_r, v_r) = br.split_at_mut(4);
+            let (u_i, v_i) = bi.split_at_mut(4);
+            let ur = f32x4::from_slice(simd, u_r);
+            let ui = f32x4::from_slice(simd, u_i);
+            let vr = f32x4::from_slice(simd, v_r);
+            let vi = f32x4::from_slice(simd, v_i);
+
+            let tr = vr.mul_sub(wr, vi * wi);
+            let ti = vr.mul_add(wi, vi * wr);
+
+            (ur + tr).store_slice(u_r);
+            (ui + ti).store_slice(u_i);
+            (ur - tr).store_slice(v_r);
+            (ui - ti).store_slice(v_i);
+        }
     }
-    (
-        S::f32s::from_slice(simd, &wr_buf[..lanes]),
-        S::f32s::from_slice(simd, &wi_buf[..lanes]),
-    )
 }
 
-/// Loads `lanes` quadrant-2 twiddles starting at `rem0 = idx0 - TW_QUARTER`.
+/// Register-hoisted SIMD butterfly stage for `half == 8`: loads all 8 twiddles once outside the
+/// sequential `base` loop (1 `f32x8` vector on AVX2/AVX-512, 2 `f32x4` vectors on 4-lane targets).
 #[inline(always)]
-fn load_twiddle_q2_vec<S: Simd>(simd: S, rem0: usize, tw_stride: usize) -> (S::f32s, S::f32s) {
-    let lanes = S::f32s::LEN;
-    let mut wr_buf = [0.0f32; 16];
-    let mut wi_buf = [0.0f32; 16];
-    let mut l = 0;
-    let mut rem = rem0;
-    while l < lanes {
-        let (s, c_neg) = twiddle_q1(rem);
-        wr_buf[l] = -c_neg;
-        wi_buf[l] = s;
-        rem += tw_stride;
-        l += 1;
+fn stage_half8_simd<S: Simd>(simd: S, re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
+    let (wr0, wi0) = load_w1_f32x4(simd, 4, 0);
+    let wr1 = -wi0;
+    let wi1 = wr0;
+
+    if S::f32s::LEN >= 8 {
+        let wr = wr0.combine(wr1);
+        let wi = wi0.combine(wi1);
+        if !inverse {
+            for (br, bi) in re[..m]
+                .as_chunks_mut::<16>()
+                .0
+                .iter_mut()
+                .zip(im[..m].as_chunks_mut::<16>().0.iter_mut())
+            {
+                let (u_r, v_r) = br.split_at_mut(8);
+                let (u_i, v_i) = bi.split_at_mut(8);
+                let ur = f32x8::from_slice(simd, u_r);
+                let ui = f32x8::from_slice(simd, u_i);
+                let vr = f32x8::from_slice(simd, v_r);
+                let vi = f32x8::from_slice(simd, v_i);
+
+                let tr = vr.mul_add(wr, vi * wi);
+                let ti = vi.mul_sub(wr, vr * wi);
+
+                (ur + tr).store_slice(u_r);
+                (ui + ti).store_slice(u_i);
+                (ur - tr).store_slice(v_r);
+                (ui - ti).store_slice(v_i);
+            }
+        } else {
+            for (br, bi) in re[..m]
+                .as_chunks_mut::<16>()
+                .0
+                .iter_mut()
+                .zip(im[..m].as_chunks_mut::<16>().0.iter_mut())
+            {
+                let (u_r, v_r) = br.split_at_mut(8);
+                let (u_i, v_i) = bi.split_at_mut(8);
+                let ur = f32x8::from_slice(simd, u_r);
+                let ui = f32x8::from_slice(simd, u_i);
+                let vr = f32x8::from_slice(simd, v_r);
+                let vi = f32x8::from_slice(simd, v_i);
+
+                let tr = vr.mul_sub(wr, vi * wi);
+                let ti = vr.mul_add(wi, vi * wr);
+
+                (ur + tr).store_slice(u_r);
+                (ui + ti).store_slice(u_i);
+                (ur - tr).store_slice(v_r);
+                (ui - ti).store_slice(v_i);
+            }
+        }
+        return;
     }
-    (
-        S::f32s::from_slice(simd, &wr_buf[..lanes]),
-        S::f32s::from_slice(simd, &wi_buf[..lanes]),
-    )
+
+    if !inverse {
+        for (br, bi) in re[..m]
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<16>().0.iter_mut())
+        {
+            let (u_r, v_r) = br.split_at_mut(8);
+            let (u_i, v_i) = bi.split_at_mut(8);
+            let (ur0_s, ur1_s) = u_r.split_at_mut(4);
+            let (vr0_s, vr1_s) = v_r.split_at_mut(4);
+            let (ui0_s, ui1_s) = u_i.split_at_mut(4);
+            let (vi0_s, vi1_s) = v_i.split_at_mut(4);
+
+            let ur0 = f32x4::from_slice(simd, ur0_s);
+            let ui0 = f32x4::from_slice(simd, ui0_s);
+            let vr0 = f32x4::from_slice(simd, vr0_s);
+            let vi0 = f32x4::from_slice(simd, vi0_s);
+            let tr0 = vr0.mul_add(wr0, vi0 * wi0);
+            let ti0 = vi0.mul_sub(wr0, vr0 * wi0);
+            (ur0 + tr0).store_slice(ur0_s);
+            (ui0 + ti0).store_slice(ui0_s);
+            (ur0 - tr0).store_slice(vr0_s);
+            (ui0 - ti0).store_slice(vi0_s);
+
+            let ur1 = f32x4::from_slice(simd, ur1_s);
+            let ui1 = f32x4::from_slice(simd, ui1_s);
+            let vr1 = f32x4::from_slice(simd, vr1_s);
+            let vi1 = f32x4::from_slice(simd, vi1_s);
+            let tr1 = vr1.mul_add(wr1, vi1 * wi1);
+            let ti1 = vi1.mul_sub(wr1, vr1 * wi1);
+            (ur1 + tr1).store_slice(ur1_s);
+            (ui1 + ti1).store_slice(ui1_s);
+            (ur1 - tr1).store_slice(vr1_s);
+            (ui1 - ti1).store_slice(vi1_s);
+        }
+    } else {
+        for (br, bi) in re[..m]
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<16>().0.iter_mut())
+        {
+            let (u_r, v_r) = br.split_at_mut(8);
+            let (u_i, v_i) = bi.split_at_mut(8);
+            let (ur0_s, ur1_s) = u_r.split_at_mut(4);
+            let (vr0_s, vr1_s) = v_r.split_at_mut(4);
+            let (ui0_s, ui1_s) = u_i.split_at_mut(4);
+            let (vi0_s, vi1_s) = v_i.split_at_mut(4);
+
+            let ur0 = f32x4::from_slice(simd, ur0_s);
+            let ui0 = f32x4::from_slice(simd, ui0_s);
+            let vr0 = f32x4::from_slice(simd, vr0_s);
+            let vi0 = f32x4::from_slice(simd, vi0_s);
+            let tr0 = vr0.mul_sub(wr0, vi0 * wi0);
+            let ti0 = vr0.mul_add(wi0, vi0 * wr0);
+            (ur0 + tr0).store_slice(ur0_s);
+            (ui0 + ti0).store_slice(ui0_s);
+            (ur0 - tr0).store_slice(vr0_s);
+            (ui0 - ti0).store_slice(vi0_s);
+
+            let ur1 = f32x4::from_slice(simd, ur1_s);
+            let ui1 = f32x4::from_slice(simd, ui1_s);
+            let vr1 = f32x4::from_slice(simd, vr1_s);
+            let vi1 = f32x4::from_slice(simd, vi1_s);
+            let tr1 = vr1.mul_sub(wr1, vi1 * wi1);
+            let ti1 = vr1.mul_add(wi1, vi1 * wr1);
+            (ur1 + tr1).store_slice(ur1_s);
+            (ui1 + ti1).store_slice(ui1_s);
+            (ur1 - tr1).store_slice(vr1_s);
+            (ui1 - ti1).store_slice(vi1_s);
+        }
+    }
 }
 
-/// Native-width SIMD butterfly stage for any `half >= 16` (branchless Q1/Q2 split on `j`,
-/// hoisting each twiddle vector load outside the `base` group loop).
+/// Cache-friendly native-width SIMD butterfly stage for any `half >= 16`.
+/// Keeps `base` as the outer loop (L1d spatial locality), loads contiguous twiddles directly
+/// (unit-stride in default ROM mode), uses `chunks_exact_mut` + `split_at_mut` for bounds-check
+/// elision, and handles `half == 16` on 16-lane (AVX-512) targets via `f32x8` without scalar fallback.
 #[inline(always)]
 fn stage_native_simd<S: Simd>(
     simd: S,
@@ -431,155 +487,272 @@ fn stage_native_simd<S: Simd>(
 ) {
     let lanes = S::f32s::LEN;
     let q_half = half / 2;
+    let step = half * 2;
+
+    if q_half == 8 && lanes > 8 {
+        // Handles `half == 16` on 16-lane (AVX-512) targets without falling back to scalar.
+        let (wr1, wi1) = load_w1_f32x8(simd, 8, 0);
+        let wr2 = -wi1;
+        let wi2 = wr1;
+        for (br, bi) in re[..m]
+            .as_chunks_mut::<32>()
+            .0
+            .iter_mut()
+            .zip(im[..m].as_chunks_mut::<32>().0.iter_mut())
+        {
+            let (ur, vr) = br.split_at_mut(16);
+            let (ui, vi) = bi.split_at_mut(16);
+            let (ur1_s, ur2_s) = ur.split_at_mut(8);
+            let (vr1_s, vr2_s) = vr.split_at_mut(8);
+            let (ui1_s, ui2_s) = ui.split_at_mut(8);
+            let (vi1_s, vi2_s) = vi.split_at_mut(8);
+            let (u1r, u1i) = (
+                f32x8::from_slice(simd, ur1_s),
+                f32x8::from_slice(simd, ui1_s),
+            );
+            let (v1r, v1i) = (
+                f32x8::from_slice(simd, vr1_s),
+                f32x8::from_slice(simd, vi1_s),
+            );
+            let (u2r, u2i) = (
+                f32x8::from_slice(simd, ur2_s),
+                f32x8::from_slice(simd, ui2_s),
+            );
+            let (v2r, v2i) = (
+                f32x8::from_slice(simd, vr2_s),
+                f32x8::from_slice(simd, vi2_s),
+            );
+            let (t1r, t1i, t2r, t2i) = if !inverse {
+                (
+                    v1r.mul_add(wr1, v1i * wi1),
+                    v1i.mul_sub(wr1, v1r * wi1),
+                    v2r.mul_add(wr2, v2i * wi2),
+                    v2i.mul_sub(wr2, v2r * wi2),
+                )
+            } else {
+                (
+                    v1r.mul_sub(wr1, v1i * wi1),
+                    v1r.mul_add(wi1, v1i * wr1),
+                    v2r.mul_sub(wr2, v2i * wi2),
+                    v2r.mul_add(wi2, v2i * wr2),
+                )
+            };
+            (u1r + t1r).store_slice(ur1_s);
+            (u1i + t1i).store_slice(ui1_s);
+            (u1r - t1r).store_slice(vr1_s);
+            (u1i - t1i).store_slice(vi1_s);
+            (u2r + t2r).store_slice(ur2_s);
+            (u2i + t2i).store_slice(ui2_s);
+            (u2r - t2r).store_slice(vr2_s);
+            (u2i - t2i).store_slice(vi2_s);
+        }
+        return;
+    }
+
     if q_half < lanes || !q_half.is_multiple_of(lanes) || lanes > 16 {
         stage_scalar(re, im, m, half, inverse);
         return;
     }
-    let step = half * 2;
-    let tw_stride = (MAX_FFT_SIZE / 2) / half;
-    let vec_tw_step = lanes * tw_stride;
 
-    let mut j = 0;
-    let mut idx = 0;
+    #[cfg(not(feature = "compact-fft-rom"))]
+    let (tw_c, tw_s) = tw_w1_slices(q_half);
+
     if !inverse {
-        while j < q_half {
-            let (wr, wi) = load_twiddle_q1_vec(simd, idx, tw_stride);
-            let mut base = 0;
-            while base < m {
-                let i0 = base + j;
-                let i1 = i0 + half;
-                let ur = S::f32s::from_slice(simd, &re[i0..i0 + lanes]);
-                let ui = S::f32s::from_slice(simd, &im[i0..i0 + lanes]);
-                let vr = S::f32s::from_slice(simd, &re[i1..i1 + lanes]);
-                let vi = S::f32s::from_slice(simd, &im[i1..i1 + lanes]);
+        for (br, bi) in re[..m]
+            .chunks_exact_mut(step)
+            .zip(im[..m].chunks_exact_mut(step))
+        {
+            let (ur, vr) = br.split_at_mut(half);
+            let (ui, vi) = bi.split_at_mut(half);
+            let (ur1, ur2) = ur.split_at_mut(q_half);
+            let (vr1, vr2) = vr.split_at_mut(q_half);
+            let (ui1, ui2) = ui.split_at_mut(q_half);
+            let (vi1, vi2) = vi.split_at_mut(q_half);
 
-                let tr = vr.mul_add(wr, vi * wi);
-                let ti = vi.mul_add(wr, -(vr * wi));
+            #[cfg(not(feature = "compact-fft-rom"))]
+            for ((
+                (((((u1r_s, u1i_s), (v1r_s, v1i_s)), (u2r_s, u2i_s)), (v2r_s, v2i_s)), wc_s),
+                ws_s,
+            ),) in ur1
+                .chunks_exact_mut(lanes)
+                .zip(ui1.chunks_exact_mut(lanes))
+                .zip(vr1.chunks_exact_mut(lanes).zip(vi1.chunks_exact_mut(lanes)))
+                .zip(ur2.chunks_exact_mut(lanes).zip(ui2.chunks_exact_mut(lanes)))
+                .zip(vr2.chunks_exact_mut(lanes).zip(vi2.chunks_exact_mut(lanes)))
+                .zip(tw_c.chunks_exact(lanes))
+                .zip(tw_s.chunks_exact(lanes))
+                .map(|x| (x,))
+            {
+                let wr = S::f32s::from_slice(simd, wc_s);
+                let wi = S::f32s::from_slice(simd, ws_s);
 
-                (ur + tr).store_slice(&mut re[i0..i0 + lanes]);
-                (ui + ti).store_slice(&mut im[i0..i0 + lanes]);
-                (ur - tr).store_slice(&mut re[i1..i1 + lanes]);
-                (ui - ti).store_slice(&mut im[i1..i1 + lanes]);
-                base += step;
+                // Quadrant 1: W = (wr, wi)
+                let u1r = S::f32s::from_slice(simd, u1r_s);
+                let u1i = S::f32s::from_slice(simd, u1i_s);
+                let v1r = S::f32s::from_slice(simd, v1r_s);
+                let v1i = S::f32s::from_slice(simd, v1i_s);
+                let t1r = v1r.mul_add(wr, v1i * wi);
+                let t1i = v1i.mul_sub(wr, v1r * wi);
+                (u1r + t1r).store_slice(u1r_s);
+                (u1i + t1i).store_slice(u1i_s);
+                (u1r - t1r).store_slice(v1r_s);
+                (u1i - t1i).store_slice(v1i_s);
+
+                // Quadrant 2: W = (-wi, wr)
+                let u2r = S::f32s::from_slice(simd, u2r_s);
+                let u2i = S::f32s::from_slice(simd, u2i_s);
+                let v2r = S::f32s::from_slice(simd, v2r_s);
+                let v2i = S::f32s::from_slice(simd, v2i_s);
+                let t2r = v2i.mul_sub(wr, v2r * wi);
+                let t2i = -(v2r.mul_add(wr, v2i * wi));
+                (u2r + t2r).store_slice(u2r_s);
+                (u2i + t2i).store_slice(u2i_s);
+                (u2r - t2r).store_slice(v2r_s);
+                (u2i - t2i).store_slice(v2i_s);
             }
-            idx += vec_tw_step;
-            j += lanes;
-        }
-        let mut rem = 0;
-        while j < half {
-            let (wr, wi) = load_twiddle_q2_vec(simd, rem, tw_stride);
-            let mut base = 0;
-            while base < m {
-                let i0 = base + j;
-                let i1 = i0 + half;
-                let ur = S::f32s::from_slice(simd, &re[i0..i0 + lanes]);
-                let ui = S::f32s::from_slice(simd, &im[i0..i0 + lanes]);
-                let vr = S::f32s::from_slice(simd, &re[i1..i1 + lanes]);
-                let vi = S::f32s::from_slice(simd, &im[i1..i1 + lanes]);
 
-                let tr = vr.mul_add(wr, vi * wi);
-                let ti = vi.mul_add(wr, -(vr * wi));
+            #[cfg(feature = "compact-fft-rom")]
+            for (idx, ((((u1r_s, u1i_s), (v1r_s, v1i_s)), (u2r_s, u2i_s)), (v2r_s, v2i_s))) in ur1
+                .chunks_exact_mut(lanes)
+                .zip(ui1.chunks_exact_mut(lanes))
+                .zip(vr1.chunks_exact_mut(lanes).zip(vi1.chunks_exact_mut(lanes)))
+                .zip(ur2.chunks_exact_mut(lanes).zip(ui2.chunks_exact_mut(lanes)))
+                .zip(vr2.chunks_exact_mut(lanes).zip(vi2.chunks_exact_mut(lanes)))
+                .enumerate()
+            {
+                let (wr, wi) = load_w1_vec(simd, q_half, idx * lanes);
 
-                (ur + tr).store_slice(&mut re[i0..i0 + lanes]);
-                (ui + ti).store_slice(&mut im[i0..i0 + lanes]);
-                (ur - tr).store_slice(&mut re[i1..i1 + lanes]);
-                (ui - ti).store_slice(&mut im[i1..i1 + lanes]);
-                base += step;
+                let u1r = S::f32s::from_slice(simd, u1r_s);
+                let u1i = S::f32s::from_slice(simd, u1i_s);
+                let v1r = S::f32s::from_slice(simd, v1r_s);
+                let v1i = S::f32s::from_slice(simd, v1i_s);
+                let t1r = v1r.mul_add(wr, v1i * wi);
+                let t1i = v1i.mul_sub(wr, v1r * wi);
+                (u1r + t1r).store_slice(u1r_s);
+                (u1i + t1i).store_slice(u1i_s);
+                (u1r - t1r).store_slice(v1r_s);
+                (u1i - t1i).store_slice(v1i_s);
+
+                let u2r = S::f32s::from_slice(simd, u2r_s);
+                let u2i = S::f32s::from_slice(simd, u2i_s);
+                let v2r = S::f32s::from_slice(simd, v2r_s);
+                let v2i = S::f32s::from_slice(simd, v2i_s);
+                let t2r = v2i.mul_sub(wr, v2r * wi);
+                let t2i = -(v2r.mul_add(wr, v2i * wi));
+                (u2r + t2r).store_slice(u2r_s);
+                (u2i + t2i).store_slice(u2i_s);
+                (u2r - t2r).store_slice(v2r_s);
+                (u2i - t2i).store_slice(v2i_s);
             }
-            rem += vec_tw_step;
-            j += lanes;
         }
     } else {
-        while j < q_half {
-            let (wr, wi) = load_twiddle_q1_vec(simd, idx, tw_stride);
-            let mut base = 0;
-            while base < m {
-                let i0 = base + j;
-                let i1 = i0 + half;
-                let ur = S::f32s::from_slice(simd, &re[i0..i0 + lanes]);
-                let ui = S::f32s::from_slice(simd, &im[i0..i0 + lanes]);
-                let vr = S::f32s::from_slice(simd, &re[i1..i1 + lanes]);
-                let vi = S::f32s::from_slice(simd, &im[i1..i1 + lanes]);
+        for (br, bi) in re[..m]
+            .chunks_exact_mut(step)
+            .zip(im[..m].chunks_exact_mut(step))
+        {
+            let (ur, vr) = br.split_at_mut(half);
+            let (ui, vi) = bi.split_at_mut(half);
+            let (ur1, ur2) = ur.split_at_mut(q_half);
+            let (vr1, vr2) = vr.split_at_mut(q_half);
+            let (ui1, ui2) = ui.split_at_mut(q_half);
+            let (vi1, vi2) = vi.split_at_mut(q_half);
 
-                let tr = vr.mul_add(wr, -(vi * wi));
-                let ti = vr.mul_add(wi, vi * wr);
+            #[cfg(not(feature = "compact-fft-rom"))]
+            for ((
+                (((((u1r_s, u1i_s), (v1r_s, v1i_s)), (u2r_s, u2i_s)), (v2r_s, v2i_s)), wc_s),
+                ws_s,
+            ),) in ur1
+                .chunks_exact_mut(lanes)
+                .zip(ui1.chunks_exact_mut(lanes))
+                .zip(vr1.chunks_exact_mut(lanes).zip(vi1.chunks_exact_mut(lanes)))
+                .zip(ur2.chunks_exact_mut(lanes).zip(ui2.chunks_exact_mut(lanes)))
+                .zip(vr2.chunks_exact_mut(lanes).zip(vi2.chunks_exact_mut(lanes)))
+                .zip(tw_c.chunks_exact(lanes))
+                .zip(tw_s.chunks_exact(lanes))
+                .map(|x| (x,))
+            {
+                let wr = S::f32s::from_slice(simd, wc_s);
+                let wi = S::f32s::from_slice(simd, ws_s);
 
-                (ur + tr).store_slice(&mut re[i0..i0 + lanes]);
-                (ui + ti).store_slice(&mut im[i0..i0 + lanes]);
-                (ur - tr).store_slice(&mut re[i1..i1 + lanes]);
-                (ui - ti).store_slice(&mut im[i1..i1 + lanes]);
-                base += step;
+                // Inverse Q1: conj(W) = wr + j*wi
+                let u1r = S::f32s::from_slice(simd, u1r_s);
+                let u1i = S::f32s::from_slice(simd, u1i_s);
+                let v1r = S::f32s::from_slice(simd, v1r_s);
+                let v1i = S::f32s::from_slice(simd, v1i_s);
+                let t1r = v1r.mul_sub(wr, v1i * wi);
+                let t1i = v1r.mul_add(wi, v1i * wr);
+                (u1r + t1r).store_slice(u1r_s);
+                (u1i + t1i).store_slice(u1i_s);
+                (u1r - t1r).store_slice(v1r_s);
+                (u1i - t1i).store_slice(v1i_s);
+
+                // Inverse Q2: conj(W2) = -wi + j*wr
+                let u2r = S::f32s::from_slice(simd, u2r_s);
+                let u2i = S::f32s::from_slice(simd, u2i_s);
+                let v2r = S::f32s::from_slice(simd, v2r_s);
+                let v2i = S::f32s::from_slice(simd, v2i_s);
+                let t2r = -(v2r.mul_add(wi, v2i * wr));
+                let t2i = v2r.mul_sub(wr, v2i * wi);
+                (u2r + t2r).store_slice(u2r_s);
+                (u2i + t2i).store_slice(u2i_s);
+                (u2r - t2r).store_slice(v2r_s);
+                (u2i - t2i).store_slice(v2i_s);
             }
-            idx += vec_tw_step;
-            j += lanes;
-        }
-        let mut rem = 0;
-        while j < half {
-            let (wr, wi) = load_twiddle_q2_vec(simd, rem, tw_stride);
-            let mut base = 0;
-            while base < m {
-                let i0 = base + j;
-                let i1 = i0 + half;
-                let ur = S::f32s::from_slice(simd, &re[i0..i0 + lanes]);
-                let ui = S::f32s::from_slice(simd, &im[i0..i0 + lanes]);
-                let vr = S::f32s::from_slice(simd, &re[i1..i1 + lanes]);
-                let vi = S::f32s::from_slice(simd, &im[i1..i1 + lanes]);
 
-                let tr = vr.mul_add(wr, -(vi * wi));
-                let ti = vr.mul_add(wi, vi * wr);
+            #[cfg(feature = "compact-fft-rom")]
+            for (idx, ((((u1r_s, u1i_s), (v1r_s, v1i_s)), (u2r_s, u2i_s)), (v2r_s, v2i_s))) in ur1
+                .chunks_exact_mut(lanes)
+                .zip(ui1.chunks_exact_mut(lanes))
+                .zip(vr1.chunks_exact_mut(lanes).zip(vi1.chunks_exact_mut(lanes)))
+                .zip(ur2.chunks_exact_mut(lanes).zip(ui2.chunks_exact_mut(lanes)))
+                .zip(vr2.chunks_exact_mut(lanes).zip(vi2.chunks_exact_mut(lanes)))
+                .enumerate()
+            {
+                let (wr, wi) = load_w1_vec(simd, q_half, idx * lanes);
 
-                (ur + tr).store_slice(&mut re[i0..i0 + lanes]);
-                (ui + ti).store_slice(&mut im[i0..i0 + lanes]);
-                (ur - tr).store_slice(&mut re[i1..i1 + lanes]);
-                (ui - ti).store_slice(&mut im[i1..i1 + lanes]);
-                base += step;
+                let u1r = S::f32s::from_slice(simd, u1r_s);
+                let u1i = S::f32s::from_slice(simd, u1i_s);
+                let v1r = S::f32s::from_slice(simd, v1r_s);
+                let v1i = S::f32s::from_slice(simd, v1i_s);
+                let t1r = v1r.mul_sub(wr, v1i * wi);
+                let t1i = v1r.mul_add(wi, v1i * wr);
+                (u1r + t1r).store_slice(u1r_s);
+                (u1i + t1i).store_slice(u1i_s);
+                (u1r - t1r).store_slice(v1r_s);
+                (u1i - t1i).store_slice(v1i_s);
+
+                let u2r = S::f32s::from_slice(simd, u2r_s);
+                let u2i = S::f32s::from_slice(simd, u2i_s);
+                let v2r = S::f32s::from_slice(simd, v2r_s);
+                let v2i = S::f32s::from_slice(simd, v2i_s);
+                let t2r = -(v2r.mul_add(wi, v2i * wr));
+                let t2i = v2r.mul_sub(wr, v2i * wi);
+                (u2r + t2r).store_slice(u2r_s);
+                (u2i + t2i).store_slice(u2i_s);
+                (u2r - t2r).store_slice(v2r_s);
+                (u2i - t2i).store_slice(v2i_s);
             }
-            rem += vec_tw_step;
-            j += lanes;
         }
     }
 }
 
 #[inline(always)]
-fn cfft_core_scalar(re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
-    radix4_stage01(re, im, m, inverse);
-    let mut half = 4;
-    while half < m {
-        stage_scalar(re, im, m, half, inverse);
-        half <<= 1;
-    }
-}
-
-#[inline(always)]
-fn cfft_core_simd<S: Simd>(simd: S, re: &mut [f32], im: &mut [f32], m: usize, inverse: bool) {
-    radix4_stage01(re, im, m, inverse);
-    stage_half4_simd(simd, re, im, m, inverse);
-    if m > 8 {
-        stage_half8_simd(simd, re, im, m, inverse);
-    }
-    let mut half = 16;
-    while half < m {
-        stage_native_simd(simd, re, im, m, half, inverse);
-        half <<= 1;
-    }
-}
-
-#[inline(always)]
-fn r2c_untangle(z_re: &[f32], z_im: &[f32], spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
-    // k = 0 (DC) and k = M (Nyquist)
+fn r2c_untangle_scalar(
+    z_re: &[f32],
+    z_im: &[f32],
+    spec_re: &mut [f32],
+    spec_im: &mut [f32],
+    m: usize,
+) {
     spec_re[0] = z_re[0] + z_im[0];
     spec_im[0] = 0.0;
     spec_re[m] = z_re[0] - z_im[0];
     spec_im[m] = 0.0;
 
-    // k = M/2
     let half_m = m / 2;
     spec_re[half_m] = z_re[half_m];
     spec_im[half_m] = -z_im[half_m];
 
-    // Stride into the N_MAX = 16384 quarter-wave table for N = 2*M:
-    // angle = 2*pi*k / (2*M) = 2*pi*(k * (MAX_FFT_SIZE / (2*M))) / MAX_FFT_SIZE.
-    let r2c_stride = (MAX_FFT_SIZE / 2) / m;
     let mut k = 1;
     while k < half_m {
         let mk = m - k;
@@ -593,9 +766,7 @@ fn r2c_untangle(z_re: &[f32], z_im: &[f32], spec_re: &mut [f32], spec_im: &mut [
         let b_re = 0.5 * (b + d);
         let b_im = 0.5 * (c - a);
 
-        let (wc, ws) = twiddle_q1(k * r2c_stride);
-
-        // W_N^k * B = (wc - j*ws) * (b_re + j*b_im)
+        let (wc, ws) = twiddle_w1_scalar(half_m, k);
         let wb_re = wc * b_re + ws * b_im;
         let wb_im = wc * b_im - ws * b_re;
 
@@ -607,55 +778,229 @@ fn r2c_untangle(z_re: &[f32], z_im: &[f32], spec_re: &mut [f32], spec_im: &mut [
     }
 }
 
+/// Vectorized out-of-place R2C untangling (`f32x4` + 3-bin scalar tail; measured faster than
+/// cross-lane `f32x8` reversal across all `N = 64..=16384`).
 #[inline(always)]
-fn c2r_preprocess_bitrev(
+fn r2c_untangle_simd<S: Simd>(
+    simd: S,
+    z_re: &[f32],
+    z_im: &[f32],
+    spec_re: &mut [f32],
+    spec_im: &mut [f32],
+    m: usize,
+) {
+    spec_re[0] = z_re[0] + z_im[0];
+    spec_im[0] = 0.0;
+    spec_re[m] = z_re[0] - z_im[0];
+    spec_im[m] = 0.0;
+
+    let half_m = m / 2;
+    spec_re[half_m] = z_re[half_m];
+    spec_im[half_m] = -z_im[half_m];
+
+    let mut k = 1usize;
+    let half_v4 = f32x4::splat(simd, 0.5);
+    while k + 4 <= half_m {
+        let mk_lo = m - k - 3;
+        let a = f32x4::from_slice(simd, &z_re[k..k + 4]);
+        let b = f32x4::from_slice(simd, &z_im[k..k + 4]);
+        let c = reverse_f32x4(simd, f32x4::from_slice(simd, &z_re[mk_lo..mk_lo + 4]));
+        let d = reverse_f32x4(simd, f32x4::from_slice(simd, &z_im[mk_lo..mk_lo + 4]));
+
+        let a_re = half_v4 * (a + c);
+        let a_im = half_v4 * (b - d);
+        let b_re = half_v4 * (b + d);
+        let b_im = half_v4 * (c - a);
+
+        let (wc, ws) = load_w1_f32x4(simd, half_m, k);
+        let wb_re = wc.mul_add(b_re, ws * b_im);
+        let wb_im = wc.mul_sub(b_im, ws * b_re);
+
+        (a_re + wb_re).store_slice(&mut spec_re[k..k + 4]);
+        (a_im + wb_im).store_slice(&mut spec_im[k..k + 4]);
+        reverse_f32x4(simd, a_re - wb_re).store_slice(&mut spec_re[mk_lo..mk_lo + 4]);
+        reverse_f32x4(simd, wb_im - a_im).store_slice(&mut spec_im[mk_lo..mk_lo + 4]);
+        k += 4;
+    }
+
+    while k < half_m {
+        let mk = m - k;
+        let (a, b, c, d) = (z_re[k], z_im[k], z_re[mk], z_im[mk]);
+        let a_re = 0.5 * (a + c);
+        let a_im = 0.5 * (b - d);
+        let b_re = 0.5 * (b + d);
+        let b_im = 0.5 * (c - a);
+        let (wc, ws) = twiddle_w1_scalar(half_m, k);
+        let wb_re = wc * b_re + ws * b_im;
+        let wb_im = wc * b_im - ws * b_re;
+        spec_re[k] = a_re + wb_re;
+        spec_im[k] = a_im + wb_im;
+        spec_re[mk] = a_re - wb_re;
+        spec_im[mk] = wb_im - a_im;
+        k += 1;
+    }
+}
+
+/// Vectorized in-place R2C untangling for staged forward transforms.
+#[inline(always)]
+fn r2c_untangle_in_place_simd<S: Simd>(
+    simd: S,
+    spec_re: &mut [f32],
+    spec_im: &mut [f32],
+    m: usize,
+) {
+    let z0_re = spec_re[0];
+    let z0_im = spec_im[0];
+    spec_re[0] = z0_re + z0_im;
+    spec_im[0] = 0.0;
+    spec_re[m] = z0_re - z0_im;
+    spec_im[m] = 0.0;
+
+    let half_m = m / 2;
+    spec_im[half_m] = -spec_im[half_m];
+
+    let mut k = 1usize;
+    let half_v4 = f32x4::splat(simd, 0.5);
+    while k + 4 <= half_m {
+        let mk_lo = m - k - 3;
+        let a = f32x4::from_slice(simd, &spec_re[k..k + 4]);
+        let b = f32x4::from_slice(simd, &spec_im[k..k + 4]);
+        let c = reverse_f32x4(simd, f32x4::from_slice(simd, &spec_re[mk_lo..mk_lo + 4]));
+        let d = reverse_f32x4(simd, f32x4::from_slice(simd, &spec_im[mk_lo..mk_lo + 4]));
+
+        let a_re = half_v4 * (a + c);
+        let a_im = half_v4 * (b - d);
+        let b_re = half_v4 * (b + d);
+        let b_im = half_v4 * (c - a);
+
+        let (wc, ws) = load_w1_f32x4(simd, half_m, k);
+        let wb_re = wc.mul_add(b_re, ws * b_im);
+        let wb_im = wc.mul_sub(b_im, ws * b_re);
+
+        (a_re + wb_re).store_slice(&mut spec_re[k..k + 4]);
+        (a_im + wb_im).store_slice(&mut spec_im[k..k + 4]);
+        reverse_f32x4(simd, a_re - wb_re).store_slice(&mut spec_re[mk_lo..mk_lo + 4]);
+        reverse_f32x4(simd, wb_im - a_im).store_slice(&mut spec_im[mk_lo..mk_lo + 4]);
+        k += 4;
+    }
+
+    while k < half_m {
+        let mk = m - k;
+        let (a, b, c, d) = (spec_re[k], spec_im[k], spec_re[mk], spec_im[mk]);
+        let a_re = 0.5 * (a + c);
+        let a_im = 0.5 * (b - d);
+        let b_re = 0.5 * (b + d);
+        let b_im = 0.5 * (c - a);
+        let (wc, ws) = twiddle_w1_scalar(half_m, k);
+        let wb_re = wc * b_re + ws * b_im;
+        let wb_im = wc * b_im - ws * b_re;
+        spec_re[k] = a_re + wb_re;
+        spec_im[k] = a_im + wb_im;
+        spec_re[mk] = a_re - wb_re;
+        spec_im[mk] = wb_im - a_im;
+        k += 1;
+    }
+}
+
+/// Natural-order scalar C2R preprocess (no bit-reversal; feeds Stockham inverse FFT).
+#[inline(always)]
+fn c2r_preprocess_natural_scalar(
     spec_re: &[f32],
     spec_im: &[f32],
     re: &mut [f32],
     im: &mut [f32],
     m: usize,
 ) {
-    // Fold 1/N = 0.5/M directly into the pre-process pass.
     let inv_n = 0.5 / (m as f32);
     let inv_m = 1.0 / (m as f32);
-    let bitrev_shift = usize::BITS - m.trailing_zeros();
 
-    // k = 0 -> bitrev(0) = 0
     re[0] = inv_n * (spec_re[0] + spec_re[m]);
     im[0] = inv_n * (spec_re[0] - spec_re[m]);
 
-    // k = M/2
     let half_m = m / 2;
-    let br_mid = half_m.reverse_bits() >> bitrev_shift;
-    re[br_mid] = inv_m * spec_re[half_m];
-    im[br_mid] = -inv_m * spec_im[half_m];
+    re[half_m] = inv_m * spec_re[half_m];
+    im[half_m] = -inv_m * spec_im[half_m];
 
-    let r2c_stride = (MAX_FFT_SIZE / 2) / m;
     let mut k = 1;
     while k < half_m {
         let mk = m - k;
-        let xr1 = spec_re[k];
-        let xi1 = spec_im[k];
-        let xr2 = spec_re[mk];
-        let xi2 = spec_im[mk];
-
+        let (xr1, xi1, xr2, xi2) = (spec_re[k], spec_im[k], spec_re[mk], spec_im[mk]);
         let e_re = inv_n * (xr1 + xr2);
         let e_im = inv_n * (xi1 - xi2);
         let d_re = inv_n * (xr1 - xr2);
         let d_im = inv_n * (xi1 + xi2);
 
-        let (wc, ws) = twiddle_q1(k * r2c_stride);
-
-        // conj(W_N^k) * D = (wc + j*ws) * (d_re + j*d_im)
+        let (wc, ws) = twiddle_w1_scalar(half_m, k);
         let o_re = wc * d_re - ws * d_im;
         let o_im = wc * d_im + ws * d_re;
 
-        let br_k = k.reverse_bits() >> bitrev_shift;
-        let br_mk = mk.reverse_bits() >> bitrev_shift;
-        re[br_k] = e_re - o_im;
-        im[br_k] = e_im + o_re;
-        re[br_mk] = e_re + o_im;
-        im[br_mk] = -e_im + o_re;
+        re[k] = e_re - o_im;
+        im[k] = e_im + o_re;
+        re[mk] = e_re + o_im;
+        im[mk] = o_re - e_im;
+        k += 1;
+    }
+}
+
+/// Vectorized natural-order C2R preprocess (no bit-reversal; feeds Stockham inverse FFT).
+#[inline(always)]
+fn c2r_preprocess_natural_simd<S: Simd>(
+    simd: S,
+    spec_re: &[f32],
+    spec_im: &[f32],
+    re: &mut [f32],
+    im: &mut [f32],
+    m: usize,
+) {
+    let inv_n = 0.5 / (m as f32);
+    let inv_m = 1.0 / (m as f32);
+
+    re[0] = inv_n * (spec_re[0] + spec_re[m]);
+    im[0] = inv_n * (spec_re[0] - spec_re[m]);
+
+    let half_m = m / 2;
+    re[half_m] = inv_m * spec_re[half_m];
+    im[half_m] = -inv_m * spec_im[half_m];
+
+    let mut k = 1usize;
+    let inv_n_v4 = f32x4::splat(simd, inv_n);
+    while k + 4 <= half_m {
+        let mk_lo = m - k - 3;
+        let xr1 = f32x4::from_slice(simd, &spec_re[k..k + 4]);
+        let xi1 = f32x4::from_slice(simd, &spec_im[k..k + 4]);
+        let xr2 = reverse_f32x4(simd, f32x4::from_slice(simd, &spec_re[mk_lo..mk_lo + 4]));
+        let xi2 = reverse_f32x4(simd, f32x4::from_slice(simd, &spec_im[mk_lo..mk_lo + 4]));
+
+        let e_re = inv_n_v4 * (xr1 + xr2);
+        let e_im = inv_n_v4 * (xi1 - xi2);
+        let d_re = inv_n_v4 * (xr1 - xr2);
+        let d_im = inv_n_v4 * (xi1 + xi2);
+
+        let (wc, ws) = load_w1_f32x4(simd, half_m, k);
+        let o_re = wc.mul_sub(d_re, ws * d_im);
+        let o_im = wc.mul_add(d_im, ws * d_re);
+
+        (e_re - o_im).store_slice(&mut re[k..k + 4]);
+        (e_im + o_re).store_slice(&mut im[k..k + 4]);
+        reverse_f32x4(simd, e_re + o_im).store_slice(&mut re[mk_lo..mk_lo + 4]);
+        reverse_f32x4(simd, o_re - e_im).store_slice(&mut im[mk_lo..mk_lo + 4]);
+        k += 4;
+    }
+
+    while k < half_m {
+        let mk = m - k;
+        let (xr1, xi1, xr2, xi2) = (spec_re[k], spec_im[k], spec_re[mk], spec_im[mk]);
+        let e_re = inv_n * (xr1 + xr2);
+        let e_im = inv_n * (xi1 - xi2);
+        let d_re = inv_n * (xr1 - xr2);
+        let d_im = inv_n * (xi1 + xi2);
+        let (wc, ws) = twiddle_w1_scalar(half_m, k);
+        let o_re = wc * d_re - ws * d_im;
+        let o_im = wc * d_im + ws * d_re;
+        re[k] = e_re - o_im;
+        im[k] = e_im + o_re;
+        re[mk] = e_re + o_im;
+        im[mk] = o_re - e_im;
         k += 1;
     }
 }
@@ -673,8 +1018,7 @@ fn pack_time_bitrev(time_in: &[f32], re: &mut [f32], im: &mut [f32], m: usize) {
 }
 
 #[inline(always)]
-fn r2c_untangle_in_place(spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
-    // k = 0 (DC) and k = M (Nyquist): exact same arithmetic order as `r2c_untangle`.
+fn r2c_untangle_in_place_scalar(spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
     let z0_re = spec_re[0];
     let z0_im = spec_im[0];
     spec_re[0] = z0_re + z0_im;
@@ -682,26 +1026,19 @@ fn r2c_untangle_in_place(spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
     spec_re[m] = z0_re - z0_im;
     spec_im[m] = 0.0;
 
-    // k = M/2
     let half_m = m / 2;
     spec_im[half_m] = -spec_im[half_m];
 
-    let r2c_stride = (MAX_FFT_SIZE / 2) / m;
     let mut k = 1;
     while k < half_m {
         let mk = m - k;
-        let a = spec_re[k];
-        let b = spec_im[k];
-        let c = spec_re[mk];
-        let d = spec_im[mk];
-
+        let (a, b, c, d) = (spec_re[k], spec_im[k], spec_re[mk], spec_im[mk]);
         let a_re = 0.5 * (a + c);
         let a_im = 0.5 * (b - d);
         let b_re = 0.5 * (b + d);
         let b_im = 0.5 * (c - a);
 
-        let (wc, ws) = twiddle_q1(k * r2c_stride);
-
+        let (wc, ws) = twiddle_w1_scalar(half_m, k);
         let wb_re = wc * b_re + ws * b_im;
         let wb_im = wc * b_im - ws * b_re;
 
@@ -714,39 +1051,43 @@ fn r2c_untangle_in_place(spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
 }
 
 #[inline(always)]
-fn c2r_preprocess_in_place_bitrev(spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
-    // Exact same arithmetic as `c2r_preprocess_bitrev`, written in-place then bit-reversed.
+fn bitrev_in_place(re: &mut [f32], im: &mut [f32], m: usize) {
+    let bitrev_shift = usize::BITS - m.trailing_zeros();
+    let mut i = 0;
+    while i < m {
+        let br = i.reverse_bits() >> bitrev_shift;
+        if i < br {
+            re.swap(i, br);
+            im.swap(i, br);
+        }
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn c2r_preprocess_in_place_bitrev_scalar(spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
     let inv_n = 0.5 / (m as f32);
     let inv_m = 1.0 / (m as f32);
-    let bitrev_shift = usize::BITS - m.trailing_zeros();
 
-    // k = 0 -> bitrev(0) = 0
     let x0 = spec_re[0];
     let xm = spec_re[m];
     spec_re[0] = inv_n * (x0 + xm);
     spec_im[0] = inv_n * (x0 - xm);
 
-    // k = M/2
     let half_m = m / 2;
     spec_re[half_m] *= inv_m;
     spec_im[half_m] *= -inv_m;
 
-    let r2c_stride = (MAX_FFT_SIZE / 2) / m;
     let mut k = 1;
     while k < half_m {
         let mk = m - k;
-        let xr1 = spec_re[k];
-        let xi1 = spec_im[k];
-        let xr2 = spec_re[mk];
-        let xi2 = spec_im[mk];
-
+        let (xr1, xi1, xr2, xi2) = (spec_re[k], spec_im[k], spec_re[mk], spec_im[mk]);
         let e_re = inv_n * (xr1 + xr2);
         let e_im = inv_n * (xi1 - xi2);
         let d_re = inv_n * (xr1 - xr2);
         let d_im = inv_n * (xi1 + xi2);
 
-        let (wc, ws) = twiddle_q1(k * r2c_stride);
-
+        let (wc, ws) = twiddle_w1_scalar(half_m, k);
         let o_re = wc * d_re - ws * d_im;
         let o_im = wc * d_im + ws * d_re;
 
@@ -757,15 +1098,101 @@ fn c2r_preprocess_in_place_bitrev(spec_re: &mut [f32], spec_im: &mut [f32], m: u
         k += 1;
     }
 
-    // In-place bit-reversal permutation on 0..m (involution -> exact match to scatter bitrev).
-    let mut i = 0;
-    while i < m {
-        let br = i.reverse_bits() >> bitrev_shift;
-        if i < br {
-            spec_re.swap(i, br);
-            spec_im.swap(i, br);
-        }
-        i += 1;
+    bitrev_in_place(&mut spec_re[..m], &mut spec_im[..m], m);
+}
+
+#[inline(always)]
+fn c2r_preprocess_in_place_bitrev_simd<S: Simd>(
+    simd: S,
+    spec_re: &mut [f32],
+    spec_im: &mut [f32],
+    m: usize,
+) {
+    let inv_n = 0.5 / (m as f32);
+    let inv_m = 1.0 / (m as f32);
+
+    let x0 = spec_re[0];
+    let xm = spec_re[m];
+    spec_re[0] = inv_n * (x0 + xm);
+    spec_im[0] = inv_n * (x0 - xm);
+
+    let half_m = m / 2;
+    spec_re[half_m] *= inv_m;
+    spec_im[half_m] *= -inv_m;
+
+    let mut k = 1usize;
+    let inv_n_v4 = f32x4::splat(simd, inv_n);
+    while k + 4 <= half_m {
+        let mk_lo = m - k - 3;
+        let xr1 = f32x4::from_slice(simd, &spec_re[k..k + 4]);
+        let xi1 = f32x4::from_slice(simd, &spec_im[k..k + 4]);
+        let xr2 = reverse_f32x4(simd, f32x4::from_slice(simd, &spec_re[mk_lo..mk_lo + 4]));
+        let xi2 = reverse_f32x4(simd, f32x4::from_slice(simd, &spec_im[mk_lo..mk_lo + 4]));
+
+        let e_re = inv_n_v4 * (xr1 + xr2);
+        let e_im = inv_n_v4 * (xi1 - xi2);
+        let d_re = inv_n_v4 * (xr1 - xr2);
+        let d_im = inv_n_v4 * (xi1 + xi2);
+
+        let (wc, ws) = load_w1_f32x4(simd, half_m, k);
+        let o_re = wc.mul_sub(d_re, ws * d_im);
+        let o_im = wc.mul_add(d_im, ws * d_re);
+
+        (e_re - o_im).store_slice(&mut spec_re[k..k + 4]);
+        (e_im + o_re).store_slice(&mut spec_im[k..k + 4]);
+        reverse_f32x4(simd, e_re + o_im).store_slice(&mut spec_re[mk_lo..mk_lo + 4]);
+        reverse_f32x4(simd, o_re - e_im).store_slice(&mut spec_im[mk_lo..mk_lo + 4]);
+        k += 4;
+    }
+
+    while k < half_m {
+        let mk = m - k;
+        let (xr1, xi1, xr2, xi2) = (spec_re[k], spec_im[k], spec_re[mk], spec_im[mk]);
+        let e_re = inv_n * (xr1 + xr2);
+        let e_im = inv_n * (xi1 - xi2);
+        let d_re = inv_n * (xr1 - xr2);
+        let d_im = inv_n * (xi1 + xi2);
+        let (wc, ws) = twiddle_w1_scalar(half_m, k);
+        let o_re = wc * d_re - ws * d_im;
+        let o_im = wc * d_im + ws * d_re;
+        spec_re[k] = e_re - o_im;
+        spec_im[k] = e_im + o_re;
+        spec_re[mk] = e_re + o_im;
+        spec_im[mk] = o_re - e_im;
+        k += 1;
+    }
+
+    bitrev_in_place(&mut spec_re[..m], &mut spec_im[..m], m);
+}
+
+/// Vectorized split-complex -> interleaved real output unpacking (`time_out[2k] = re[k]`,
+/// `time_out[2k+1] = im[k]`).
+#[inline(always)]
+fn unpack_time_simd<S: Simd>(simd: S, re: &[f32], im: &[f32], time_out: &mut [f32], m: usize) {
+    let lanes = S::f32s::LEN;
+    for ((r_s, i_s), out_s) in re[..m]
+        .chunks_exact(lanes)
+        .zip(im[..m].chunks_exact(lanes))
+        .zip(time_out[..2 * m].chunks_exact_mut(2 * lanes))
+    {
+        let r = S::f32s::from_slice(simd, r_s);
+        let i = S::f32s::from_slice(simd, i_s);
+        let (lo, hi) = r.interleave(i);
+        let (o0, o1) = out_s.split_at_mut(lanes);
+        lo.store_slice(o0);
+        hi.store_slice(o1);
+    }
+}
+
+#[inline(always)]
+fn unpack_time_scalar(re: &[f32], im: &[f32], time_out: &mut [f32], m: usize) {
+    for ((&r, &i), dst) in re[..m]
+        .iter()
+        .zip(im[..m].iter())
+        .zip(time_out[..2 * m].as_chunks_mut::<2>().0.iter_mut())
+    {
+        dst[0] = r;
+        dst[1] = i;
     }
 }
 
@@ -786,6 +1213,141 @@ fn cfft_stage_simd_impl<S: Simd>(
 }
 
 #[simd]
+fn staged_fwd_step0_simd<S: Simd>(
+    simd: S,
+    time_in: &[f32],
+    spec_re: &mut [f32],
+    spec_im: &mut [f32],
+    m: usize,
+) {
+    pack_time_bitrev(time_in, &mut spec_re[..m], &mut spec_im[..m], m);
+    radix4_stage01_simd(simd, &mut spec_re[..m], &mut spec_im[..m], m, false);
+}
+
+#[simd]
+fn staged_fwd_untangle_simd<S: Simd>(simd: S, spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
+    r2c_untangle_in_place_simd(simd, spec_re, spec_im, m);
+}
+
+#[simd]
+fn staged_inv_step0_simd<S: Simd>(simd: S, spec_re: &mut [f32], spec_im: &mut [f32], m: usize) {
+    c2r_preprocess_in_place_bitrev_simd(simd, spec_re, spec_im, m);
+    radix4_stage01_simd(simd, &mut spec_re[..m], &mut spec_im[..m], m, true);
+}
+
+#[simd]
+fn staged_inv_unpack_simd<S: Simd>(
+    simd: S,
+    spec_re: &[f32],
+    spec_im: &[f32],
+    time_out: &mut [f32],
+    m: usize,
+) {
+    unpack_time_simd(simd, spec_re, spec_im, time_out, m);
+}
+
+#[inline(always)]
+fn rfft_forward_scalar_impl(
+    size: FftSize,
+    time_in: &[f32],
+    spec_re: &mut [f32],
+    spec_im: &mut [f32],
+    scratch: &mut [f32],
+) {
+    let m = size.half_len();
+    let log2_m = m.trailing_zeros();
+    let first_is_r8 = (log2_m & 1) == 1;
+    let num_passes = (log2_m as usize) / 2;
+
+    let (sc_re, sc_im) = scratch[..2 * m].split_at_mut(m);
+    let (sp_re, sp_im) = (&mut spec_re[..m], &mut spec_im[..m]);
+    let mut in_scratch = (num_passes & 1) == 1;
+
+    let mut s = if first_is_r8 {
+        if in_scratch {
+            stockham_r8_pass0_time_scalar(time_in, sc_re, sc_im, m);
+        } else {
+            stockham_r8_pass0_time_scalar(time_in, sp_re, sp_im, m);
+        }
+        8
+    } else {
+        if in_scratch {
+            stockham_r4_pass0_time_scalar(time_in, sc_re, sc_im, m);
+        } else {
+            stockham_r4_pass0_time_scalar(time_in, sp_re, sp_im, m);
+        }
+        4
+    };
+
+    while s < m {
+        if in_scratch {
+            stockham_r4_stage_scalar(sc_re, sc_im, sp_re, sp_im, m, s, false);
+        } else {
+            stockham_r4_stage_scalar(sp_re, sp_im, sc_re, sc_im, m, s, false);
+        }
+        in_scratch = !in_scratch;
+        s <<= 2;
+    }
+
+    r2c_untangle_scalar(sc_re, sc_im, spec_re, spec_im, m);
+}
+
+#[inline(always)]
+fn rfft_inverse_scalar_impl(
+    size: FftSize,
+    spec_re: &[f32],
+    spec_im: &[f32],
+    time_out: &mut [f32],
+    scratch: &mut [f32],
+) {
+    let m = size.half_len();
+    let log2_m = m.trailing_zeros();
+    let first_is_r8 = (log2_m & 1) == 1;
+    let num_passes = (log2_m as usize) / 2;
+
+    let (sc_re, sc_im) = scratch[..2 * m].split_at_mut(m);
+    {
+        let (to_re, to_im) = time_out[..2 * m].split_at_mut(m);
+        let mut in_scratch = (num_passes & 1) == 1;
+
+        if in_scratch {
+            c2r_preprocess_natural_scalar(spec_re, spec_im, sc_re, sc_im, m);
+        } else {
+            c2r_preprocess_natural_scalar(spec_re, spec_im, to_re, to_im, m);
+        }
+
+        let mut s = if first_is_r8 {
+            if in_scratch {
+                stockham_r8_pass0_split_inv_scalar(sc_re, sc_im, to_re, to_im, m);
+            } else {
+                stockham_r8_pass0_split_inv_scalar(to_re, to_im, sc_re, sc_im, m);
+            }
+            8
+        } else {
+            if in_scratch {
+                stockham_r4_pass0_split_inv_scalar(sc_re, sc_im, to_re, to_im, m);
+            } else {
+                stockham_r4_pass0_split_inv_scalar(to_re, to_im, sc_re, sc_im, m);
+            }
+            4
+        };
+        in_scratch = !in_scratch;
+
+        while s * 4 < m {
+            if in_scratch {
+                stockham_r4_stage_scalar(sc_re, sc_im, to_re, to_im, m, s, true);
+            } else {
+                stockham_r4_stage_scalar(to_re, to_im, sc_re, sc_im, m, s, true);
+            }
+            in_scratch = !in_scratch;
+            s <<= 2;
+        }
+    }
+
+    stockham_r4_final_inv_interleave_scalar(sc_re, sc_im, time_out, m);
+}
+
+#[simd]
 fn rfft_forward_simd_impl<S: Simd>(
     simd: S,
     size: FftSize,
@@ -795,10 +1357,41 @@ fn rfft_forward_simd_impl<S: Simd>(
     scratch: &mut [f32],
 ) {
     let m = size.half_len();
-    let (re, im) = scratch[..2 * m].split_at_mut(m);
-    pack_time_bitrev(time_in, re, im, m);
-    cfft_core_simd(simd, re, im, m, false);
-    r2c_untangle(re, im, spec_re, spec_im, m);
+    let log2_m = m.trailing_zeros();
+    let first_is_r8 = (log2_m & 1) == 1;
+    let num_passes = (log2_m as usize) / 2;
+
+    let (sc_re, sc_im) = scratch[..2 * m].split_at_mut(m);
+    let (sp_re, sp_im) = (&mut spec_re[..m], &mut spec_im[..m]);
+    let mut in_scratch = (num_passes & 1) == 1;
+
+    let mut s = if first_is_r8 {
+        if in_scratch {
+            stockham_r8_pass0_time_simd(simd, time_in, sc_re, sc_im, m);
+        } else {
+            stockham_r8_pass0_time_simd(simd, time_in, sp_re, sp_im, m);
+        }
+        8
+    } else {
+        if in_scratch {
+            stockham_r4_pass0_time_simd(simd, time_in, sc_re, sc_im, m);
+        } else {
+            stockham_r4_pass0_time_simd(simd, time_in, sp_re, sp_im, m);
+        }
+        4
+    };
+
+    while s < m {
+        if in_scratch {
+            stockham_r4_stage_simd(simd, sc_re, sc_im, sp_re, sp_im, m, s, false);
+        } else {
+            stockham_r4_stage_simd(simd, sp_re, sp_im, sc_re, sc_im, m, s, false);
+        }
+        in_scratch = !in_scratch;
+        s <<= 2;
+    }
+
+    r2c_untangle_simd(simd, sc_re, sc_im, spec_re, spec_im, m);
 }
 
 #[simd]
@@ -811,15 +1404,50 @@ fn rfft_inverse_simd_impl<S: Simd>(
     scratch: &mut [f32],
 ) {
     let m = size.half_len();
-    let (re, im) = scratch[..2 * m].split_at_mut(m);
-    c2r_preprocess_bitrev(spec_re, spec_im, re, im, m);
-    cfft_core_simd(simd, re, im, m, true);
-    let mut k = 0;
-    while k < m {
-        time_out[2 * k] = re[k];
-        time_out[2 * k + 1] = im[k];
-        k += 1;
+    let log2_m = m.trailing_zeros();
+    let first_is_r8 = (log2_m & 1) == 1;
+    let num_passes = (log2_m as usize) / 2;
+
+    let (sc_re, sc_im) = scratch[..2 * m].split_at_mut(m);
+    {
+        let (to_re, to_im) = time_out[..2 * m].split_at_mut(m);
+        let mut in_scratch = (num_passes & 1) == 1;
+
+        if in_scratch {
+            c2r_preprocess_natural_simd(simd, spec_re, spec_im, sc_re, sc_im, m);
+        } else {
+            c2r_preprocess_natural_simd(simd, spec_re, spec_im, to_re, to_im, m);
+        }
+
+        let mut s = if first_is_r8 {
+            if in_scratch {
+                stockham_r8_pass0_split_inv_simd(simd, sc_re, sc_im, to_re, to_im, m);
+            } else {
+                stockham_r8_pass0_split_inv_simd(simd, to_re, to_im, sc_re, sc_im, m);
+            }
+            8
+        } else {
+            if in_scratch {
+                stockham_r4_pass0_split_inv_simd(simd, sc_re, sc_im, to_re, to_im, m);
+            } else {
+                stockham_r4_pass0_split_inv_simd(simd, to_re, to_im, sc_re, sc_im, m);
+            }
+            4
+        };
+        in_scratch = !in_scratch;
+
+        while s * 4 < m {
+            if in_scratch {
+                stockham_r4_stage_simd(simd, sc_re, sc_im, to_re, to_im, m, s, true);
+            } else {
+                stockham_r4_stage_simd(simd, to_re, to_im, sc_re, sc_im, m, s, true);
+            }
+            in_scratch = !in_scratch;
+            s <<= 2;
+        }
     }
+
+    stockham_r4_final_inv_interleave_simd(simd, sc_re, sc_im, time_out, m);
 }
 
 impl FftBackend for SimdFixedFftBackend {
@@ -878,11 +1506,7 @@ impl FftBackend for SimdFixedFftBackend {
         }
 
         if self.backend.is_scalar() || self.backend.level().is_fallback() {
-            let m = size.half_len();
-            let (re, im) = scratch[..2 * m].split_at_mut(m);
-            pack_time_bitrev(time_in, re, im, m);
-            cfft_core_scalar(re, im, m, false);
-            r2c_untangle(re, im, spec_re, spec_im, m);
+            rfft_forward_scalar_impl(size, time_in, spec_re, spec_im, scratch);
         } else {
             dispatch!(
                 self.backend.level(),
@@ -922,16 +1546,7 @@ impl FftBackend for SimdFixedFftBackend {
         }
 
         if self.backend.is_scalar() || self.backend.level().is_fallback() {
-            let m = size.half_len();
-            let (re, im) = scratch[..2 * m].split_at_mut(m);
-            c2r_preprocess_bitrev(spec_re, spec_im, re, im, m);
-            cfft_core_scalar(re, im, m, true);
-            let mut k = 0;
-            while k < m {
-                time_out[2 * k] = re[k];
-                time_out[2 * k + 1] = im[k];
-                k += 1;
-            }
+            rfft_inverse_scalar_impl(size, spec_re, spec_im, time_out, scratch);
         } else {
             dispatch!(
                 self.backend.level(),
@@ -983,6 +1598,7 @@ impl FftBackend for SimdFixedFftBackend {
             });
         }
 
+        let is_scalar = self.backend.is_scalar() || self.backend.level().is_fallback();
         if step == 0 {
             if time_in.len() != n {
                 return Err(ConvError::MismatchedBufferLength {
@@ -990,13 +1606,27 @@ impl FftBackend for SimdFixedFftBackend {
                     actual: time_in.len(),
                 });
             }
-            pack_time_bitrev(time_in, &mut spec_re[..m], &mut spec_im[..m], m);
-            radix4_stage01(&mut spec_re[..m], &mut spec_im[..m], m, false);
+            if is_scalar {
+                pack_time_bitrev(time_in, &mut spec_re[..m], &mut spec_im[..m], m);
+                radix4_stage01_scalar(&mut spec_re[..m], &mut spec_im[..m], m, false);
+            } else {
+                dispatch!(
+                    self.backend.level(),
+                    simd => staged_fwd_step0_simd(simd, time_in, spec_re, spec_im, m)
+                );
+            }
         } else if step + 1 == total_steps {
-            r2c_untangle_in_place(spec_re, spec_im, m);
+            if is_scalar {
+                r2c_untangle_in_place_scalar(spec_re, spec_im, m);
+            } else {
+                dispatch!(
+                    self.backend.level(),
+                    simd => staged_fwd_untangle_simd(simd, spec_re, spec_im, m)
+                );
+            }
         } else {
             let half = 2usize << step;
-            if self.backend.is_scalar() || self.backend.level().is_fallback() {
+            if is_scalar {
                 stage_scalar(&mut spec_re[..m], &mut spec_im[..m], m, half, false);
             } else {
                 dispatch!(
@@ -1038,9 +1668,17 @@ impl FftBackend for SimdFixedFftBackend {
             });
         }
 
+        let is_scalar = self.backend.is_scalar() || self.backend.level().is_fallback();
         if step == 0 {
-            c2r_preprocess_in_place_bitrev(spec_re, spec_im, m);
-            radix4_stage01(&mut spec_re[..m], &mut spec_im[..m], m, true);
+            if is_scalar {
+                c2r_preprocess_in_place_bitrev_scalar(spec_re, spec_im, m);
+                radix4_stage01_scalar(&mut spec_re[..m], &mut spec_im[..m], m, true);
+            } else {
+                dispatch!(
+                    self.backend.level(),
+                    simd => staged_inv_step0_simd(simd, spec_re, spec_im, m)
+                );
+            }
         } else if step + 1 == total_steps {
             if time_out.len() != n {
                 return Err(ConvError::MismatchedBufferLength {
@@ -1048,15 +1686,17 @@ impl FftBackend for SimdFixedFftBackend {
                     actual: time_out.len(),
                 });
             }
-            let mut k = 0;
-            while k < m {
-                time_out[2 * k] = spec_re[k];
-                time_out[2 * k + 1] = spec_im[k];
-                k += 1;
+            if is_scalar {
+                unpack_time_scalar(spec_re, spec_im, time_out, m);
+            } else {
+                dispatch!(
+                    self.backend.level(),
+                    simd => staged_inv_unpack_simd(simd, spec_re, spec_im, time_out, m)
+                );
             }
         } else {
             let half = 2usize << step;
-            if self.backend.is_scalar() || self.backend.level().is_fallback() {
+            if is_scalar {
                 stage_scalar(&mut spec_re[..m], &mut spec_im[..m], m, half, true);
             } else {
                 dispatch!(

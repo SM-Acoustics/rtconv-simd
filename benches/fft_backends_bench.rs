@@ -262,22 +262,55 @@ fn bench_hybrid_4phases<F: FftBackend + Clone>(
     );
 }
 
+fn short_simd_label(b: SimdBackend) -> &'static str {
+    match b.name() {
+        "scalar-reference" => "Scalar",
+        "fearless_simd::Avx512" => "AVX512",
+        "fearless_simd::Avx2+FMA" => "AVX2",
+        "fearless_simd::Sse4_2" => "SSE4.2",
+        "fearless_simd::Sse2" => "SSE2",
+        "fearless_simd::Neon" => "NEON",
+        "fearless_simd::WasmSimd128" => "WASM128",
+        other => other,
+    }
+}
+
 fn main() {
     let best = SimdBackend::detect_or_baseline();
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    let sse2 = SimdBackend::try_sse2().unwrap_or(SimdBackend::baseline());
+    let baseline = SimdBackend::try_sse2().unwrap_or(SimdBackend::baseline());
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-    let sse2 = SimdBackend::baseline();
+    let baseline = SimdBackend::baseline();
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    let avx2 = SimdBackend::try_avx2().unwrap_or(best);
+    let wide = SimdBackend::try_avx2().ok();
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-    let avx2 = best;
+    let wide: Option<SimdBackend> = if best.name() != baseline.name() {
+        Some(best)
+    } else {
+        None
+    };
+
+    let base_short = short_simd_label(baseline);
+    let base_fft_label = format!("SimdFixedFft({base_short})");
+    let wide_entry = wide.filter(|b| b.name() != baseline.name()).map(|b| {
+        (
+            short_simd_label(b),
+            format!("SimdFixedFft({})", short_simd_label(b)),
+            b,
+        )
+    });
 
     println!("=== SIMD FFT Backends & Tail-Spreading Benchmarks ===");
     println!("Host best SIMD backend: {}", best.name());
+    if wide_entry.is_none() {
+        println!(
+            "Note: wider SIMD backend not active (only baseline {} detected; pass --features std for runtime CPU detection).",
+            baseline.name()
+        );
+    }
     println!();
 
-    // 1. Separated RFFT / IFFT Stage Breakdown (N = 64, 128, 256)
+    // 1. Separated RFFT / IFFT Stage Breakdown (N = 64..16384)
     println!("--- 1. Separated FFT Stage Costs: RFFT vs IFFT (ns/call, 32 reps x 2000 iters) ---");
     println!(
         "{:<24} {:<6} {:<10} {:<10} {:<10} {:<10} {:<10}",
@@ -285,16 +318,20 @@ fn main() {
     );
     let micro = MicroFftBackend::new();
     let fixed_sc = SimdFixedFftBackend::new(SimdBackend::scalar());
-    let fixed_sse2 = SimdFixedFftBackend::new(sse2);
-    let fixed_avx2 = SimdFixedFftBackend::new(avx2);
+    let fixed_base = SimdFixedFftBackend::new(baseline);
+    let fixed_wide = wide_entry
+        .as_ref()
+        .map(|(_, _, b)| SimdFixedFftBackend::new(*b));
     #[cfg(feature = "phastft")]
     let phast = PhastFftBackend::new();
 
     for size in FftSize::ALL {
         let base = bench_fft_stages("MicroFftBackend", &micro, size, None);
         bench_fft_stages("SimdFixedFft(Scalar)", &fixed_sc, size, Some(base));
-        bench_fft_stages("SimdFixedFft(SSE2)", &fixed_sse2, size, Some(base));
-        bench_fft_stages("SimdFixedFft(AVX2)", &fixed_avx2, size, Some(base));
+        bench_fft_stages(&base_fft_label, &fixed_base, size, Some(base));
+        if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, &fixed_wide) {
+            bench_fft_stages(lbl, fw, size, Some(base));
+        }
         #[cfg(feature = "phastft")]
         bench_fft_stages("PhastFftBackend", &phast, size, Some(base));
         println!();
@@ -302,11 +339,12 @@ fn main() {
 
     // 1b. Isolated kernel calibration (CMAC per bin, direct MAC per tap) for CostModel
     println!("--- 1b. Isolated Kernel Timings (ns/call) for CostModel Calibration ---");
-    for &(label, b_simd) in &[
-        ("Scalar", SimdBackend::scalar()),
-        ("SSE2", sse2),
-        ("AVX2", avx2),
-    ] {
+    let mut kernel_backends: Vec<(&str, SimdBackend)> =
+        vec![("Scalar", SimdBackend::scalar()), (base_short, baseline)];
+    if let Some((short, _, b)) = wide_entry {
+        kernel_backends.push((short, b));
+    }
+    for &(label, b_simd) in &kernel_backends {
         for &bins in &[33usize, 65, 129, 257, 513, 1025, 2049, 4097, 8193] {
             let mut acc_r = vec![0.0f32; bins];
             let mut acc_i = vec![0.0f32; bins];
@@ -386,8 +424,10 @@ fn main() {
         (16383, 128),
     ] {
         bench_partitioned("MicroFftBackend", micro, best, ir_len, b);
-        bench_partitioned("SimdFixedFft(SSE2)", fixed_sse2, best, ir_len, b);
-        bench_partitioned("SimdFixedFft(AVX2)", fixed_avx2, best, ir_len, b);
+        bench_partitioned(&base_fft_label, fixed_base, best, ir_len, b);
+        if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, fixed_wide) {
+            bench_partitioned(lbl, fw, best, ir_len, b);
+        }
         #[cfg(feature = "phastft")]
         bench_partitioned("PhastFftBackend", phast.clone(), best, ir_len, b);
         println!();
@@ -415,10 +455,12 @@ fn main() {
     for &ir_len in &[2048usize, 16383] {
         bench_hybrid_4phases("MicroFftBackend", micro, best, ir_len, false);
         bench_hybrid_4phases("MicroFftBackend", micro, best, ir_len, true);
-        bench_hybrid_4phases("SimdFixedFft(SSE2)", fixed_sse2, best, ir_len, false);
-        bench_hybrid_4phases("SimdFixedFft(SSE2)", fixed_sse2, best, ir_len, true);
-        bench_hybrid_4phases("SimdFixedFft(AVX2)", fixed_avx2, best, ir_len, false);
-        bench_hybrid_4phases("SimdFixedFft(AVX2)", fixed_avx2, best, ir_len, true);
+        bench_hybrid_4phases(&base_fft_label, fixed_base, best, ir_len, false);
+        bench_hybrid_4phases(&base_fft_label, fixed_base, best, ir_len, true);
+        if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, fixed_wide) {
+            bench_hybrid_4phases(lbl, fw, best, ir_len, false);
+            bench_hybrid_4phases(lbl, fw, best, ir_len, true);
+        }
         #[cfg(feature = "phastft")]
         {
             bench_hybrid_4phases("PhastFftBackend", phast.clone(), best, ir_len, false);
