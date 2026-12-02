@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
 //! Adversarial cross-engine verification against an independent `f64` direct-form oracle.

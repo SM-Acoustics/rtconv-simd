@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
 //! Stage storage offsets and `f32` numeric execution kernels for [`crate::engine::nonuniform::NonUniformConvolver`].

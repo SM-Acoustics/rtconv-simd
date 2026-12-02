@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
 //! Cost-model NUPC partition optimizer (García 2002 / Wefers 2015 DAG + Viterbi DP).
