@@ -28,7 +28,7 @@ size="${LLVM_SIZE:-llvm-size}"
 symbols="$("$nm" -C "$elf")"
 fail=0
 
-forbidden=(TW_COS_Q SimdFixedFftBackend POWER_OF_FIVE_128 __mulsf3 __muldf3)
+forbidden=(TW_COS_Q TW_W1_COS TW_W1_SIN SimdFixedFftBackend POWER_OF_FIVE_128 __mulsf3 __muldf3)
 read -r -a extra <<<"${EXTRA_FORBIDDEN:-}"
 forbidden+=("${extra[@]}")
 for sym in "${forbidden[@]}"; do
