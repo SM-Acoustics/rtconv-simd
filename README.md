@@ -46,7 +46,7 @@ The engine never reads a clock, never allocates, never spawns a thread and never
   - `f32` is accelerated with `fearless_simd 1.3.0` (SSE2, SSE4.2, AVX2+FMA, NEON, WASM SIMD128).
   - The Q1.15 stack uses true block-floating-point FFTs. Its SNR stays within about 2 dB of the Q1.15 output-rounding limit across input levels (see [benchmarks](#numerical-accuracy-host_tested)).
 - **Phase-agnostic and bit-honest**: any finite causal FIR is processed as given. Tap order, gain, phase and delay are preserved, with no hidden normalization or windowing. The one exception is that magnitudes below `2^-63` (≈ −379 dBFS) are flushed to zero, an application-level substitution outside the arithmetic (which stays IEEE 754 conforming), to stay out of subnormal arithmetic (see [Real-Time Guarantees](#real-time-guarantees-and-limits)).
-- **Evidence-labelled claims**: `HOST_TESTED`, `CI_VERIFIED`, `CROSS_COMPILE_VERIFIED` and `DEVICE_VERIFIED` are kept separate. Cycle counts are read from the device's own counter on the boards named below or not claimed, and there are no WCET promises. See the [adversarial questions and answers](./docs/ADVERSARIAL-QA.md) and the [adversarial review](./docs/REVIEW-2026-11-ADVERSARIAL.md).
+- **Evidence-labelled claims**: `HOST_TESTED`, `CI_VERIFIED`, `CROSS_COMPILE_VERIFIED` and `DEVICE_VERIFIED` are kept separate. Cycle counts are read from the device's own counter on the boards named below or not claimed, and there are no WCET promises.
 
 ---
 
@@ -200,12 +200,30 @@ More: [`examples/`](./examples) (`direct_fir`, `hybrid_convolution`, `nonuniform
 
 ## FFT Backends
 
-| Backend | Feature | Precision | Supported `N` | SIMD transform | External scratch | ROM / Peak stack |
+| Backend | Crate / Feature | Precision | Supported `N` | SIMD transform | External scratch | ROM / Peak stack |
 | :--- | :--- | :--- | :--- | :---: | :--- | :--- |
-| **`MicroFftBackend`** | core | `f32` | `64..=16384` | No (radix-2 + Hermitian inverse) | `N` `f32` (`256 B`–`64 KiB`) | `16,380 B` ROM / `< 256 B` stack |
-| **`SimdFixedFftBackend`** | core | `f32` | `64..=16384` | Yes (`fearless_simd`; scalar on RISC-V) | `N` `f32` (`256 B`–`64 KiB`) | `16,388 B` ROM / `< 256 B` stack |
-| **`PhastFftBackend`** | `phastft` (`std`) | `f32` | `64..=16384` | Yes (`phastft 0.4.1`) | `N` `f32` (`256 B`–`64 KiB`) | precomputed planner / `< 256 B` stack |
-| **`fft_q15` (BFP radix-2)** | `fixed-fft` | Q1.15 mantissa + `i8` exp | `64..=2048` | No (FPU-free `i32` butterflies) | `2N` `i32` / `4N` `i16` (`in ws`) | `1,026 B` ROM / `< 512 B` stack (engines) |
+| **`MicroFftBackend`** | `rtconv-simd` (core) | `f32` | `64..=16384` | No (radix-2 + Hermitian inverse) | `N` `f32` (`256 B`–`64 KiB`) | `16,380 B` ROM / `< 256 B` stack |
+| **`SimdFixedFftBackend`** | `rtconv-simd` (core) | `f32` | `64..=16384` | Yes (`fearless_simd`; scalar on RISC-V) | `N` `f32` (`256 B`–`64 KiB`) | `16,388 B` ROM / `< 256 B` stack |
+| **`PhastFftBackend`** | `rtconv-simd` (`phastft`, `std`) | `f32` | `64..=16384` | Yes (`phastft 0.4.1`) | `N` `f32` (`256 B`–`64 KiB`) | precomputed planner / `< 256 B` stack |
+| **`fft_q15` (BFP radix-2)** | `rtconv-simd` (`fixed-fft`) | Q1.15 mantissa + `i8` exp | `64..=2048` | No (FPU-free `i32` butterflies) | `2N` `i32` / `4N` `i16` (`in ws`) | `1,026 B` ROM / `< 512 B` stack (engines) |
+| **`NativeFft`** | `rtconv-kernels-native` (`native-kernels`, opt-in workspace crate) | `f32` | `64..=16384` | Yes (vendored `pffft v1.3.2`, x86-64 SSE) | `2N + 3` `f32` | ~128 KB setup (`malloc`) / 0 allocs in audio callback (`Linux glibc` verified) |
+
+---
+
+## Optional Native Kernels (`rtconv-kernels-native` / `rtconv-kernels-native-sys`)
+
+An opt-in native FFT backend built on a vendored, byte-verified subset of **pffft v1.3.2** lives in separate workspace crates so the `rtconv-simd` crate itself stays 100% pure Rust, `#![no_std]`, `#![forbid(unsafe_code)]`, with zero C and zero `alloc`:
+
+| Crate | Role | `unsafe` | Compiles C |
+| :--- | :--- | :--- | :--- |
+| `rtconv-simd` | Core engines, `FftBackend`, Rust SIMD/fixed-point backends | forbidden | never |
+| `crates/rtconv-kernels-native` | Safe wrapper, `NativeFft`, `select(BackendChoice)` | forbidden without `native-kernels` | never itself |
+| `crates/rtconv-kernels-native-sys` | `build.rs`, vendored `pffft v1.3.2`, pre-generated FFI bindings | FFI declarations | only with `native-kernels` |
+
+- **Explicit opt-in (`Auto` stays `RustSimd`):** `select(BackendChoice::Native)` returns `NativeFft` when `native-kernels` is enabled and `Err(BackendUnavailable)` otherwise (never a silent fallback). `BackendChoice::Auto` always selects `RustSimd` so Cargo feature unification cannot silently change numerics or setup-time allocation for other crates.
+- **Platform & safety scope:** built and tested on **x86-64 only** (Windows MSVC, Linux gcc/clang), with IEEE 754 semantics enforced (`-ffp-contract=off` / `/fp:precise`, fast-math and FMA flags rejected in `build.rs`). Setup allocates ~128 KB via C `malloc`; zero C/Rust allocations in audio processing are verified on Linux glibc (`tests/no_c_alloc.rs`).
+- **Measured performance (`HOST_ONLY`, Ryzen 3 PRO 2300U):** Tier 1 (`NativeFft` transform + Rust `fearless_simd` CMAC) is **1.3×–3.0× faster** per transform pair than `rust-simd`, with SNR ≥ 132.0 dB against the `f64` oracle.
+- Full details, safety invariants, benchmarks, and third-party license provenance: [`docs/NATIVE_KERNELS.md`](./docs/NATIVE_KERNELS.md), [`docs/PROVENANCE.md`](./docs/PROVENANCE.md), and [`THIRD-PARTY-NOTICES.md`](./THIRD-PARTY-NOTICES.md).
 
 ---
 
@@ -277,7 +295,7 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 | **Linux x86-64** | `CI_VERIFIED` (stable + MSRV 1.89.0) | `CI_VERIFIED` | `CI_HOST_ONLY`; cost-model calibration and exchange cost `HOST_ONLY` on a Ryzen 3 PRO 2300U under WSL2 | SSE2/SSE4.2/AVX2+FMA + Q1.15/BFP |
 | **Windows x86-64** (MSVC & GNU) | `CI_VERIFIED` + `HOST_TESTED` | `CI_VERIFIED` + `HOST_TESTED` | `HOST_ONLY` | as above |
 | **macOS Apple Silicon** | `CI_VERIFIED` | `CI_VERIFIED` | `CI_HOST_ONLY` | NEON + Q1.15/BFP |
-| **ESP32-C6** (`riscv32imac-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features, `hardware/esp32c6` harness, `hardware/esp32c6-embassy` firmware, size guards) | host mirror; 8/8 scenarios bit-exact on silicon (1 board, 8 runs) | `DEVICE_VERIFIED` for **one board**: numerics, Q1.31 cycle sweeps, stack marks. Real time at 48 kHz with 64-sample callbacks: met up to about 600 taps, **missed** at 1,024 and above (2,048 taps: 1.64× the budget on average, 1.83× worst; [`docs/ESP32C6-DEVICE-RUN-2.md`](./docs/ESP32C6-DEVICE-RUN-2.md), [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md) §10). Q1.15 not swept again | Q1.31/BFP auto domain (Q1.15 compact profile) |
+| **ESP32-C6** (`riscv32imac-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features, `hardware/esp32c6` harness, `hardware/esp32c6-embassy` firmware, size guards) | host mirror; 8/8 scenarios bit-exact on silicon (1 board, 8 runs) | `DEVICE_VERIFIED` for **one board**: numerics, Q1.31 cycle sweeps, stack marks. Real time at 48 kHz with 64-sample callbacks: met up to about 600 taps, **missed** at 1,024 and above (2,048 taps: 1.64× the budget on average, 1.83× worst; [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md) §10). Q1.15 not swept again | Q1.31/BFP auto domain (Q1.15 compact profile) |
 | **ESP32-P4** (`riscv32imafc-unknown-none-elf`) | `CROSS_COMPILE_VERIFIED` (core, all no_std features); `hardware/esp32p4-idf` firmware builds locally (ESP-IDF v6.1), not in CI | engines agree on silicon (0 ppm of the peak); `AutoConvolver` within 1.02 of the best measured candidate (mean cycles) | numerics and cycle counts `DEVICE_VERIFIED` on **one chip, revision v1.3, 360 MHz** (Waveshare ESP32-P4-WIFI6-POE-ETH; interrupts masked): a revision 3.0 chip (400 MHz) is another part; selection profile `DeviceVerified` for that revision | `f32` scalar (no PIE/RVV) |
 | **Cortex-M4F/M7** (`thumbv7em-none-eabihf`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` | `f32` scalar |
 | **Cortex-M0** (`thumbv6m-none-eabi`) | `CROSS_COMPILE_VERIFIED` | `OPEN` | `NO` (selection profile is an `Estimate`) | Q1.31/BFP |
@@ -289,13 +307,13 @@ See [`docs/PORTABILITY.md`](./docs/PORTABILITY.md) and [`hardware/esp32c6/README
 
 ## Documentation
 
-- **Guides**: [`ARCHITECTURE`](./docs/ARCHITECTURE.md) · [`MEMORY_MODEL`](./docs/MEMORY_MODEL.md) · [`SIMD_BACKENDS`](./docs/SIMD_BACKENDS.md) · [`REALTIME_CONTRACT`](./docs/REALTIME_CONTRACT.md) · [`BENCHMARKS`](./docs/BENCHMARKS.md) · [`PORTABILITY`](./docs/PORTABILITY.md) · [`Q31-APPROX-DIRECT`](./docs/Q31-APPROX-DIRECT.md) · [`DESIGN-PLUG-AND-PLAY`](./docs/DESIGN-PLUG-AND-PLAY.md) (what the crate is as a backend, and the proposed organization)
-- **Review**: [`ADVERSARIAL-QA`](./docs/ADVERSARIAL-QA.md) (the questions an adversarial reader asks, answered with evidence and limits) · [`REVIEW-2026-11-ADVERSARIAL`](./docs/REVIEW-2026-11-ADVERSARIAL.md) (findings, fixes, literature, residual risks) · [`RELEASE_READINESS`](./docs/RELEASE_READINESS.md)
-- **History and licensing**: [`ROADMAP`](./docs/ROADMAP.md) · [`CHANGELOG`](./CHANGELOG.md) · [`LICENSING`](./docs/LICENSING.md) · [`HISTORY-REWRITE`](./docs/HISTORY-REWRITE.md)
+- **Architecture & Backends**: [`ARCHITECTURE`](./docs/ARCHITECTURE.md) · [`MEMORY_MODEL`](./docs/MEMORY_MODEL.md) · [`SIMD_BACKENDS`](./docs/SIMD_BACKENDS.md) · [`NATIVE_KERNELS`](./docs/NATIVE_KERNELS.md)
+- **Limits & Benchmarks**: [`REALTIME_CONTRACT`](./docs/REALTIME_CONTRACT.md) · [`PORTABILITY`](./docs/PORTABILITY.md) · [`BENCHMARKS`](./docs/BENCHMARKS.md) · [`Q31-APPROX-DIRECT`](./docs/Q31-APPROX-DIRECT.md)
+- **Roadmap & Licensing**: [`ROADMAP`](./docs/ROADMAP.md) · [`CHANGELOG`](./CHANGELOG.md) · [`LICENSING`](./docs/LICENSING.md) · [`PROVENANCE`](./docs/PROVENANCE.md) · [`THIRD-PARTY-NOTICES`](./THIRD-PARTY-NOTICES.md) · [`CLA`](./CLA.md)
 - **Contributing**: [`CONTRIBUTING.md`](./CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md) · [`SECURITY.md`](./SECURITY.md)
 
 ## License
 
 Licensed under the Mozilla Public License, version 2.0 ([`MPL-2.0`](./LICENSE)), a file-level copyleft: you may use `rtconv-simd` in any product, open or closed; if you distribute it you tell recipients where to get the source of its files, and if you modify one of its files you publish that modified file under the MPL. Files of your own that only use the crate stay yours.
 
-Copyright 2026 Salatiel Mangabeira Barbosa (SM Acoustics). Every file carries an SPDX header and the repository follows the [REUSE](https://reuse.software) specification (`reuse lint` runs in CI). The commits from 2026-11-22 to 2026-11-24 (the pre-publication milestones numbered 0.1.0 and 0.2.0) were `MIT OR Apache-2.0`; whoever cloned the repository then keeps those terms. The history, the authorship record and the basis for this change are in [`docs/LICENSING.md`](docs/LICENSING.md).
+Copyright 2026 Salatiel Mangabeira Barbosa (SM Acoustics). External contributions are governed by [`CLA.md`](./CLA.md). Every file carries an SPDX header and the repository follows the [REUSE](https://reuse.software) specification (`reuse lint` runs in CI). The commits from 2026-11-22 to 2026-11-24 (the pre-publication milestones numbered 0.1.0 and 0.2.0) were `MIT OR Apache-2.0`; whoever cloned the repository then keeps those terms. The history, the authorship record and the basis for this change are in [`docs/LICENSING.md`](docs/LICENSING.md).
