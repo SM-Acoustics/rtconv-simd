@@ -30,7 +30,7 @@ Licenses" notice, so MPL-covered code may be combined into a larger work under t
 
 **Public record.** The repository has been public since 2026-11-22 (no forks or stars at the time of writing). No tag, GitHub release or crates.io package was ever published: the tags `v0.1.0` and `v0.2.0` existed only in the maintainer's clone.
 
-**Version numbers and history.** The crate was never published, so the numbers `0.1.0` and `0.2.0` of the git history were pre-publication milestones. The first crates.io release will be `0.1.0`, under `MPL-2.0`. On 2026-11-30 the history of `main` was rewritten for one reason only: the placeholder author identity of 31 commits was replaced by the maintainer's GitHub noreply identity. Every tree is identical (checked commit by commit), the other authors and all dates are untouched, and no tag was involved. `docs/HISTORY-REWRITE.md` maps every old commit hash to its new one, so provenance records that quote an old hash stay traceable.
+**Version numbers and history.** The crate was never published, so the numbers `0.1.0` and `0.2.0` of the git history were pre-publication milestones. The first crates.io release will be `0.1.0`, under `MPL-2.0`. On 2026-11-30 the history of `main` was rewritten for one reason only: the placeholder author identity of 31 commits was replaced by the maintainer's GitHub noreply identity. Every tree is identical (checked commit by commit), the other authors and all dates are untouched, and no tag was involved.
 
 Anyone who cloned the public repository while it was `MIT OR Apache-2.0` keeps that grant for what they received; this change does not and cannot withdraw it, and anyone who took a snapshot of `main` while it was GPL has that snapshot under the GPL.
 
