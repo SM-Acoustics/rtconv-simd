@@ -1,0 +1,819 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
+# SPDX-License-Identifier: MPL-2.0
+#
+# Raw AArch64/NEON benchmark output on Motorola Moto G53 5G (penang, SM4350-AC / holi)
+# Date: 2026-12-02 | Target: aarch64-unknown-linux-gnu (+crt-static, static-PIE)
+# Toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) | aarch64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+# Governor untouched (schedutil); read-only scaling_cur_freq logged before/after each run.
+
+=== DEVICE ENVIRONMENT ===
+Linux localhost 5.4.295-moto-17290-ge598945bf79f #1 SMP PREEMPT Thu May 21 13:59:52 CDT 2026 aarch64 Toybox
+model=moto g53 5G android=14 platform=holi
+cpu0 (LITTLE Kryo 460 Silver / 0x805): max=1900800 gov=schedutil
+cpu7 (BIG Kryo 460 Gold / 0x804):      max=2208000 gov=schedutil
+
+=== native_bench BIG core cpu7 (taskset 80) run 1/5 | pre_khz=2208000 ===
+# Native kernel benchmark
+target aarch64-linux, rust-simd = fearless_simd::Neon, pffft = NEON (4 lanes, built by gnu, asserts false), timer step 52 ns
+
+## Transform pair (forward + inverse), ns
+
+| N | scalar | rust-simd | rust-simd 4 lanes | native Tier 1 | pffft ordered | pffft unordered |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 711 | 267 | NaN | 292 | 238 | 206 |
+| 256 | 3150 | 1018 | NaN | 1042 | 808 | 713 |
+| 1024 | 14842 | 4520 | NaN | 4159 | 3465 | 3110 |
+| 4096 | 68605 | 21096 | NaN | 20167 | 16435 | 14867 |
+| 16384 | 317643 | 106680 | NaN | 109644 | 93872 | 87020 |
+
+## Spectral multiply-accumulate, ns per partition (32 partitions)
+
+| N | scalar | rust-simd | rust-simd 4 lanes | pffft zconvolve_accumulate |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 31 | 38 | NaN | 28 |
+| 256 | 108 | 130 | NaN | 90 |
+| 1024 | 508 | 569 | NaN | 359 |
+| 4096 | 2017 | 2250 | NaN | 1449 |
+| 16384 | 14323 | 13987 | NaN | 9996 |
+
+## FFI boundary (N = 64, one ordered forward transform, 9 alternated pairs)
+
+checked wrapper 108.0 ns, raw binding 107.0 ns, difference: median 1.0 ns, range 0.4 to 1.7 ns
+
+## UniformConvolver, one block per callback (48 kHz)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| B=32 P=4 | scalar | 0.98 | 1.0 | 1.0 | 1.0 | - | 84.2 | 0.15 % |
+| B=32 P=4 | rust-simd | 0.57 | 0.6 | 0.6 | 0.6 | - | 53.9 | 0.09 % |
+| B=32 P=4 | native Tier 1 | 0.59 | 0.6 | 0.6 | 0.6 | - | 72.8 | 0.09 % |
+| B=32 P=4 | pffft Tier 2 | 0.43 | 0.4 | 0.5 | 0.5 | - | 72.2 | 0.07 % |
+| B=32 P=256 | scalar | 9.58 | 9.4 | 9.9 | 10.3 | - | 124.4 | 1.54 % |
+| B=32 P=256 | rust-simd | 10.49 | 10.3 | 10.7 | 11.3 | - | 136.1 | 1.70 % |
+| B=32 P=256 | native Tier 1 | 10.49 | 10.3 | 10.7 | 11.4 | - | 140.2 | 1.70 % |
+| B=32 P=256 | pffft Tier 2 | 8.03 | 7.9 | 8.3 | 8.9 | - | 85.2 | 1.33 % |
+| B=128 P=4 | scalar | 3.94 | 3.9 | 4.3 | 4.6 | - | 107.8 | 0.17 % |
+| B=128 P=4 | rust-simd | 1.93 | 1.9 | 2.2 | 2.6 | - | 112.6 | 0.10 % |
+| B=128 P=4 | native Tier 1 | 1.94 | 1.9 | 2.3 | 2.6 | - | 91.4 | 0.10 % |
+| B=128 P=4 | pffft Tier 2 | 1.38 | 1.4 | 1.7 | 1.9 | - | 131.8 | 0.07 % |
+| B=128 P=128 | scalar | 19.27 | 19.0 | 19.7 | 21.2 | - | 91.0 | 0.79 % |
+| B=128 P=128 | rust-simd | 19.30 | 19.1 | 19.7 | 21.4 | - | 100.8 | 0.80 % |
+| B=128 P=128 | native Tier 1 | 19.17 | 19.0 | 19.6 | 20.9 | - | 113.8 | 0.79 % |
+| B=128 P=128 | pffft Tier 2 | 16.28 | 15.9 | 18.9 | 20.7 | - | 124.9 | 0.78 % |
+| B=1024 P=4 | scalar | 38.47 | 37.9 | 39.2 | 48.8 | - | 164.7 | 0.23 % |
+| B=1024 P=4 | rust-simd | 18.19 | 17.8 | 19.2 | 20.4 | - | 113.0 | 0.10 % |
+| B=1024 P=4 | native Tier 1 | 17.07 | 16.8 | 18.0 | 19.4 | - | 84.4 | 0.09 % |
+| B=1024 P=4 | pffft Tier 2 | 12.59 | 12.3 | 13.5 | 14.3 | - | 81.6 | 0.07 % |
+| B=1024 P=64 | scalar | 119.53 | 116.5 | 134.6 | 189.1 | - | 246.8 | 0.89 % |
+| B=1024 P=64 | rust-simd | 102.96 | 98.5 | 116.0 | 176.6 | - | 2170.2 | 0.83 % |
+| B=1024 P=64 | native Tier 1 | 99.15 | 96.5 | 109.9 | 165.8 | - | 243.0 | 0.78 % |
+| B=1024 P=64 | pffft Tier 2 | 76.87 | 73.8 | 93.4 | 122.1 | - | 236.5 | 0.57 % |
+| B=8192 P=4 | scalar | 398.82 | 394.3 | 441.6 | 463.9 | - | 557.9 | 0.27 % |
+| B=8192 P=4 | rust-simd | 207.43 | 205.5 | 229.3 | 264.2 | - | 314.7 | 0.15 % |
+| B=8192 P=4 | native Tier 1 | 198.95 | 196.4 | 216.7 | 255.6 | - | 333.5 | 0.15 % |
+| B=8192 P=4 | pffft Tier 2 | 136.11 | 134.2 | 139.4 | 190.0 | - | 251.0 | 0.11 % |
+| B=8192 P=16 | scalar | 606.17 | 600.9 | 649.7 | 685.5 | - | 759.3 | 0.40 % |
+| B=8192 P=16 | rust-simd | 433.63 | 429.7 | 471.1 | 506.9 | - | 1881.9 | 0.30 % |
+| B=8192 P=16 | native Tier 1 | 434.77 | 430.1 | 468.1 | 510.1 | - | 579.0 | 0.30 % |
+| B=8192 P=16 | pffft Tier 2 | 252.02 | 248.4 | 276.3 | 317.4 | - | 396.1 | 0.19 % |
+
+## NonUniformConvolver, 32-sample callbacks (48 kHz, deadline 666.7 µs)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16k default | scalar | 10.54 | 10.8 | 11.7 | 11.9 | 11.5 | 102.7 | 1.78 % |
+| 16k default | rust-simd | 8.74 | 8.7 | 9.0 | 9.5 | 8.8 | 90.9 | 1.42 % |
+| 16k default | native Tier 1 | 8.28 | 8.3 | 8.8 | 9.2 | 8.6 | 89.1 | 1.38 % |
+| 16k large, N ≤ 8192 | scalar | 8.89 | 4.0 | 26.1 | 108.5 | 108.9 | 186.2 | 16.27 % |
+| 16k large, N ≤ 8192 | rust-simd | 5.71 | 3.2 | 13.2 | 48.0 | 48.3 | 104.4 | 7.20 % |
+| 16k large, N ≤ 8192 | native Tier 1 | 5.27 | 3.2 | 12.6 | 45.1 | 45.2 | 110.1 | 6.76 % |
+| 16k slack, N ≤ 4096 | scalar | 8.97 | 7.2 | 16.9 | 49.1 | 49.1 | 107.0 | 7.37 % |
+| 16k slack, N ≤ 4096 | rust-simd | 6.84 | 6.1 | 10.1 | 19.3 | 19.4 | 62.3 | 2.90 % |
+| 16k slack, N ≤ 4096 | native Tier 1 | 5.61 | 4.6 | 9.6 | 20.3 | 20.3 | 89.5 | 3.05 % |
+| 64k default | scalar | 24.67 | 24.4 | 26.5 | 29.8 | 25.1 | 131.9 | 4.47 % |
+| 64k default | rust-simd | 21.47 | 21.1 | 22.5 | 26.5 | 21.4 | 118.4 | 3.97 % |
+| 64k default | native Tier 1 | 20.99 | 20.7 | 22.0 | 25.7 | 21.0 | 120.9 | 3.85 % |
+| 64k large, N ≤ 16384 | scalar | 9.12 | 3.8 | 25.4 | 108.0 | 562.4 | 675.3 | 16.20 % |
+| 64k large, N ≤ 16384 | rust-simd | 5.61 | 3.0 | 12.0 | 47.3 | 304.7 | 363.8 | 7.09 % |
+| 64k large, N ≤ 16384 | native Tier 1 | 5.50 | 3.0 | 11.7 | 45.5 | 291.9 | 386.3 | 6.83 % |
+| 64k slack, N ≤ 16384 | scalar | 11.39 | 7.7 | 18.8 | 69.2 | 211.8 | 288.3 | 10.38 % |
+| 64k slack, N ≤ 16384 | rust-simd | 8.76 | 6.8 | 19.9 | 33.9 | 55.6 | 98.7 | 5.09 % |
+| 64k slack, N ≤ 16384 | native Tier 1 | 7.14 | 5.1 | 11.1 | 39.7 | 89.6 | 111.9 | 5.96 % |
+| 64k optimizer Strategy2 | scalar | 9.55 | 6.4 | 25.1 | 30.8 | 195.9 | 239.7 | 4.62 % |
+| 64k optimizer Strategy2 | rust-simd | 7.97 | 6.2 | 19.3 | 26.4 | 51.7 | 122.1 | 3.96 % |
+| 64k optimizer Strategy2 | native Tier 1 | 6.33 | 4.5 | 12.9 | 23.8 | 84.6 | 147.2 | 3.56 % |
+
+Stages (block × partitions):
+- 16k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×120 slack 896
+- 16k large, N ≤ 8192: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B4096×2 slack 4096
+- 16k slack, N ≤ 4096: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048
+- 64k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×504 slack 896
+- 64k large, N ≤ 16384: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B8192×7 slack 0
+- 64k slack, N ≤ 16384: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048, B8192×6 slack 8192
+- 64k optimizer Strategy2: direct 63, B32×4 slack 31, B128×8 slack 63, B1024×8 slack 191, B8192×7 slack 1215
+=== end native_bench BIG run 1/5 | post_khz=2208000 ===
+
+=== native_bench BIG core cpu7 (taskset 80) run 2/5 | pre_khz=768000 ===
+# Native kernel benchmark
+target aarch64-linux, rust-simd = fearless_simd::Neon, pffft = NEON (4 lanes, built by gnu, asserts false), timer step 52 ns
+
+## Transform pair (forward + inverse), ns
+
+| N | scalar | rust-simd | rust-simd 4 lanes | native Tier 1 | pffft ordered | pffft unordered |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 711 | 267 | NaN | 292 | 236 | 203 |
+| 256 | 3159 | 1024 | NaN | 1040 | 808 | 711 |
+| 1024 | 14788 | 4532 | NaN | 4153 | 3462 | 3113 |
+| 4096 | 68623 | 21021 | NaN | 20031 | 16344 | 14834 |
+| 16384 | 312891 | 107205 | NaN | 109339 | 92065 | 85148 |
+
+## Spectral multiply-accumulate, ns per partition (32 partitions)
+
+| N | scalar | rust-simd | rust-simd 4 lanes | pffft zconvolve_accumulate |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 31 | 38 | NaN | 28 |
+| 256 | 109 | 131 | NaN | 90 |
+| 1024 | 513 | 561 | NaN | 358 |
+| 4096 | 2061 | 2261 | NaN | 1541 |
+| 16384 | 14225 | 13600 | NaN | 8825 |
+
+## FFI boundary (N = 64, one ordered forward transform, 9 alternated pairs)
+
+checked wrapper 107.5 ns, raw binding 106.6 ns, difference: median 1.0 ns, range -0.2 to 1.6 ns
+
+## UniformConvolver, one block per callback (48 kHz)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| B=32 P=4 | scalar | 0.98 | 1.0 | 1.0 | 1.0 | - | 109.7 | 0.15 % |
+| B=32 P=4 | rust-simd | 0.57 | 0.6 | 0.6 | 0.6 | - | 88.1 | 0.09 % |
+| B=32 P=4 | native Tier 1 | 0.59 | 0.6 | 0.6 | 0.6 | - | 59.4 | 0.09 % |
+| B=32 P=4 | pffft Tier 2 | 0.43 | 0.4 | 0.5 | 0.5 | - | 28.2 | 0.07 % |
+| B=32 P=256 | scalar | 10.07 | 9.7 | 11.1 | 12.1 | - | 143.3 | 1.82 % |
+| B=32 P=256 | rust-simd | 10.45 | 10.4 | 10.8 | 11.1 | - | 49.7 | 1.67 % |
+| B=32 P=256 | native Tier 1 | 10.46 | 10.3 | 10.7 | 11.1 | - | 142.4 | 1.66 % |
+| B=32 P=256 | pffft Tier 2 | 8.37 | 8.3 | 8.9 | 9.7 | - | 73.9 | 1.45 % |
+| B=128 P=4 | scalar | 3.95 | 3.9 | 4.3 | 4.6 | - | 108.1 | 0.17 % |
+| B=128 P=4 | rust-simd | 1.92 | 1.9 | 2.3 | 2.6 | - | 66.8 | 0.10 % |
+| B=128 P=4 | native Tier 1 | 1.94 | 1.9 | 2.3 | 2.6 | - | 76.7 | 0.10 % |
+| B=128 P=4 | pffft Tier 2 | 1.39 | 1.4 | 1.7 | 1.9 | - | 60.9 | 0.07 % |
+| B=128 P=128 | scalar | 19.49 | 19.3 | 20.0 | 20.8 | - | 74.1 | 0.78 % |
+| B=128 P=128 | rust-simd | 19.37 | 19.2 | 19.8 | 20.6 | - | 80.4 | 0.77 % |
+| B=128 P=128 | native Tier 1 | 19.19 | 19.0 | 19.5 | 20.4 | - | 86.1 | 0.76 % |
+| B=128 P=128 | pffft Tier 2 | 15.78 | 15.5 | 17.9 | 19.6 | - | 79.5 | 0.74 % |
+| B=1024 P=4 | scalar | 38.64 | 38.3 | 39.6 | 45.6 | - | 140.2 | 0.21 % |
+| B=1024 P=4 | rust-simd | 18.50 | 18.2 | 19.5 | 21.0 | - | 132.7 | 0.10 % |
+| B=1024 P=4 | native Tier 1 | 17.22 | 17.0 | 18.2 | 19.9 | - | 146.1 | 0.09 % |
+| B=1024 P=4 | pffft Tier 2 | 12.75 | 12.6 | 13.6 | 14.2 | - | 93.6 | 0.07 % |
+| B=1024 P=64 | scalar | 116.36 | 114.6 | 125.7 | 150.4 | - | 228.6 | 0.70 % |
+| B=1024 P=64 | rust-simd | 99.43 | 97.6 | 108.4 | 132.2 | - | 192.7 | 0.62 % |
+| B=1024 P=64 | native Tier 1 | 97.52 | 96.0 | 104.3 | 127.8 | - | 195.4 | 0.60 % |
+| B=1024 P=64 | pffft Tier 2 | 71.74 | 68.3 | 88.3 | 104.5 | - | 176.8 | 0.49 % |
+| B=8192 P=4 | scalar | 396.77 | 393.2 | 420.1 | 450.7 | - | 496.9 | 0.26 % |
+| B=8192 P=4 | rust-simd | 205.45 | 204.4 | 221.3 | 257.9 | - | 309.5 | 0.15 % |
+| B=8192 P=4 | native Tier 1 | 199.48 | 197.8 | 215.8 | 250.7 | - | 292.7 | 0.15 % |
+| B=8192 P=4 | pffft Tier 2 | 137.45 | 136.1 | 141.0 | 169.0 | - | 229.4 | 0.10 % |
+| B=8192 P=16 | scalar | 607.36 | 600.2 | 648.7 | 688.3 | - | 2137.8 | 0.40 % |
+| B=8192 P=16 | rust-simd | 433.61 | 425.2 | 487.8 | 524.5 | - | 596.9 | 0.31 % |
+| B=8192 P=16 | native Tier 1 | 435.12 | 428.6 | 482.6 | 515.1 | - | 598.5 | 0.30 % |
+| B=8192 P=16 | pffft Tier 2 | 260.80 | 255.6 | 294.0 | 328.3 | - | 429.1 | 0.19 % |
+
+## NonUniformConvolver, 32-sample callbacks (48 kHz, deadline 666.7 µs)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16k default | scalar | 10.54 | 10.7 | 11.6 | 11.9 | 11.5 | 88.2 | 1.78 % |
+| 16k default | rust-simd | 8.78 | 8.8 | 9.1 | 9.5 | 8.9 | 79.1 | 1.42 % |
+| 16k default | native Tier 1 | 8.26 | 8.3 | 8.6 | 9.0 | 8.5 | 77.0 | 1.35 % |
+| 16k large, N ≤ 8192 | scalar | 8.87 | 4.0 | 26.2 | 108.2 | 108.5 | 169.6 | 16.23 % |
+| 16k large, N ≤ 8192 | rust-simd | 5.68 | 3.2 | 13.2 | 47.7 | 48.0 | 91.4 | 7.15 % |
+| 16k large, N ≤ 8192 | native Tier 1 | 5.24 | 3.2 | 12.5 | 45.1 | 45.4 | 99.0 | 6.77 % |
+| 16k slack, N ≤ 4096 | scalar | 9.02 | 7.2 | 17.1 | 49.2 | 49.2 | 200.4 | 7.38 % |
+| 16k slack, N ≤ 4096 | rust-simd | 6.83 | 6.1 | 10.1 | 19.3 | 19.3 | 98.4 | 2.89 % |
+| 16k slack, N ≤ 4096 | native Tier 1 | 5.62 | 4.6 | 9.7 | 20.4 | 20.5 | 87.0 | 3.06 % |
+| 64k default | scalar | 24.97 | 24.4 | 26.3 | 30.7 | 25.1 | 6006.8 | 4.60 % |
+| 64k default | rust-simd | 21.64 | 21.1 | 23.1 | 26.8 | 21.5 | 188.1 | 4.02 % |
+| 64k default | native Tier 1 | 21.17 | 20.8 | 22.4 | 25.6 | 21.1 | 148.5 | 3.84 % |
+| 64k large, N ≤ 16384 | scalar | 9.10 | 3.8 | 25.4 | 107.2 | 561.0 | 665.4 | 16.09 % |
+| 64k large, N ≤ 16384 | rust-simd | 5.60 | 3.0 | 12.1 | 47.6 | 302.1 | 371.6 | 7.13 % |
+| 64k large, N ≤ 16384 | native Tier 1 | 5.51 | 3.0 | 11.7 | 45.7 | 292.7 | 347.3 | 6.85 % |
+| 64k slack, N ≤ 16384 | scalar | 11.40 | 7.7 | 18.5 | 70.9 | 211.4 | 285.2 | 10.63 % |
+| 64k slack, N ≤ 16384 | rust-simd | 8.79 | 6.8 | 20.0 | 34.2 | 55.8 | 183.2 | 5.13 % |
+| 64k slack, N ≤ 16384 | native Tier 1 | 7.16 | 5.1 | 10.9 | 40.7 | 89.0 | 153.6 | 6.11 % |
+| 64k optimizer Strategy2 | scalar | 9.72 | 6.4 | 27.1 | 38.1 | 198.0 | 262.2 | 5.72 % |
+| 64k optimizer Strategy2 | rust-simd | 8.08 | 6.2 | 19.6 | 31.8 | 52.0 | 142.2 | 4.77 % |
+| 64k optimizer Strategy2 | native Tier 1 | 6.50 | 4.5 | 12.9 | 32.2 | 89.2 | 158.7 | 4.83 % |
+
+Stages (block × partitions):
+- 16k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×120 slack 896
+- 16k large, N ≤ 8192: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B4096×2 slack 4096
+- 16k slack, N ≤ 4096: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048
+- 64k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×504 slack 896
+- 64k large, N ≤ 16384: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B8192×7 slack 0
+- 64k slack, N ≤ 16384: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048, B8192×6 slack 8192
+- 64k optimizer Strategy2: direct 63, B32×4 slack 31, B128×8 slack 63, B1024×8 slack 191, B8192×7 slack 1215
+=== end native_bench BIG run 2/5 | post_khz=2208000 ===
+
+=== native_bench BIG core cpu7 (taskset 80) run 3/5 | pre_khz=2208000 ===
+# Native kernel benchmark
+target aarch64-linux, rust-simd = fearless_simd::Neon, pffft = NEON (4 lanes, built by gnu, asserts false), timer step 52 ns
+
+## Transform pair (forward + inverse), ns
+
+| N | scalar | rust-simd | rust-simd 4 lanes | native Tier 1 | pffft ordered | pffft unordered |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 713 | 268 | NaN | 291 | 237 | 206 |
+| 256 | 3170 | 1029 | NaN | 1042 | 810 | 712 |
+| 1024 | 14852 | 4540 | NaN | 4159 | 3470 | 3106 |
+| 4096 | 68638 | 21110 | NaN | 20058 | 16417 | 14880 |
+| 16384 | 313483 | 107703 | NaN | 110098 | 93761 | 86447 |
+
+## Spectral multiply-accumulate, ns per partition (32 partitions)
+
+| N | scalar | rust-simd | rust-simd 4 lanes | pffft zconvolve_accumulate |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 31 | 38 | NaN | 28 |
+| 256 | 109 | 130 | NaN | 90 |
+| 1024 | 497 | 552 | NaN | 360 |
+| 4096 | 2108 | 2262 | NaN | 1505 |
+| 16384 | 14548 | 14516 | NaN | 9372 |
+
+## FFI boundary (N = 64, one ordered forward transform, 9 alternated pairs)
+
+checked wrapper 107.6 ns, raw binding 107.0 ns, difference: median 0.7 ns, range 0.0 to 1.4 ns
+
+## UniformConvolver, one block per callback (48 kHz)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| B=32 P=4 | scalar | 0.99 | 1.0 | 1.0 | 1.0 | - | 173.9 | 0.15 % |
+| B=32 P=4 | rust-simd | 0.58 | 0.6 | 0.6 | 0.6 | - | 93.4 | 0.09 % |
+| B=32 P=4 | native Tier 1 | 0.59 | 0.6 | 0.6 | 0.6 | - | 43.6 | 0.09 % |
+| B=32 P=4 | pffft Tier 2 | 0.43 | 0.4 | 0.5 | 0.5 | - | 81.7 | 0.07 % |
+| B=32 P=256 | scalar | 9.56 | 9.4 | 9.9 | 10.4 | - | 157.3 | 1.55 % |
+| B=32 P=256 | rust-simd | 10.70 | 10.5 | 11.0 | 11.8 | - | 112.6 | 1.77 % |
+| B=32 P=256 | native Tier 1 | 10.53 | 10.4 | 10.8 | 11.5 | - | 159.1 | 1.72 % |
+| B=32 P=256 | pffft Tier 2 | 8.01 | 7.9 | 8.3 | 8.7 | - | 79.7 | 1.30 % |
+| B=128 P=4 | scalar | 3.94 | 3.9 | 4.3 | 4.6 | - | 101.5 | 0.17 % |
+| B=128 P=4 | rust-simd | 1.92 | 1.9 | 2.2 | 2.5 | - | 125.1 | 0.09 % |
+| B=128 P=4 | native Tier 1 | 1.92 | 1.9 | 2.2 | 2.5 | - | 65.6 | 0.09 % |
+| B=128 P=4 | pffft Tier 2 | 1.38 | 1.4 | 1.6 | 1.9 | - | 63.4 | 0.07 % |
+| B=128 P=128 | scalar | 19.16 | 18.9 | 19.6 | 20.2 | - | 104.0 | 0.76 % |
+| B=128 P=128 | rust-simd | 19.68 | 19.5 | 20.2 | 21.5 | - | 105.3 | 0.81 % |
+| B=128 P=128 | native Tier 1 | 19.17 | 19.0 | 19.4 | 20.5 | - | 117.0 | 0.77 % |
+| B=128 P=128 | pffft Tier 2 | 16.12 | 15.6 | 19.4 | 20.8 | - | 84.6 | 0.78 % |
+| B=1024 P=4 | scalar | 38.58 | 38.1 | 39.4 | 45.0 | - | 139.4 | 0.21 % |
+| B=1024 P=4 | rust-simd | 18.27 | 17.9 | 19.2 | 21.5 | - | 124.3 | 0.10 % |
+| B=1024 P=4 | native Tier 1 | 17.06 | 16.8 | 18.0 | 20.1 | - | 68.5 | 0.09 % |
+| B=1024 P=4 | pffft Tier 2 | 12.67 | 12.4 | 13.6 | 14.5 | - | 93.7 | 0.07 % |
+| B=1024 P=64 | scalar | 117.73 | 115.1 | 130.6 | 174.4 | - | 276.5 | 0.82 % |
+| B=1024 P=64 | rust-simd | 99.10 | 96.8 | 109.7 | 154.1 | - | 275.8 | 0.72 % |
+| B=1024 P=64 | native Tier 1 | 100.42 | 97.3 | 119.3 | 156.6 | - | 244.1 | 0.73 % |
+| B=1024 P=64 | pffft Tier 2 | 73.44 | 71.0 | 88.4 | 116.6 | - | 339.9 | 0.55 % |
+| B=8192 P=4 | scalar | 395.08 | 390.6 | 436.9 | 451.6 | - | 504.1 | 0.26 % |
+| B=8192 P=4 | rust-simd | 207.20 | 205.4 | 223.9 | 264.1 | - | 322.0 | 0.15 % |
+| B=8192 P=4 | native Tier 1 | 199.77 | 197.3 | 216.9 | 255.9 | - | 317.1 | 0.15 % |
+| B=8192 P=4 | pffft Tier 2 | 138.90 | 136.8 | 142.7 | 192.9 | - | 276.7 | 0.11 % |
+| B=8192 P=16 | scalar | 711.24 | 720.2 | 810.6 | 850.7 | - | 1009.0 | 0.50 % |
+| B=8192 P=16 | rust-simd | 512.59 | 514.9 | 595.1 | 649.0 | - | 905.2 | 0.38 % |
+| B=8192 P=16 | native Tier 1 | 509.60 | 508.0 | 592.6 | 658.5 | - | 1252.8 | 0.39 % |
+| B=8192 P=16 | pffft Tier 2 | 299.16 | 287.3 | 382.9 | 461.9 | - | 804.8 | 0.27 % |
+
+## NonUniformConvolver, 32-sample callbacks (48 kHz, deadline 666.7 µs)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16k default | scalar | 12.85 | 13.2 | 14.2 | 14.4 | 14.0 | 106.0 | 2.16 % |
+| 16k default | rust-simd | 10.73 | 10.7 | 11.0 | 11.5 | 10.9 | 80.3 | 1.72 % |
+| 16k default | native Tier 1 | 10.13 | 10.2 | 10.6 | 11.0 | 10.5 | 81.3 | 1.65 % |
+| 16k large, N ≤ 8192 | scalar | 10.83 | 4.8 | 31.9 | 132.7 | 133.0 | 165.8 | 19.91 % |
+| 16k large, N ≤ 8192 | rust-simd | 6.92 | 3.9 | 15.9 | 57.9 | 58.1 | 116.6 | 8.69 % |
+| 16k large, N ≤ 8192 | native Tier 1 | 6.39 | 3.9 | 15.3 | 55.0 | 55.3 | 78.7 | 8.25 % |
+| 16k slack, N ≤ 4096 | scalar | 10.94 | 8.8 | 20.5 | 60.1 | 60.2 | 104.2 | 9.02 % |
+| 16k slack, N ≤ 4096 | rust-simd | 8.34 | 7.5 | 12.1 | 23.5 | 23.6 | 97.2 | 3.53 % |
+| 16k slack, N ≤ 4096 | native Tier 1 | 6.83 | 5.7 | 11.7 | 24.9 | 24.9 | 80.6 | 3.73 % |
+| 64k default | scalar | 29.51 | 29.2 | 31.6 | 35.2 | 30.4 | 133.5 | 5.28 % |
+| 64k default | rust-simd | 25.75 | 25.4 | 26.9 | 30.8 | 25.8 | 130.7 | 4.63 % |
+| 64k default | native Tier 1 | 25.40 | 25.1 | 26.6 | 30.3 | 25.6 | 142.8 | 4.54 % |
+| 64k large, N ≤ 16384 | scalar | 11.09 | 4.7 | 31.1 | 131.4 | 679.3 | 770.6 | 19.71 % |
+| 64k large, N ≤ 16384 | rust-simd | 6.79 | 3.7 | 14.9 | 57.8 | 364.0 | 433.7 | 8.66 % |
+| 64k large, N ≤ 16384 | native Tier 1 | 6.67 | 3.7 | 14.3 | 55.5 | 351.4 | 443.8 | 8.33 % |
+| 64k slack, N ≤ 16384 | scalar | 13.88 | 9.3 | 22.7 | 84.2 | 255.8 | 329.9 | 12.63 % |
+| 64k slack, N ≤ 16384 | rust-simd | 10.63 | 8.3 | 24.4 | 39.5 | 68.0 | 136.8 | 5.93 % |
+| 64k slack, N ≤ 16384 | native Tier 1 | 8.69 | 6.2 | 13.2 | 47.1 | 108.8 | 169.5 | 7.06 % |
+| 64k optimizer Strategy2 | scalar | 11.63 | 7.8 | 29.7 | 36.4 | 237.6 | 283.3 | 5.45 % |
+| 64k optimizer Strategy2 | rust-simd | 9.68 | 7.6 | 22.7 | 33.3 | 61.9 | 194.1 | 4.99 % |
+| 64k optimizer Strategy2 | native Tier 1 | 7.72 | 5.6 | 15.8 | 28.6 | 103.2 | 161.1 | 4.30 % |
+
+Stages (block × partitions):
+- 16k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×120 slack 896
+- 16k large, N ≤ 8192: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B4096×2 slack 4096
+- 16k slack, N ≤ 4096: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048
+- 64k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×504 slack 896
+- 64k large, N ≤ 16384: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B8192×7 slack 0
+- 64k slack, N ≤ 16384: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048, B8192×6 slack 8192
+- 64k optimizer Strategy2: direct 63, B32×4 slack 31, B128×8 slack 63, B1024×8 slack 191, B8192×7 slack 1215
+=== end native_bench BIG run 3/5 | post_khz=768000 ===
+
+=== native_bench BIG core cpu7 (taskset 80) run 4/5 | pre_khz=768000 ===
+# Native kernel benchmark
+target aarch64-linux, rust-simd = fearless_simd::Neon, pffft = NEON (4 lanes, built by gnu, asserts false), timer step 52 ns
+
+## Transform pair (forward + inverse), ns
+
+| N | scalar | rust-simd | rust-simd 4 lanes | native Tier 1 | pffft ordered | pffft unordered |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 870 | 326 | NaN | 356 | 290 | 250 |
+| 256 | 3855 | 1253 | NaN | 1273 | 986 | 867 |
+| 1024 | 18084 | 5510 | NaN | 5080 | 4240 | 3804 |
+| 4096 | 83774 | 25666 | NaN | 24543 | 20032 | 18161 |
+| 16384 | 385514 | 130094 | NaN | 133467 | 116263 | 107882 |
+
+## Spectral multiply-accumulate, ns per partition (32 partitions)
+
+| N | scalar | rust-simd | rust-simd 4 lanes | pffft zconvolve_accumulate |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 37 | 46 | NaN | 35 |
+| 256 | 131 | 160 | NaN | 90 |
+| 1024 | 516 | 571 | NaN | 358 |
+| 4096 | 1972 | 2209 | NaN | 1457 |
+| 16384 | 13360 | 13186 | NaN | 8864 |
+
+## FFI boundary (N = 64, one ordered forward transform, 9 alternated pairs)
+
+checked wrapper 107.5 ns, raw binding 106.6 ns, difference: median 0.9 ns, range 0.4 to 2.0 ns
+
+## UniformConvolver, one block per callback (48 kHz)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| B=32 P=4 | scalar | 0.98 | 1.0 | 1.0 | 1.0 | - | 88.5 | 0.15 % |
+| B=32 P=4 | rust-simd | 0.57 | 0.6 | 0.6 | 0.6 | - | 44.9 | 0.09 % |
+| B=32 P=4 | native Tier 1 | 0.59 | 0.6 | 0.6 | 0.6 | - | 50.5 | 0.09 % |
+| B=32 P=4 | pffft Tier 2 | 0.43 | 0.4 | 0.5 | 0.5 | - | 80.3 | 0.07 % |
+| B=32 P=256 | scalar | 9.55 | 9.4 | 9.9 | 10.2 | - | 90.7 | 1.53 % |
+| B=32 P=256 | rust-simd | 10.49 | 10.4 | 10.8 | 11.1 | - | 125.1 | 1.67 % |
+| B=32 P=256 | native Tier 1 | 10.44 | 10.3 | 10.7 | 11.1 | - | 71.7 | 1.67 % |
+| B=32 P=256 | pffft Tier 2 | 8.04 | 7.9 | 8.4 | 8.7 | - | 99.8 | 1.30 % |
+| B=128 P=4 | scalar | 3.95 | 3.9 | 4.3 | 4.6 | - | 101.7 | 0.17 % |
+| B=128 P=4 | rust-simd | 1.94 | 1.9 | 2.3 | 2.6 | - | 102.7 | 0.10 % |
+| B=128 P=4 | native Tier 1 | 1.95 | 1.9 | 2.3 | 2.6 | - | 50.5 | 0.10 % |
+| B=128 P=4 | pffft Tier 2 | 1.38 | 1.4 | 1.7 | 1.9 | - | 59.7 | 0.07 % |
+| B=128 P=128 | scalar | 19.27 | 19.1 | 19.7 | 20.8 | - | 91.2 | 0.78 % |
+| B=128 P=128 | rust-simd | 19.18 | 19.0 | 19.7 | 20.8 | - | 87.1 | 0.78 % |
+| B=128 P=128 | native Tier 1 | 19.70 | 19.6 | 20.2 | 21.4 | - | 79.8 | 0.80 % |
+| B=128 P=128 | pffft Tier 2 | 16.46 | 16.0 | 19.8 | 21.0 | - | 79.3 | 0.79 % |
+| B=1024 P=4 | scalar | 39.16 | 38.9 | 39.9 | 44.5 | - | 113.3 | 0.21 % |
+| B=1024 P=4 | rust-simd | 18.43 | 18.3 | 19.2 | 20.2 | - | 101.8 | 0.09 % |
+| B=1024 P=4 | native Tier 1 | 17.21 | 17.1 | 18.0 | 18.6 | - | 67.0 | 0.09 % |
+| B=1024 P=4 | pffft Tier 2 | 12.86 | 12.7 | 13.6 | 14.2 | - | 86.8 | 0.07 % |
+| B=1024 P=64 | scalar | 119.44 | 118.2 | 124.5 | 153.8 | - | 438.6 | 0.72 % |
+| B=1024 P=64 | rust-simd | 98.34 | 97.3 | 102.8 | 126.2 | - | 196.8 | 0.59 % |
+| B=1024 P=64 | native Tier 1 | 96.09 | 95.1 | 100.4 | 124.2 | - | 198.2 | 0.58 % |
+| B=1024 P=64 | pffft Tier 2 | 71.19 | 69.1 | 84.7 | 93.9 | - | 169.8 | 0.44 % |
+| B=8192 P=4 | scalar | 395.79 | 392.6 | 418.3 | 448.0 | - | 545.8 | 0.26 % |
+| B=8192 P=4 | rust-simd | 206.01 | 205.5 | 216.3 | 254.4 | - | 303.5 | 0.15 % |
+| B=8192 P=4 | native Tier 1 | 199.34 | 197.7 | 209.5 | 246.4 | - | 291.9 | 0.14 % |
+| B=8192 P=4 | pffft Tier 2 | 136.46 | 135.5 | 139.6 | 166.1 | - | 327.2 | 0.10 % |
+| B=8192 P=16 | scalar | 609.55 | 604.6 | 645.9 | 682.3 | - | 732.8 | 0.40 % |
+| B=8192 P=16 | rust-simd | 433.92 | 429.5 | 467.9 | 504.1 | - | 546.9 | 0.30 % |
+| B=8192 P=16 | native Tier 1 | 431.11 | 425.9 | 461.2 | 495.9 | - | 534.8 | 0.29 % |
+| B=8192 P=16 | pffft Tier 2 | 253.54 | 249.6 | 279.4 | 312.4 | - | 389.6 | 0.18 % |
+
+## NonUniformConvolver, 32-sample callbacks (48 kHz, deadline 666.7 µs)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16k default | scalar | 10.47 | 10.7 | 11.6 | 11.9 | 11.5 | 97.8 | 1.78 % |
+| 16k default | rust-simd | 8.86 | 8.7 | 9.1 | 9.6 | 8.9 | 1359.5 | 1.44 % |
+| 16k default | native Tier 1 | 8.34 | 8.4 | 8.8 | 9.2 | 8.6 | 109.1 | 1.38 % |
+| 16k large, N ≤ 8192 | scalar | 8.89 | 4.0 | 26.0 | 108.3 | 108.6 | 189.7 | 16.25 % |
+| 16k large, N ≤ 8192 | rust-simd | 5.73 | 3.2 | 13.2 | 47.6 | 47.9 | 115.5 | 7.14 % |
+| 16k large, N ≤ 8192 | native Tier 1 | 5.28 | 3.2 | 12.5 | 45.3 | 45.6 | 144.5 | 6.79 % |
+| 16k slack, N ≤ 4096 | scalar | 8.95 | 7.2 | 16.8 | 49.1 | 49.2 | 84.0 | 7.37 % |
+| 16k slack, N ≤ 4096 | rust-simd | 6.80 | 6.1 | 9.9 | 19.2 | 19.3 | 78.9 | 2.88 % |
+| 16k slack, N ≤ 4096 | native Tier 1 | 5.62 | 4.7 | 9.6 | 20.3 | 20.4 | 75.9 | 3.05 % |
+| 64k default | scalar | 24.64 | 24.4 | 26.4 | 28.3 | 25.3 | 134.3 | 4.24 % |
+| 64k default | rust-simd | 21.52 | 21.2 | 22.4 | 24.5 | 21.4 | 118.5 | 3.67 % |
+| 64k default | native Tier 1 | 20.85 | 20.6 | 22.0 | 24.5 | 21.0 | 107.1 | 3.67 % |
+| 64k large, N ≤ 16384 | scalar | 9.10 | 3.8 | 25.4 | 107.0 | 562.5 | 627.2 | 16.05 % |
+| 64k large, N ≤ 16384 | rust-simd | 5.56 | 3.0 | 12.1 | 47.0 | 301.3 | 342.7 | 7.05 % |
+| 64k large, N ≤ 16384 | native Tier 1 | 5.49 | 3.0 | 11.7 | 45.1 | 293.4 | 347.0 | 6.76 % |
+| 64k slack, N ≤ 16384 | scalar | 11.36 | 7.7 | 19.4 | 69.5 | 211.1 | 320.7 | 10.43 % |
+| 64k slack, N ≤ 16384 | rust-simd | 8.74 | 6.8 | 20.0 | 32.7 | 55.7 | 113.8 | 4.91 % |
+| 64k slack, N ≤ 16384 | native Tier 1 | 7.15 | 5.1 | 11.1 | 39.7 | 89.7 | 117.9 | 5.96 % |
+| 64k optimizer Strategy2 | scalar | 9.55 | 6.4 | 24.7 | 29.3 | 195.6 | 236.0 | 4.40 % |
+| 64k optimizer Strategy2 | rust-simd | 7.95 | 6.2 | 18.6 | 25.2 | 52.1 | 109.0 | 3.78 % |
+| 64k optimizer Strategy2 | native Tier 1 | 6.36 | 4.6 | 13.0 | 24.4 | 84.4 | 155.9 | 3.66 % |
+
+Stages (block × partitions):
+- 16k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×120 slack 896
+- 16k large, N ≤ 8192: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B4096×2 slack 4096
+- 16k slack, N ≤ 4096: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048
+- 64k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×504 slack 896
+- 64k large, N ≤ 16384: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B8192×7 slack 0
+- 64k slack, N ≤ 16384: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048, B8192×6 slack 8192
+- 64k optimizer Strategy2: direct 63, B32×4 slack 31, B128×8 slack 63, B1024×8 slack 191, B8192×7 slack 1215
+=== end native_bench BIG run 4/5 | post_khz=768000 ===
+
+=== native_bench BIG core cpu7 (taskset 80) run 5/5 | pre_khz=768000 ===
+# Native kernel benchmark
+target aarch64-linux, rust-simd = fearless_simd::Neon, pffft = NEON (4 lanes, built by gnu, asserts false), timer step 52 ns
+
+## Transform pair (forward + inverse), ns
+
+| N | scalar | rust-simd | rust-simd 4 lanes | native Tier 1 | pffft ordered | pffft unordered |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 711 | 269 | NaN | 292 | 237 | 205 |
+| 256 | 3152 | 1024 | NaN | 1045 | 808 | 709 |
+| 1024 | 14797 | 4499 | NaN | 4145 | 3463 | 3115 |
+| 4096 | 68317 | 21035 | NaN | 20090 | 16360 | 14866 |
+| 16384 | 318281 | 106011 | NaN | 108542 | 92845 | 86113 |
+
+## Spectral multiply-accumulate, ns per partition (32 partitions)
+
+| N | scalar | rust-simd | rust-simd 4 lanes | pffft zconvolve_accumulate |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 31 | 38 | NaN | 28 |
+| 256 | 108 | 130 | NaN | 90 |
+| 1024 | 510 | 562 | NaN | 359 |
+| 4096 | 1982 | 2225 | NaN | 1435 |
+| 16384 | 14008 | 14015 | NaN | 8947 |
+
+## FFI boundary (N = 64, one ordered forward transform, 9 alternated pairs)
+
+checked wrapper 107.1 ns, raw binding 106.5 ns, difference: median 0.7 ns, range -0.7 to 1.7 ns
+
+## UniformConvolver, one block per callback (48 kHz)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| B=32 P=4 | scalar | 0.98 | 1.0 | 1.0 | 1.0 | - | 51.4 | 0.15 % |
+| B=32 P=4 | rust-simd | 0.57 | 0.6 | 0.6 | 0.6 | - | 50.0 | 0.09 % |
+| B=32 P=4 | native Tier 1 | 0.59 | 0.6 | 0.6 | 0.6 | - | 32.2 | 0.09 % |
+| B=32 P=4 | pffft Tier 2 | 0.44 | 0.4 | 0.5 | 0.5 | - | 90.7 | 0.07 % |
+| B=32 P=256 | scalar | 9.55 | 9.4 | 9.9 | 10.3 | - | 89.0 | 1.55 % |
+| B=32 P=256 | rust-simd | 10.51 | 10.4 | 10.8 | 11.2 | - | 126.8 | 1.68 % |
+| B=32 P=256 | native Tier 1 | 10.45 | 10.3 | 10.8 | 11.1 | - | 82.4 | 1.67 % |
+| B=32 P=256 | pffft Tier 2 | 8.02 | 7.9 | 8.3 | 8.6 | - | 96.5 | 1.30 % |
+| B=128 P=4 | scalar | 3.95 | 3.9 | 4.3 | 4.6 | - | 81.8 | 0.17 % |
+| B=128 P=4 | rust-simd | 1.94 | 1.9 | 2.3 | 2.6 | - | 85.8 | 0.10 % |
+| B=128 P=4 | native Tier 1 | 1.94 | 1.9 | 2.3 | 2.6 | - | 66.7 | 0.10 % |
+| B=128 P=4 | pffft Tier 2 | 1.39 | 1.4 | 1.7 | 1.9 | - | 48.6 | 0.07 % |
+| B=128 P=128 | scalar | 19.23 | 19.0 | 19.7 | 20.6 | - | 89.8 | 0.77 % |
+| B=128 P=128 | rust-simd | 19.74 | 19.0 | 19.6 | 20.8 | - | 3726.0 | 0.78 % |
+| B=128 P=128 | native Tier 1 | 19.45 | 19.1 | 19.6 | 21.4 | - | 474.1 | 0.80 % |
+| B=128 P=128 | pffft Tier 2 | 16.26 | 16.0 | 18.4 | 19.4 | - | 68.0 | 0.73 % |
+| B=1024 P=4 | scalar | 38.65 | 38.4 | 39.4 | 44.1 | - | 104.6 | 0.21 % |
+| B=1024 P=4 | rust-simd | 18.34 | 18.2 | 19.1 | 20.1 | - | 91.2 | 0.09 % |
+| B=1024 P=4 | native Tier 1 | 17.21 | 17.1 | 18.0 | 18.6 | - | 85.7 | 0.09 % |
+| B=1024 P=4 | pffft Tier 2 | 12.91 | 12.8 | 13.6 | 14.2 | - | 72.2 | 0.07 % |
+| B=1024 P=64 | scalar | 111.92 | 110.9 | 114.9 | 142.6 | - | 204.7 | 0.67 % |
+| B=1024 P=64 | rust-simd | 99.81 | 98.8 | 104.2 | 128.7 | - | 207.4 | 0.60 % |
+| B=1024 P=64 | native Tier 1 | 94.66 | 93.8 | 98.1 | 119.6 | - | 181.2 | 0.56 % |
+| B=1024 P=64 | pffft Tier 2 | 73.06 | 71.4 | 84.3 | 93.0 | - | 148.4 | 0.44 % |
+| B=8192 P=4 | scalar | 397.12 | 394.0 | 420.1 | 449.8 | - | 484.6 | 0.26 % |
+| B=8192 P=4 | rust-simd | 207.07 | 206.2 | 218.1 | 255.5 | - | 303.2 | 0.15 % |
+| B=8192 P=4 | native Tier 1 | 200.21 | 198.5 | 210.9 | 245.1 | - | 287.3 | 0.14 % |
+| B=8192 P=4 | pffft Tier 2 | 137.99 | 137.1 | 140.9 | 167.9 | - | 227.1 | 0.10 % |
+| B=8192 P=16 | scalar | 672.44 | 698.7 | 752.3 | 791.2 | - | 853.6 | 0.46 % |
+| B=8192 P=16 | rust-simd | 463.17 | 469.1 | 521.5 | 555.2 | - | 1896.0 | 0.33 % |
+| B=8192 P=16 | native Tier 1 | 464.99 | 472.3 | 521.0 | 551.7 | - | 648.9 | 0.32 % |
+| B=8192 P=16 | pffft Tier 2 | 270.89 | 277.3 | 302.3 | 340.8 | - | 490.3 | 0.20 % |
+
+## NonUniformConvolver, 32-sample callbacks (48 kHz, deadline 666.7 µs)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16k default | scalar | 12.78 | 13.1 | 14.2 | 14.4 | 14.0 | 101.9 | 2.16 % |
+| 16k default | rust-simd | 10.70 | 10.7 | 11.0 | 11.5 | 10.8 | 79.2 | 1.72 % |
+| 16k default | native Tier 1 | 10.11 | 10.2 | 10.6 | 11.0 | 10.5 | 65.1 | 1.66 % |
+| 16k large, N ≤ 8192 | scalar | 10.83 | 4.8 | 31.9 | 132.2 | 132.6 | 236.0 | 19.84 % |
+| 16k large, N ≤ 8192 | rust-simd | 6.91 | 3.9 | 16.0 | 57.9 | 58.3 | 109.4 | 8.69 % |
+| 16k large, N ≤ 8192 | native Tier 1 | 6.42 | 3.9 | 15.3 | 55.2 | 55.5 | 142.1 | 8.28 % |
+| 16k slack, N ≤ 4096 | scalar | 10.95 | 8.8 | 20.5 | 60.1 | 60.1 | 108.7 | 9.01 % |
+| 16k slack, N ≤ 4096 | rust-simd | 8.33 | 7.4 | 12.2 | 23.7 | 23.8 | 82.6 | 3.55 % |
+| 16k slack, N ≤ 4096 | native Tier 1 | 6.87 | 5.7 | 11.8 | 24.9 | 24.9 | 97.6 | 3.74 % |
+| 64k default | scalar | 29.61 | 29.4 | 31.4 | 35.2 | 30.5 | 134.1 | 5.27 % |
+| 64k default | rust-simd | 25.92 | 25.6 | 27.2 | 31.2 | 26.0 | 122.9 | 4.68 % |
+| 64k default | native Tier 1 | 25.36 | 25.1 | 26.6 | 30.6 | 25.4 | 136.9 | 4.59 % |
+| 64k large, N ≤ 16384 | scalar | 11.09 | 4.7 | 31.0 | 131.1 | 681.3 | 777.5 | 19.66 % |
+| 64k large, N ≤ 16384 | rust-simd | 6.80 | 3.7 | 14.8 | 57.7 | 366.0 | 436.3 | 8.66 % |
+| 64k large, N ≤ 16384 | native Tier 1 | 6.66 | 3.7 | 14.2 | 54.9 | 349.8 | 428.7 | 8.24 % |
+| 64k slack, N ≤ 16384 | scalar | 13.89 | 9.3 | 23.1 | 83.3 | 258.1 | 331.7 | 12.49 % |
+| 64k slack, N ≤ 16384 | rust-simd | 10.97 | 8.3 | 24.5 | 40.6 | 68.2 | 5320.7 | 6.09 % |
+| 64k slack, N ≤ 16384 | native Tier 1 | 8.66 | 6.2 | 13.6 | 47.4 | 108.3 | 139.1 | 7.11 % |
+| 64k optimizer Strategy2 | scalar | 11.63 | 7.8 | 29.4 | 36.8 | 239.4 | 310.2 | 5.52 % |
+| 64k optimizer Strategy2 | rust-simd | 9.68 | 7.6 | 22.6 | 30.6 | 62.6 | 104.2 | 4.59 % |
+| 64k optimizer Strategy2 | native Tier 1 | 7.69 | 5.6 | 15.8 | 27.9 | 102.1 | 135.5 | 4.18 % |
+
+Stages (block × partitions):
+- 16k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×120 slack 896
+- 16k large, N ≤ 8192: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B4096×2 slack 4096
+- 16k slack, N ≤ 4096: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048
+- 64k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×504 slack 896
+- 64k large, N ≤ 16384: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B8192×7 slack 0
+- 64k slack, N ≤ 16384: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048, B8192×6 slack 8192
+- 64k optimizer Strategy2: direct 63, B32×4 slack 31, B128×8 slack 63, B1024×8 slack 191, B8192×7 slack 1215
+=== end native_bench BIG run 5/5 | post_khz=1804800 ===
+
+=== native_bench LITTLE core cpu0 (taskset 01) reference run 1/1 | pre_khz=1900800 ===
+# Native kernel benchmark
+target aarch64-linux, rust-simd = fearless_simd::Neon, pffft = NEON (4 lanes, built by gnu, asserts false), timer step 52 ns
+
+## Transform pair (forward + inverse), ns
+
+| N | scalar | rust-simd | rust-simd 4 lanes | native Tier 1 | pffft ordered | pffft unordered |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 1826 | 908 | NaN | 1082 | 831 | 697 |
+| 256 | 8853 | 3521 | NaN | 4031 | 2972 | 2537 |
+| 1024 | 42421 | 16025 | NaN | 16171 | 12985 | 11412 |
+| 4096 | 210534 | 88744 | NaN | 88548 | 75387 | 65552 |
+| 16384 | 1007539 | 904167 | NaN | 625260 | 510768 | 478275 |
+
+## Spectral multiply-accumulate, ns per partition (32 partitions)
+
+| N | scalar | rust-simd | rust-simd 4 lanes | pffft zconvolve_accumulate |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 181 | 171 | NaN | 150 |
+| 256 | 759 | 747 | NaN | 561 |
+| 1024 | 2969 | 2762 | NaN | 2143 |
+| 4096 | 16316 | 15038 | NaN | 10349 |
+| 16384 | 87319 | 83014 | NaN | 52172 |
+
+## FFI boundary (N = 64, one ordered forward transform, 9 alternated pairs)
+
+checked wrapper 379.5 ns, raw binding 374.4 ns, difference: median 4.5 ns, range 1.8 to 8.1 ns
+
+## UniformConvolver, one block per callback (48 kHz)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| B=32 P=4 | scalar | 3.19 | 3.1 | 3.2 | 3.2 | - | 377.1 | 0.48 % |
+| B=32 P=4 | rust-simd | 2.27 | 2.2 | 2.2 | 2.3 | - | 274.5 | 0.35 % |
+| B=32 P=4 | native Tier 1 | 2.38 | 2.3 | 2.4 | 2.4 | - | 321.2 | 0.37 % |
+| B=32 P=4 | pffft Tier 2 | 1.71 | 1.7 | 1.7 | 1.8 | - | 248.8 | 0.27 % |
+| B=32 P=256 | scalar | 67.91 | 67.5 | 69.3 | 97.4 | - | 251.7 | 14.62 % |
+| B=32 P=256 | rust-simd | 63.67 | 63.4 | 64.9 | 93.4 | - | 420.2 | 14.01 % |
+| B=32 P=256 | native Tier 1 | 63.67 | 63.1 | 64.7 | 93.5 | - | 251.1 | 14.02 % |
+| B=32 P=256 | pffft Tier 2 | 48.14 | 47.6 | 48.8 | 67.0 | - | 738.5 | 10.05 % |
+| B=128 P=4 | scalar | 13.36 | 13.0 | 13.2 | 14.6 | - | 2039.7 | 0.55 % |
+| B=128 P=4 | rust-simd | 7.95 | 7.7 | 8.0 | 8.8 | - | 384.6 | 0.33 % |
+| B=128 P=4 | native Tier 1 | 8.24 | 7.9 | 8.2 | 9.1 | - | 436.9 | 0.34 % |
+| B=128 P=4 | pffft Tier 2 | 5.96 | 5.8 | 6.0 | 6.5 | - | 357.5 | 0.24 % |
+| B=128 P=128 | scalar | 118.00 | 115.9 | 119.8 | 176.9 | - | 452.8 | 6.63 % |
+| B=128 P=128 | rust-simd | 103.91 | 102.1 | 106.1 | 154.8 | - | 302.3 | 5.80 % |
+| B=128 P=128 | native Tier 1 | 105.52 | 104.0 | 106.6 | 149.0 | - | 302.8 | 5.59 % |
+| B=128 P=128 | pffft Tier 2 | 85.71 | 83.9 | 88.0 | 129.5 | - | 284.9 | 4.86 % |
+| B=1024 P=4 | scalar | 147.23 | 143.0 | 177.6 | 281.8 | - | 1133.3 | 1.32 % |
+| B=1024 P=4 | rust-simd | 96.21 | 93.0 | 105.8 | 200.1 | - | 1615.4 | 0.94 % |
+| B=1024 P=4 | native Tier 1 | 91.49 | 90.6 | 97.2 | 189.4 | - | 892.9 | 0.89 % |
+| B=1024 P=4 | pffft Tier 2 | 58.54 | 56.1 | 59.9 | 127.3 | - | 300.3 | 0.60 % |
+| B=1024 P=64 | scalar | 657.24 | 627.8 | 811.9 | 940.3 | - | 3515.2 | 4.41 % |
+| B=1024 P=64 | rust-simd | 599.57 | 566.0 | 782.6 | 923.3 | - | 1669.2 | 4.33 % |
+| B=1024 P=64 | native Tier 1 | 566.42 | 514.4 | 785.9 | 1012.8 | - | 7610.5 | 4.75 % |
+| B=1024 P=64 | pffft Tier 2 | 489.17 | 458.0 | 637.7 | 769.8 | - | 4747.6 | 3.61 % |
+| B=8192 P=4 | scalar | 1492.13 | 1452.7 | 1637.7 | 1762.0 | - | 2654.8 | 1.03 % |
+| B=8192 P=4 | rust-simd | 1561.45 | 1543.4 | 1707.9 | 1824.1 | - | 2419.4 | 1.07 % |
+| B=8192 P=4 | native Tier 1 | 1105.92 | 1073.6 | 1235.8 | 1367.0 | - | 2752.8 | 0.80 % |
+| B=8192 P=4 | pffft Tier 2 | 791.76 | 767.3 | 910.1 | 1039.0 | - | 5649.9 | 0.61 % |
+| B=8192 P=16 | scalar | 2595.79 | 2582.5 | 2780.3 | 3123.8 | - | 5812.1 | 1.83 % |
+| B=8192 P=16 | rust-simd | 2624.47 | 2606.8 | 2830.9 | 3023.3 | - | 9616.8 | 1.77 % |
+| B=8192 P=16 | native Tier 1 | 2171.11 | 2157.1 | 2342.6 | 2459.8 | - | 12030.8 | 1.44 % |
+| B=8192 P=16 | pffft Tier 2 | 1792.96 | 1780.9 | 1953.7 | 2069.6 | - | 2688.2 | 1.21 % |
+
+## NonUniformConvolver, 32-sample callbacks (48 kHz, deadline 666.7 µs)
+
+| scenario | path | mean µs | median µs | P95 µs | P99 µs | worst phase µs | max µs | P99 / deadline |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16k default | scalar | 52.26 | 50.8 | 59.1 | 80.1 | 57.8 | 299.2 | 12.02 % |
+| 16k default | rust-simd | 47.71 | 46.7 | 50.4 | 75.6 | 48.9 | 244.9 | 11.34 % |
+| 16k default | native Tier 1 | 45.94 | 44.9 | 49.1 | 75.9 | 47.0 | 328.7 | 11.38 % |
+| 16k large, N ≤ 8192 | scalar | 34.88 | 14.7 | 100.2 | 458.1 | 462.1 | 689.7 | 68.71 % |
+| 16k large, N ≤ 8192 | rust-simd | 26.28 | 13.0 | 68.6 | 278.4 | 283.0 | 550.2 | 41.76 % |
+| 16k large, N ≤ 8192 | native Tier 1 | 24.45 | 12.7 | 58.1 | 260.9 | 264.7 | 487.0 | 39.14 % |
+| 16k slack, N ≤ 4096 | scalar | 36.66 | 26.9 | 77.9 | 176.6 | 176.7 | 405.1 | 26.48 % |
+| 16k slack, N ≤ 4096 | rust-simd | 30.81 | 28.1 | 52.0 | 61.2 | 59.7 | 260.0 | 9.19 % |
+| 16k slack, N ≤ 4096 | native Tier 1 | 25.84 | 20.9 | 55.2 | 86.4 | 86.2 | 230.8 | 12.96 % |
+| 64k default | scalar | 219.88 | 212.0 | 285.4 | 379.0 | 220.9 | 666.8 | 56.85 % |
+| 64k default | rust-simd | 199.90 | 189.7 | 274.7 | 363.1 | 191.7 | 822.0 | 54.47 % |
+| 64k default | native Tier 1 | 193.01 | 183.0 | 265.2 | 354.8 | 189.7 | 7339.3 | 53.22 % |
+| 64k large, N ≤ 16384 | scalar | 35.28 | 14.0 | 85.8 | 441.8 | 2288.8 | 2669.4 | 66.27 % |
+| 64k large, N ≤ 16384 | rust-simd | 29.12 | 12.1 | 54.3 | 309.4 | 2163.0 | 2451.8 | 46.41 % |
+| 64k large, N ≤ 16384 | native Tier 1 | 27.85 | 12.3 | 53.5 | 302.5 | 1797.1 | 2066.7 | 45.38 % |
+| 64k slack, N ≤ 16384 | scalar | 49.78 | 30.4 | 149.6 | 321.7 | 801.0 | 1383.0 | 48.25 % |
+| 64k slack, N ≤ 16384 | rust-simd | 43.51 | 31.8 | 108.9 | 205.4 | 224.2 | 636.5 | 30.80 % |
+| 64k slack, N ≤ 16384 | native Tier 1 | 37.08 | 23.6 | 88.9 | 268.2 | 502.2 | 801.0 | 40.23 % |
+| 64k optimizer Strategy2 | scalar | 37.89 | 23.2 | 89.5 | 225.3 | 678.2 | 7492.2 | 33.80 % |
+| 64k optimizer Strategy2 | rust-simd | 33.26 | 22.1 | 98.6 | 193.7 | 203.8 | 412.7 | 29.05 % |
+| 64k optimizer Strategy2 | native Tier 1 | 29.38 | 18.0 | 73.6 | 218.4 | 468.4 | 897.6 | 32.76 % |
+
+Stages (block × partitions):
+- 16k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×120 slack 896
+- 16k large, N ≤ 8192: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B4096×2 slack 4096
+- 16k slack, N ≤ 4096: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048
+- 64k default: direct 32, B32×7 slack 0, B64×12 slack 192, B128×504 slack 896
+- 64k large, N ≤ 16384: direct 32, B32×3 slack 0, B128×3 slack 0, B512×3 slack 0, B2048×3 slack 0, B8192×7 slack 0
+- 64k slack, N ≤ 16384: direct 64, B32×6 slack 32, B128×6 slack 128, B512×6 slack 512, B2048×6 slack 2048, B8192×6 slack 8192
+- 64k optimizer Strategy2: direct 63, B32×4 slack 31, B128×8 slack 63, B1024×8 slack 191, B8192×7 slack 1215
+=== end native_bench LITTLE run 1/1 | post_khz=576000 ===
+
+=== fft_backends_bench (--features std) BIG core cpu7 (taskset 80) | pre_khz=768000 ===
+=== SIMD FFT Backends & Tail-Spreading Benchmarks ===
+Host best SIMD backend: fearless_simd::Neon
+Note: wider SIMD backend not active (only baseline fearless_simd::Neon detected; pass --features std for runtime CPU detection).
+
+--- 1. Separated FFT Stage Costs: RFFT vs IFFT (ns/call, 32 reps x 2000 iters) ---
+Backend                  N      RFFT(ns)   IFFT(ns)   Total(ns)  vs Micro   Scratch(B)
+MicroFftBackend          64     325.5      376.0      701.5      (mean=704.9     ±3.6     n=2000) 1.00x    256       
+SimdFixedFft(Scalar)     64     358.1      281.6      639.6      (mean=642.3     ±1.7     n=2000) 1.10x    256       
+SimdFixedFft(NEON)       64     144.8      125.3      270.2      (mean=273.0     ±2.1     n=2000) 2.60x    256       
+
+MicroFftBackend          128    642.9      813.8      1456.7     (mean=1465.5    ±4.1     n=2000) 1.00x    512       
+SimdFixedFft(Scalar)     128    752.0      660.8      1412.8     (mean=1421.1    ±3.8     n=2000) 1.03x    512       
+SimdFixedFft(NEON)       128    286.4      266.9      553.4      (mean=556.8     ±2.0     n=2000) 2.63x    512       
+
+MicroFftBackend          256    1367.2     1733.4     3100.6     (mean=3117.8    ±5.4     n=2000) 1.00x    1024      
+SimdFixedFft(Scalar)     256    1573.9     1417.6     2991.5     (mean=3007.0    ±5.2     n=2000) 1.04x    1024      
+SimdFixedFft(NEON)       256    529.0      493.2      1022.2     (mean=1030.8    ±3.9     n=2000) 3.03x    1024      
+
+MicroFftBackend          512    2978.5     3645.8     6624.3     (mean=6656.9    ±6.9     n=2000) 1.00x    2048      
+SimdFixedFft(Scalar)     512    3557.9     3391.9     6949.9     (mean=6984.0    ±6.7     n=2000) 0.95x    2048      
+SimdFixedFft(NEON)       512    1144.2     1114.9     2259.2     (mean=2274.4    ±5.1     n=2000) 2.93x    2048      
+
+MicroFftBackend          1024   6556.0     7988.2     14544.2    (mean=14627.5   ±23.9    n=2000) 1.00x    4096      
+SimdFixedFft(Scalar)     1024   7434.9     7083.4     14518.2    (mean=14584.0   ±20.9    n=2000) 1.00x    4096      
+SimdFixedFft(NEON)       1024   2291.8     2213.5     4505.2     (mean=4541.2    ±18.1    n=2000) 3.23x    4096      
+
+MicroFftBackend          2048   14336.0    17116.0    31452.0    (mean=31629.9   ±34.1    n=2000) 1.00x    8192      
+SimdFixedFft(Scalar)     2048   18157.5    16816.4    34973.9    (mean=35145.1   ±33.9    n=2000) 0.90x    8192      
+SimdFixedFft(NEON)       2048   5117.1     5052.1     10169.2    (mean=10236.3   ±21.7    n=2000) 3.09x    8192      
+
+MicroFftBackend          4096   30729.0    36562.5    67291.5    (mean=67699.8   ±200.1   n=512 ) 1.00x    16384     
+SimdFixedFft(Scalar)     4096   36068.0    34792.0    70860.0    (mean=71446.8   ±302.7   n=512 ) 0.95x    16384     
+SimdFixedFft(NEON)       4096   10599.0    10391.0    20990.0    (mean=21158.1   ±120.7   n=512 ) 3.21x    16384     
+
+MicroFftBackend          8192   67786.5    79010.5    146797.0   (mean=148062.1  ±588.9   n=512 ) 1.00x    32768     
+SimdFixedFft(Scalar)     8192   83333.5    81823.0    165156.5   (mean=166205.2  ±380.1   n=512 ) 0.89x    32768     
+SimdFixedFft(NEON)       8192   24062.5    23854.0    47916.5    (mean=48324.5   ±281.9   n=512 ) 3.06x    32768     
+
+MicroFftBackend          16384  145468.5   167864.5   313333.0   (mean=315200.7  ±413.7   n=512 ) 1.00x    65536     
+SimdFixedFft(Scalar)     16384  180078.5   171120.0   351198.5   (mean=352672.9  ±366.4   n=512 ) 0.89x    65536     
+SimdFixedFft(NEON)       16384  54948.0    51536.5    106484.5   (mean=107194.8  ±326.4   n=512 ) 2.94x    65536     
+
+--- 1b. Isolated Kernel Timings (ns/call) for CostModel Calibration ---
+CMAC Scalar   bins=33    med=    28.5 ns (0.863 ns/bin)
+CMAC Scalar   bins=65    med=    48.8 ns (0.751 ns/bin)
+CMAC Scalar   bins=129   med=    89.5 ns (0.694 ns/bin)
+CMAC Scalar   bins=257   med=   171.7 ns (0.668 ns/bin)
+CMAC Scalar   bins=513   med=   345.0 ns (0.673 ns/bin)
+CMAC Scalar   bins=1025  med=   670.6 ns (0.654 ns/bin)
+CMAC Scalar   bins=2049  med=  1341.1 ns (0.655 ns/bin)
+CMAC Scalar   bins=4097  med=  3671.9 ns (0.896 ns/bin)
+CMAC Scalar   bins=8193  med=  8398.4 ns (1.025 ns/bin)
+DOT  Scalar   taps=64    med=    48.0 ns (0.750 ns/tap)
+
+CMAC NEON     bins=33    med=    25.2 ns (0.765 ns/bin)
+CMAC NEON     bins=65    med=    43.9 ns (0.676 ns/bin)
+CMAC NEON     bins=129   med=    77.3 ns (0.599 ns/bin)
+CMAC NEON     bins=257   med=   146.5 ns (0.570 ns/bin)
+CMAC NEON     bins=513   med=   293.0 ns (0.571 ns/bin)
+CMAC NEON     bins=1025  med=   592.4 ns (0.578 ns/bin)
+CMAC NEON     bins=2049  med=  1126.2 ns (0.550 ns/bin)
+CMAC NEON     bins=4097  med=  3496.1 ns (0.853 ns/bin)
+CMAC NEON     bins=8193  med=  8483.0 ns (1.035 ns/bin)
+DOT  NEON     taps=64    med=    17.5 ns (0.273 ns/tap)
+
+--- 2. Full UniformConvolver FDL Comparison (48 kHz) ---
+FFT Backend              IR     Blk   Med(us)  p99(us)  Max(us)  p99/Dead%  Mem(KiB)
+MicroFftBackend          256    32    1.15     1.51     21.77    0.23     % 5.01    
+SimdFixedFft(NEON)       256    32    0.68     0.73     1.20     0.11     % 5.01    
+
+MicroFftBackend          2048   32    3.12     3.65     7.50     0.55     % 33.88   
+SimdFixedFft(NEON)       2048   32    2.71     3.23     57.45    0.48     % 33.88   
+
+MicroFftBackend          2048   64    3.70     4.17     85.78    0.31     % 34.26   
+SimdFixedFft(NEON)       2048   64    2.81     3.23     23.80    0.24     % 34.26   
+
+MicroFftBackend          2048   128   5.36     5.83     61.15    0.22     % 35.76   
+SimdFixedFft(NEON)       2048   128   3.28     3.70     39.38    0.14     % 35.76   
+
+MicroFftBackend          16383  64    19.06    20.16    87.76    1.51     % 261.76  
+SimdFixedFft(NEON)       16383  64    18.39    19.43    54.43    1.46     % 261.76  
+
+MicroFftBackend          16383  128   20.83    22.29    89.11    0.84     % 261.51  
+SimdFixedFft(NEON)       16383  128   18.70    19.69    49.74    0.74     % 261.51  
+
+--- 3. Fase E: Hybrid(H128/T128) @ Blk=32 (4-Callback Cycle: Med P0..P3 | p99 P0..P3 | Worst p99/666.67us) ---
+FFT Backend              IR     Mode   MedP0   MedP1   MedP2   MedP3   | p99P0   p99P1   p99P2   p99P3   | Peak%  
+MicroFftBackend          2048   BURST  1.61    1.56    1.56    6.67    | 2.14    2.24    2.08    7.45    | 1.12  %
+MicroFftBackend          2048   SPREAD 2.13    2.19    2.19    5.00    | 2.50    2.86    2.24    5.52    | 0.83  %
+SimdFixedFft(NEON)       2048   BURST  1.61    1.51    1.51    4.58    | 1.77    2.03    1.56    5.16    | 0.77  %
+SimdFixedFft(NEON)       2048   SPREAD 2.13    2.19    2.19    2.92    | 2.19    2.66    2.19    3.44    | 0.52  %
+
+MicroFftBackend          16383  BURST  1.61    1.51    1.51    22.08   | 2.24    2.03    2.24    23.59   | 3.54  %
+MicroFftBackend          16383  SPREAD 7.50    7.40    7.45    5.16    | 8.12    7.92    8.12    5.78    | 1.22  %
+SimdFixedFft(NEON)       16383  BURST  1.61    1.51    1.51    19.79   | 2.03    1.93    2.13    21.72   | 3.26  %
+SimdFixedFft(NEON)       16383  SPREAD 7.50    7.40    7.45    3.02    | 7.97    8.02    8.07    3.70    | 1.21  %
+
+=== end fft_backends_bench BIG | post_khz=768000 ===
+
+=== fft_backends_bench (--features std) LITTLE core cpu0 (taskset 01) | pre_khz=1900800 ===
+=== SIMD FFT Backends & Tail-Spreading Benchmarks ===
+Host best SIMD backend: fearless_simd::Neon
+Note: wider SIMD backend not active (only baseline fearless_simd::Neon detected; pass --features std for runtime CPU detection).
+
+--- 1. Separated FFT Stage Costs: RFFT vs IFFT (ns/call, 32 reps x 2000 iters) ---
+Backend                  N      RFFT(ns)   IFFT(ns)   Total(ns)  vs Micro   Scratch(B)
+MicroFftBackend          64     813.8      983.1      1796.9     (mean=1826.5    ±13.0    n=2000) 1.00x    256       
+SimdFixedFft(Scalar)     64     996.1      690.1      1686.2     (mean=1708.1    ±10.2    n=2000) 1.07x    256       
+SimdFixedFft(NEON)       64     473.7      421.5      895.2      (mean=911.2     ±7.7     n=2000) 2.01x    256       
+
+MicroFftBackend          128    1725.2     2464.2     4189.4     (mean=4252.1    ±17.2    n=2000) 1.00x    512       
+SimdFixedFft(Scalar)     128    2015.0     1629.2     3644.2     (mean=3703.5    ±14.7    n=2000) 1.15x    512       
+SimdFixedFft(NEON)       128    981.4      908.2      1889.6     (mean=1916.5    ±11.1    n=2000) 2.22x    512       
+
+MicroFftBackend          256    3675.1     5125.3     8800.5     (mean=8924.3    ±23.4    n=2000) 1.00x    1024      
+SimdFixedFft(Scalar)     256    4179.7     3419.6     7599.3     (mean=7704.3    ±22.1    n=2000) 1.16x    1024      
+SimdFixedFft(NEON)       256    1782.2     1704.1     3486.3     (mean=3540.1    ±15.3    n=2000) 2.52x    1024      
+
+MicroFftBackend          512    8058.3     10960.3    19018.6    (mean=19459.1   ±157.5   n=2000) 1.00x    2048      
+SimdFixedFft(Scalar)     512    9350.6     8393.5     17744.1    (mean=18025.0   ±35.8    n=2000) 1.07x    2048      
+SimdFixedFft(NEON)       512    4034.8     3968.1     8002.9     (mean=8120.8    ±23.3    n=2000) 2.38x    2048      
+
+MicroFftBackend          1024   17936.2    23756.5    41692.8    (mean=42414.9   ±116.3   n=2000) 1.00x    4096      
+SimdFixedFft(Scalar)     1024   19615.9    17506.5    37122.4    (mean=37700.0   ±102.4   n=2000) 1.12x    4096      
+SimdFixedFft(NEON)       1024   8014.4     7858.1     15872.5    (mean=16144.6   ±72.8    n=2000) 2.63x    4096      
+
+MicroFftBackend          2048   40807.2    51289.1    92096.4    (mean=93924.7   ±204.8   n=2000) 1.00x    8192      
+SimdFixedFft(Scalar)     2048   47786.5    41731.8    89518.2    (mean=91009.3   ±175.6   n=2000) 1.03x    8192      
+SimdFixedFft(NEON)       2048   19114.5    18750.0    37864.5    (mean=38543.2   ±120.8   n=2000) 2.43x    8192      
+
+MicroFftBackend          4096   93281.5    113854.0   207135.5   (mean=211749.8  ±1298.6  n=512 ) 1.00x    16384     
+SimdFixedFft(Scalar)     4096   107473.5   93333.0    200806.5   (mean=205524.9  ±1313.5  n=512 ) 1.03x    16384     
+SimdFixedFft(NEON)       4096   45937.5    44531.0    90468.5    (mean=92388.2   ±766.6   n=512 ) 2.29x    16384     
+
+MicroFftBackend          8192   199322.5   249349.0   448671.5   (mean=454208.4  ±1176.7  n=512 ) 1.00x    32768     
+SimdFixedFft(Scalar)     8192   355755.5   308593.5   664349.0   (mean=671245.2  ±1327.1  n=512 ) 0.68x    32768     
+SimdFixedFft(NEON)       8192   164062.5   154661.5   318724.0   (mean=322145.9  ±910.1   n=512 ) 1.41x    32768     
+
+MicroFftBackend          16384  443515.5   539791.5   983307.0   (mean=1009227.5 ±18234.7 n=512 ) 1.00x    65536     
+SimdFixedFft(Scalar)     16384  1334349.0  1287760.5  2622109.5  (mean=2632361.7 ±2418.4  n=512 ) 0.38x    65536     
+SimdFixedFft(NEON)       16384  459010.5   451614.5   910625.0   (mean=922478.1  ±1784.2  n=512 ) 1.08x    65536     
+
+--- 1b. Isolated Kernel Timings (ns/call) for CostModel Calibration ---
+CMAC Scalar   bins=33    med=   142.4 ns (4.316 ns/bin)
+CMAC Scalar   bins=65    med=   256.4 ns (3.944 ns/bin)
+CMAC Scalar   bins=129   med=   484.2 ns (3.754 ns/bin)
+CMAC Scalar   bins=257   med=   938.3 ns (3.651 ns/bin)
+CMAC Scalar   bins=513   med=  1862.0 ns (3.630 ns/bin)
+CMAC Scalar   bins=1025  med=  3684.9 ns (3.595 ns/bin)
+CMAC Scalar   bins=2049  med= 13385.4 ns (6.533 ns/bin)
+CMAC Scalar   bins=4097  med= 35032.6 ns (8.551 ns/bin)
+CMAC Scalar   bins=8193  med= 80214.9 ns (9.791 ns/bin)
+DOT  Scalar   taps=64    med=   181.5 ns (2.836 ns/tap)
+
+CMAC NEON     bins=33    med=   135.9 ns (4.118 ns/bin)
+CMAC NEON     bins=65    med=   240.9 ns (3.706 ns/bin)
+CMAC NEON     bins=129   med=   451.7 ns (3.501 ns/bin)
+CMAC NEON     bins=257   med=   876.5 ns (3.410 ns/bin)
+CMAC NEON     bins=513   med=  1725.4 ns (3.363 ns/bin)
+CMAC NEON     bins=1025  med=  3411.5 ns (3.328 ns/bin)
+CMAC NEON     bins=2049  med= 14492.1 ns (7.073 ns/bin)
+CMAC NEON     bins=4097  med= 38086.0 ns (9.296 ns/bin)
+CMAC NEON     bins=8193  med= 81699.2 ns (9.972 ns/bin)
+DOT  NEON     taps=64    med=    81.8 ns (1.278 ns/tap)
+
+--- 2. Full UniformConvolver FDL Comparison (48 kHz) ---
+FFT Backend              IR     Blk   Med(us)  p99(us)  Max(us)  p99/Dead%  Mem(KiB)
+MicroFftBackend          256    32    3.75     3.80     233.12   0.57     % 5.01    
+SimdFixedFft(NEON)       256    32    2.92     2.97     9.69     0.45     % 5.01    
+
+MicroFftBackend          2048   32    14.38    17.29    140.78   2.59     % 33.88   
+SimdFixedFft(NEON)       2048   32    13.49    16.77    144.58   2.52     % 33.88   
+
+MicroFftBackend          2048   64    16.30    22.45    244.17   1.68     % 34.26   
+SimdFixedFft(NEON)       2048   64    14.01    18.07    146.09   1.36     % 34.26   
+
+MicroFftBackend          2048   128   21.41    27.86    150.78   1.04     % 35.76   
+SimdFixedFft(NEON)       2048   128   16.09    22.81    288.12   0.86     % 35.76   
+
+MicroFftBackend          16383  64    110.11   148.54   292.19   11.14    % 261.76  
+SimdFixedFft(NEON)       16383  64    107.81   149.79   266.41   11.23    % 261.76  
+
+MicroFftBackend          16383  128   111.72   148.39   295.47   5.56     % 261.51  
+SimdFixedFft(NEON)       16383  128   105.89   142.19   294.27   5.33     % 261.51  
+
+--- 3. Fase E: Hybrid(H128/T128) @ Blk=32 (4-Callback Cycle: Med P0..P3 | p99 P0..P3 | Worst p99/666.67us) ---
+FFT Backend              IR     Mode   MedP0   MedP1   MedP2   MedP3   | p99P0   p99P1   p99P2   p99P3   | Peak%  
+MicroFftBackend          2048   BURST  7.19    7.14    7.19    27.55   | 7.81    7.29    7.29    42.55   | 6.38  %
+MicroFftBackend          2048   SPREAD 10.16   10.57   10.57   18.33   | 12.19   13.44   12.81   25.68   | 3.85  %
+SimdFixedFft(NEON)       2048   BURST  7.24    7.19    7.14    22.14   | 7.86    7.24    7.24    37.81   | 5.67  %
+SimdFixedFft(NEON)       2048   SPREAD 10.05   10.52   10.47   12.97   | 11.09   13.59   11.72   17.03   | 2.55  %
+
+MicroFftBackend          16383  BURST  7.50    7.19    7.19    123.85  | 8.02    7.45    7.24    160.31  | 24.05 %
+MicroFftBackend          16383  SPREAD 41.15   42.19   42.34   19.17   | 68.65   61.41   63.91   21.88   | 10.30 %
+SimdFixedFft(NEON)       16383  BURST  7.45    7.19    7.14    118.23  | 7.81    7.29    7.24    161.09  | 24.16 %
+SimdFixedFft(NEON)       16383  SPREAD 40.99   42.19   42.34   13.54   | 43.44   74.84   57.81   18.02   | 11.23 %
+
+=== end fft_backends_bench LITTLE | post_khz=1900800 ===
