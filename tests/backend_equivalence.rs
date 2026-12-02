@@ -3,8 +3,6 @@
 
 //! Cross-backend equivalence tests across SIMD levels and FFT backends.
 
-#[cfg(feature = "phastft")]
-use rtconv_simd::PhastFftBackend;
 use rtconv_simd::{
     FftBackend, HybridConfig, HybridConvolver, MicroFftBackend, SimdBackend, SimdFixedFftBackend,
 };
@@ -74,20 +72,6 @@ fn test_all_available_backends_agree() {
         assert!(
             max_diff < 5e-5,
             "{label} diverged from MicroFft(Scalar): max_diff={max_diff:.3e}"
-        );
-    }
-
-    #[cfg(feature = "phastft")]
-    {
-        let y_phast = run_hybrid_stream(&ir, &input, best, PhastFftBackend::new(), true);
-        let max_diff = y_micro_sc
-            .iter()
-            .zip(y_phast.iter())
-            .map(|(&a, &b)| (a as f64 - b as f64).abs())
-            .fold(0.0f64, f64::max);
-        assert!(
-            max_diff < 5e-5,
-            "PhastFftBackend diverged from MicroFft(Scalar): max_diff={max_diff:.3e}"
         );
     }
 }

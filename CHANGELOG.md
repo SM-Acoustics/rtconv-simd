@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed (pre-1.0 breaking change)
+- Removed the optional `phastft` feature, `PhastFftBackend` (`src/dsp/phastft.rs`), legacy re-export `phastft_backend`, and optional `phastft 0.4.1` dependency (along with the duplicate `fearless_simd 0.5.0` entry in `Cargo.lock`). After PR #55's Stockham Radix-4/8 implementation, the pure-Rust `#![no_std]` `#![forbid(unsafe_code)]` `SimdFixedFftBackend` outperforms `PhastFftBackend` in 8 of 9 FFT sizes (`1.05×–3.39×` faster) with higher SNR, zero setup heap allocation, and staged FFT support.
+
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
 
 ## [0.1.0] - unreleased (first crates.io release)

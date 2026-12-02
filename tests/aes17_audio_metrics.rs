@@ -40,9 +40,6 @@ use rtconv_simd::{
 };
 use std::f64::consts::PI;
 
-#[cfg(feature = "phastft")]
-use rtconv_simd::PhastFftBackend;
-
 const FS_HZ: f64 = 48_000.0;
 const TONE_HZ: f64 = 997.0;
 
@@ -263,8 +260,6 @@ fn aes17_f32_large_ffts_simd_and_microfft() {
         SimdFixedFftBackend::new(SimdBackend::scalar()),
     );
     run_f32_aes17_for_backend("MicroFftBackend", MicroFftBackend::new());
-    #[cfg(feature = "phastft")]
-    run_f32_aes17_for_backend("PhastFftBackend", PhastFftBackend::new());
 }
 
 #[cfg(feature = "fixed-fft")]

@@ -35,7 +35,6 @@ All core convolvers operate exclusively inside a single caller-owned workspace s
 | :--- | :--- | ---: | :--- | :--- |
 | **`SimdFixedFftBackend`** (`f32`) | `64..=16384` | **`65,504 B`** contiguous per-stage ROM (`16,388 B` under `compact-fft-rom`, `0 B` bitrev ROM) | `N` `f32` (`256 B`–`64.00 KiB`); `0 B` extra for staged | `< 256 B` |
 | **`MicroFftBackend`** (`f32`) | `64..=16384` | **`16,380 B`** (`microfft 0.6.0` `size-16384` sine table) | `N` `f32` (`256 B`–`64.00 KiB`) | `< 256 B` |
-| **`PhastFftBackend`** (`f32`, `std`) | `64..=16384` | Precomputed `PlannerR2c32` (allocated once in `new()`) | `N` `f32` (`256 B`–`64.00 KiB`) | `< 256 B` |
 | **`fft_q15` (`*_with_scratch`, public stand-alone API)** | `64..=2048` | **`1,026 B`** (`[i16; 513]` quarter-wave, `0 B` bitrev ROM) | `2 * N` `i32` (`512 B`–`16.00 KiB`) | `< 256 B` |
 | **`fft_q31` core (`FixedQ15*` engines, issue #23)** | `64..=2048` | **`2,052 B`** (`[i32; 513]` Q1.31 quarter-wave) | forward `N + 2`, inverse `2 * N + 2` `i32` words (in the engine workspace) | `288 B` partitioned / `464 B` NUPC callback chain (static, RV32IMAC) |
 | **`fft_q15` (legacy `rfft_q15_bfp`)** | `64..=256` only | shares the `1,026 B` ROM (`N > 256` → `UnsupportedFftSize`) | `0 B` | `~2 KiB` (`[i32; 256] × 2`) |
