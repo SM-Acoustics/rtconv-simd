@@ -83,8 +83,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # x86_64 only: where the native backend has been built and tested (docs/NATIVE_KERNELS.md).
-        os: [ubuntu-latest, windows-latest]
+        # x86_64 and aarch64: where the native backend has been built and tested (docs/NATIVE_KERNELS.md).
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -117,3 +117,8 @@ jobs:
         run: |
           cargo test -p rtconv-kernels-native --features native-kernels --test no_c_alloc | tee no_c_alloc.log
           grep -q '^no_c_alloc: PASS' no_c_alloc.log
+      - name: Core rtconv-simd NEON and RT suite on AArch64
+        if: runner.arch == 'ARM64'
+        run: |
+          cargo test --release
+          cargo test --release --all-features --test no_alloc_rt
