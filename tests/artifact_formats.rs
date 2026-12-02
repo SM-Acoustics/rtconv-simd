@@ -5,7 +5,9 @@
 //! mono/stereo, raw `.bin` float auto-detection, explicit raw integers, text/CSV variants, and
 //! negative cases. Fixtures are synthesized byte-for-byte from the RIFF specification.
 
-use rtconv_simd::artifact::{ArtifactError, Container, FirArtifact, SampleEncoding};
+use rtconv_simd::artifact::{
+    ArtifactError, Container, FirArtifact, RawFloatPolicy, SampleEncoding,
+};
 
 const PCM: u16 = 1;
 const FLOAT: u16 = 3;
@@ -560,4 +562,195 @@ fn a_wav_cut_inside_the_data_chunk_is_refused() {
     let data_at = streamed.windows(4).position(|w| w == b"data").unwrap();
     streamed[data_at + 4..data_at + 8].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(FirArtifact::parse(&streamed).unwrap().frames(), 64);
+}
+
+/// Adversarial review R2 (finding F10): `00 00 00 3F 00 00 00 3F` is plausible both as
+/// `f32 = [0.5, 0.5]` and as `f64 = [3.0517585287270776e-5]` (90.31 dB DC difference) without
+/// having zero low 32-bit words. `parse()` / `parse_raw_float_auto()` / `Strict` must refuse it
+/// as `ArtifactError::AmbiguousRaw`, while `PreferF32` / `PreferF64` resolve ties explicitly.
+#[test]
+fn raw_float_ambiguous_without_zero_low_words_is_refused() {
+    let witness: [u8; 8] = [0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x3F];
+    assert_eq!(
+        FirArtifact::parse(&witness).unwrap_err(),
+        ArtifactError::AmbiguousRaw
+    );
+    assert_eq!(
+        FirArtifact::parse_raw_float_auto(&witness).unwrap_err(),
+        ArtifactError::AmbiguousRaw
+    );
+    assert_eq!(
+        FirArtifact::parse_raw_float_with_policy(&witness, RawFloatPolicy::Strict).unwrap_err(),
+        ArtifactError::AmbiguousRaw
+    );
+
+    // Explicit tie-breaking policies decode the witness to the exact chosen representation.
+    let as_f32 =
+        FirArtifact::parse_raw_float_with_policy(&witness, RawFloatPolicy::PreferF32).unwrap();
+    assert_eq!(as_f32.encoding(), Some(SampleEncoding::F32));
+    assert_eq!(as_f32.frames(), 2);
+    let mut out32 = [0.0f32; 2];
+    as_f32.decode_f32(0, &mut out32).unwrap();
+    assert_eq!(out32, [0.5, 0.5]);
+
+    let as_f64 =
+        FirArtifact::parse_raw_float_with_policy(&witness, RawFloatPolicy::PreferF64).unwrap();
+    assert_eq!(as_f64.encoding(), Some(SampleEncoding::F64));
+    assert_eq!(as_f64.frames(), 1);
+    let mut out64 = [0.0f32; 1];
+    as_f64.decode_f32(0, &mut out64).unwrap();
+    let expected_f64 = f64::from_le_bytes(witness);
+    assert!((out64[0] as f64 - expected_f64).abs() < 1e-11);
+
+    // F02 witness ([0.0f32, 1.0f32] == f64 0.0078125): Strict refuses, Prefer* resolves.
+    let mut f02_bytes = Vec::new();
+    for v in [0.0f32, 1.0] {
+        f02_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    assert_eq!(
+        FirArtifact::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::Strict).unwrap_err(),
+        ArtifactError::AmbiguousRaw
+    );
+    assert_eq!(
+        FirArtifact::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::PreferF32)
+            .unwrap()
+            .encoding(),
+        Some(SampleEncoding::F32)
+    );
+    assert_eq!(
+        FirArtifact::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::PreferF64)
+            .unwrap()
+            .encoding(),
+        Some(SampleEncoding::F64)
+    );
+
+    // Unambiguous long real filters keep their true encoding under every policy.
+    let long_taps = coeffs(1024, 0);
+    let long_f32 = interleave(std::slice::from_ref(&long_taps), SampleEncoding::F32);
+    let long_f64 = interleave(std::slice::from_ref(&long_taps), SampleEncoding::F64);
+    for policy in [
+        RawFloatPolicy::Strict,
+        RawFloatPolicy::PreferF32,
+        RawFloatPolicy::PreferF64,
+    ] {
+        let a32 = FirArtifact::parse_raw_float_with_policy(&long_f32, policy).unwrap();
+        assert_eq!(a32.encoding(), Some(SampleEncoding::F32));
+        assert_eq!(a32.frames(), 1024);
+        let a64 = FirArtifact::parse_raw_float_with_policy(&long_f64, policy).unwrap();
+        assert_eq!(a64.encoding(), Some(SampleEncoding::F64));
+        assert_eq!(a64.frames(), 1024);
+    }
+
+    // All-zeros, subnormals, truncated lengths, and NaN/Inf are refused under every policy.
+    let mut sub_f32 = Vec::new();
+    for _ in 0..8 {
+        sub_f32.extend_from_slice(&(f32::MIN_POSITIVE / 2.0).to_le_bytes());
+    }
+    let mut sub_f64 = Vec::new();
+    for _ in 0..8 {
+        sub_f64.extend_from_slice(&(f64::MIN_POSITIVE / 2.0).to_le_bytes());
+    }
+    let mut nan_inf_f32 = Vec::new();
+    for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5] {
+        nan_inf_f32.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut nan_inf_f64 = Vec::new();
+    for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.5] {
+        nan_inf_f64.extend_from_slice(&v.to_le_bytes());
+    }
+    for bad in [
+        &[][..],
+        &[0x3F][..],
+        &[0x00, 0x3F][..],
+        &[0x00, 0x00, 0x3F][..],
+        &[0x00, 0x00, 0x00, 0x3F, 0x00][..],
+        &[0x00; 8][..],
+        &[0x00; 64][..],
+        &sub_f32[..],
+        &sub_f64[..],
+        &nan_inf_f32[..],
+        &nan_inf_f64[..],
+    ] {
+        for policy in [
+            RawFloatPolicy::Strict,
+            RawFloatPolicy::PreferF32,
+            RawFloatPolicy::PreferF64,
+        ] {
+            assert_eq!(
+                FirArtifact::parse_raw_float_with_policy(bad, policy).unwrap_err(),
+                ArtifactError::UnrecognizedBinary,
+                "bad len={} policy={policy:?}",
+                bad.len()
+            );
+        }
+    }
+
+    // Structured deterministic fuzzing: policy consistency and panic freedom across 256 buffers.
+    let mut seed = 0xF10_A11B_C0DEu64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for case in 0..256usize {
+        let mut buf = Vec::new();
+        match case % 4 {
+            0 => {
+                // Short random f32 taps (frequent ambiguity zone).
+                let n = 2 + (next() as usize % 16);
+                for _ in 0..n {
+                    let v = ((next() >> 40) as f32 / (1u32 << 24) as f32) * 4.0 - 2.0;
+                    buf.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            1 => {
+                // Random f64 taps.
+                let n = 1 + (next() as usize % 16);
+                for _ in 0..n {
+                    let v = ((next() >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0;
+                    buf.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            2 => {
+                // Raw byte perturbations including 0, 0x3F, 0x7F, 0xFF.
+                let n = (next() as usize % 40) + 1;
+                for _ in 0..n {
+                    buf.push((next() & 0xFF) as u8);
+                }
+            }
+            _ => {
+                // Mixed finite + occasional subnormal / zero / extreme exponent words.
+                let n = 2 * (1 + (next() as usize % 8));
+                for _ in 0..n {
+                    let w: u32 = match next() % 5 {
+                        0 => 0,
+                        1 => 0x3F00_0000,
+                        2 => 0x0000_0001,
+                        3 => 0x7F80_0000,
+                        _ => (next() & 0xFFFF_FFFF) as u32,
+                    };
+                    buf.extend_from_slice(&w.to_le_bytes());
+                }
+            }
+        }
+        let s = FirArtifact::parse_raw_float_with_policy(&buf, RawFloatPolicy::Strict);
+        let p32 = FirArtifact::parse_raw_float_with_policy(&buf, RawFloatPolicy::PreferF32);
+        let p64 = FirArtifact::parse_raw_float_with_policy(&buf, RawFloatPolicy::PreferF64);
+        match s {
+            Ok(art) => {
+                assert_eq!(p32.unwrap().encoding(), art.encoding());
+                assert_eq!(p64.unwrap().encoding(), art.encoding());
+            }
+            Err(ArtifactError::AmbiguousRaw) => {
+                assert_eq!(p32.unwrap().encoding(), Some(SampleEncoding::F32));
+                assert_eq!(p64.unwrap().encoding(), Some(SampleEncoding::F64));
+            }
+            Err(ArtifactError::UnrecognizedBinary) => {
+                assert_eq!(p32.unwrap_err(), ArtifactError::UnrecognizedBinary);
+                assert_eq!(p64.unwrap_err(), ArtifactError::UnrecognizedBinary);
+            }
+            Err(other) => panic!("unexpected error {other:?}"),
+        }
+    }
 }

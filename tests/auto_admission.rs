@@ -127,3 +127,94 @@ fn the_c6_refuses_a_filter_it_cannot_run_in_real_time() {
     // the constrained call fixes.
     let _ = p.select_q31(4096, &hints);
 }
+
+/// Adversarial review R2 (finding F11): every public `SelectionProfile` API must be overflow-free
+/// in both debug and release builds for extreme `taps`, `callback_len`, and `deadline_units`.
+/// `select_*_within` must refuse `taps > AUTO_MAX_TAPS` even for `deadline_units == u64::MAX`,
+/// and must never admit a saturated cost (`u64::MAX`) against a finite deadline.
+#[test]
+fn selection_profile_apis_are_overflow_free_and_enforce_auto_max_taps() {
+    use rtconv_simd::auto::AUTO_MAX_TAPS;
+
+    let extreme_hints = [
+        AutoHints::DEFAULT,
+        AutoHints::DEFAULT.with_callback_len(0),
+        AutoHints::DEFAULT.with_callback_len(usize::MAX),
+        AutoHints::DEFAULT
+            .with_callback_len(0)
+            .with_objective(AutoObjective::MeanLoad),
+        AutoHints::DEFAULT
+            .with_callback_len(usize::MAX)
+            .with_objective(AutoObjective::MeanLoad),
+    ];
+    let extreme_taps = [0usize, 1, AUTO_MAX_TAPS, AUTO_MAX_TAPS + 1, usize::MAX];
+    let extreme_deadlines = [0u64, 1, 100_000, u64::MAX - 1, u64::MAX];
+
+    for p in PROFILES {
+        // Direct cost/query APIs must never panic or wrap for extreme inputs.
+        for &taps in &extreme_taps {
+            for &l in &[0usize, 1, 64, 8192, usize::MAX] {
+                let d = p.direct(taps, l);
+                assert!(d.worst >= d.mean || p.engine.w_direct < 1000);
+                let _ = p.hybrid(taps, 64, l, true);
+                let _ = p.hybrid(taps, 64, l, false);
+                let _ = p.nupc(taps, l);
+            }
+        }
+        // Selection APIs across extreme hints, taps and deadlines.
+        for hints in &extreme_hints {
+            for &taps in &extreme_taps {
+                let plain_f32 = p.select_f32(taps, hints);
+                let plain_q31 = p.select_q31(taps, hints);
+                if taps > AUTO_MAX_TAPS {
+                    assert_eq!(plain_f32, p.select_f32(AUTO_MAX_TAPS, hints));
+                    assert_eq!(plain_q31, p.select_q31(AUTO_MAX_TAPS, hints));
+                }
+                for &d in &extreme_deadlines {
+                    let rf = p.select_f32_within(taps, hints, d);
+                    let rq = p.select_q31_within(taps, hints, d);
+                    if taps > AUTO_MAX_TAPS {
+                        assert_eq!(
+                            rf, None,
+                            "{} f32 taps={taps} d={d} must return None above AUTO_MAX_TAPS",
+                            p.name
+                        );
+                        assert_eq!(
+                            rq, None,
+                            "{} q31 taps={taps} d={d} must return None above AUTO_MAX_TAPS",
+                            p.name
+                        );
+                    } else if d == u64::MAX {
+                        assert_eq!(rf, Some(plain_f32));
+                        assert_eq!(rq, Some(plain_q31));
+                    }
+                }
+            }
+        }
+    }
+
+    // Saturated cost contract: a custom profile whose direct/hybrid/nupc costs saturate to
+    // `u64::MAX` must NEVER be admitted under any finite deadline (even `u64::MAX - 1`).
+    let mut extreme = SelectionProfile::X86_SSE2;
+    extreme.kernels.direct_mac = u64::MAX / 2;
+    extreme.kernels.fft = [u64::MAX / 2; 9];
+    extreme.kernels.ifft = [u64::MAX / 2; 9];
+    extreme.kernels.cmul = [u64::MAX / 2; 9];
+    extreme.kernels.cmac = [u64::MAX / 2; 9];
+    let hints = AutoHints::DEFAULT.with_callback_len(64);
+    assert_eq!(extreme.direct(100, 64).worst, u64::MAX);
+    assert_eq!(
+        extreme.select_f32_within(100, &hints, u64::MAX - 1),
+        None,
+        "saturated cost must never be admitted under a finite deadline"
+    );
+    assert_eq!(
+        extreme.select_q31_within(100, &hints, u64::MAX - 1),
+        None,
+        "saturated cost must never be admitted under a finite deadline (q31)"
+    );
+    assert!(
+        extreme.select_f32_within(100, &hints, u64::MAX).is_some(),
+        "unbounded deadline admits taps <= AUTO_MAX_TAPS"
+    );
+}

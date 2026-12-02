@@ -249,8 +249,15 @@ impl<'a> FixedQ31UniformConvolver<'a> {
 
     /// Like [`process_block`](Self::process_block) but writes each output sample **rounded once and
     /// not saturated to Q1.31**, as a 64-bit value split over two words (`hi` = bits 63..32,
-    /// `lo` = bits 31..0), clamped to `±2^40`. The Q1.31 hybrid adds its head to this value and
-    /// saturates the total once; the saturation counter is not touched here.
+    /// `lo` = bits 31..0), clamped to `±2^61`.
+    ///
+    /// The Q1.31 hybrid adds its head to this value and saturates the total once; the saturation
+    /// counter is not touched here. By Hölder's inequality / FIR worst-case peak gain
+    /// (`|y| <= ||h||_1 ||x||_inf`, Abreu et al. 2016; Volkova et al. 2020), any filter up to
+    /// `AUTO_MAX_TAPS` (`2^22`) satisfies `|y_T * 2^31| <= 2^53 << 2^61` (and with BFP inverse
+    /// peak mantissa `>= 2^26`, `e_t + 31 <= 27 < 32` in `scale_rne_sat`), while the hybrid head
+    /// (`B <= 1024`) satisfies `|head_wide| <= 2^41`, so `|head_wide + tail_wide| <= 2^41 + 2^61
+    /// < 2^62 < i64::MAX` never overflows.
     pub(crate) fn process_block_wide(
         &mut self,
         input: &[i32],
@@ -274,8 +281,8 @@ impl<'a> FixedQ31UniformConvolver<'a> {
             let (v, _) = scale_rne_sat(
                 q31_irfft_sample(&self.workspace[self.acc_off..], n, b + i),
                 e_t + 31,
-                -(1i64 << 40),
-                1i64 << 40,
+                -(1i64 << 61),
+                1i64 << 61,
             );
             *h = (v >> 32) as i32;
             *l = v as i32;

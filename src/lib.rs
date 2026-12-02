@@ -117,7 +117,9 @@ pub use engine::uniform::q31::{
 pub use engine::{Capabilities, EngineKind};
 pub use error::ConvError;
 pub use fearless_simd::Level;
-pub use formats::artifact::{ArtifactError, Container, FirArtifact, SampleEncoding};
+pub use formats::artifact::{
+    ArtifactError, Container, FirArtifact, RawFloatPolicy, SampleEncoding,
+};
 #[cfg(feature = "nonuniform")]
 pub use plan::{
     BlockModePartition, BlockModePolicy, BlockModeSegment, BudgetVerdict, ClearancePolicy,
