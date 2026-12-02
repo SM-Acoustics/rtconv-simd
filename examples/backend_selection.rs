@@ -3,8 +3,6 @@
 
 //! Demonstrates explicit SIMD and FFT backend selection and capability inspection.
 
-#[cfg(feature = "phastft")]
-use rtconv_simd::PhastFftBackend;
 use rtconv_simd::{FftBackend, FftSize, MicroFftBackend, SimdBackend, SimdFixedFftBackend};
 
 fn main() {
@@ -33,15 +31,4 @@ fn main() {
         fixed.is_simd_accelerated(),
         fixed.scratch_len_f32(FftSize::N256) * 4,
     );
-
-    #[cfg(feature = "phastft")]
-    {
-        let phast = PhastFftBackend::new();
-        println!(
-            "  - {} (simd={}, scratch_256={} B)",
-            phast.name(),
-            phast.is_simd_accelerated(),
-            phast.scratch_len_f32(FftSize::N256) * 4,
-        );
-    }
 }

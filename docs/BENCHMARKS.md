@@ -58,7 +58,7 @@ What it says: on the Ryzen every length up to 131,072 taps costs about 1 % of th
 | `SimdFixedFft(Scalar)` | 490.6 ns (1.46x) | 1,012.5 ns (1.56x) | 1,937.5 ns (1.59x) |
 | `SimdFixedFft(SSE2)` | **343.8 ns (2.08x)** | 784.4 ns (2.01x) | 1,287.5 ns (2.39x) |
 | `SimdFixedFft(AVX2)` | 362.5 ns (1.97x) | **553.1 ns (2.85x)** | **1,225.0 ns (2.51x)** |
-| `PhastFftBackend` | 496.9 ns (1.44x) | 556.2 ns (2.84x) | 1,365.6 ns (2.25x) |
+| `PhastFftBackend` *(historical, removed)* | 496.9 ns (1.44x) | 556.2 ns (2.84x) | 1,365.6 ns (2.25x) |
 
 ## 2. `Hybrid(H128/T128)` @ 32-Sample Host Blocks (4-Phase Cycle: BURST vs SPREAD)
 
@@ -69,7 +69,7 @@ What it says: on the Ryzen every length up to 131,072 taps costs about 1 % of th
 | `SimdFixedFft(SSE2)` | 16,383 | BURST | `1.00 / 1.00 / 1.00 / 8.80` | `1.70 / 1.60 / 1.70 / 16.90` | 2.54% |
 | **`SimdFixedFft(SSE2)`** | **16,383** | **SPREAD** | **`3.20 / 3.20 / 3.20 / 2.50`** | **`5.20 / 5.10 / 4.90 / 4.00`** | **0.78%** |
 | `SimdFixedFft(AVX2)` | 16,383 | SPREAD | `3.20 / 3.20 / 3.20 / 2.60` | `5.20 / 5.00 / 5.20 / 4.20` | **0.78%** |
-| `PhastFftBackend` | 16,383 | SPREAD | `3.40 / 3.40 / 3.40 / 2.50` | `6.60 / 5.90 / 8.60 / 4.70` | 1.29% |
+| `PhastFftBackend` *(historical, removed)* | 16,383 | SPREAD | `3.40 / 3.40 / 3.40 / 2.50` | `6.60 / 5.90 / 8.60 / 4.70` | 1.29% |
 
 ## 3. Multi-Stage NUPC vs `Hybrid` (`f32`, `SimdFixedFft(SSE2)`, 32-Sample Blocks)
 
@@ -136,7 +136,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 
 ### 7.1 Isolated FFT Transforms `N = 64 ..= 16384` (`RFFT + IFFT`, ns/call)
 
-| `N` | `n` | `MicroFft` med (`mean ± U`) | `SimdFixed(Scalar)` med (`mean ± U`) | `SimdFixed(SSE2)` med (`mean ± U`) | `SimdFixed(AVX2)` med (`mean ± U`) | `PhastFft` med (`mean ± U`) | Scratch |
+| `N` | `n` | `MicroFft` med (`mean ± U`) | `SimdFixed(Scalar)` med (`mean ± U`) | `SimdFixed(SSE2)` med (`mean ± U`) | `SimdFixed(AVX2)` med (`mean ± U`) | `PhastFft` *(historical, removed)* med (`mean ± U`) | Scratch |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 64 | 2000 | 590.5 (`785 ± 17`) | 984.3 (`1235 ± 21`) | 609.7 (`735 ± 16`) | 635.0 (`874 ± 24`) | 736.7 (`942 ± 22`) | 256 B |
 | 128 | 2000 | 1,253.5 (`1333 ± 15`) | 2,325.5 (`2454 ± 20`) | 1,272.0 (`1359 ± 16`) | **1,234.0** (`1850 ± 210`) | **573.0** (`704 ± 15`) | 512 B |
@@ -150,7 +150,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 
 *Notes*:
 - `MicroFftBackend` gained ~2× on `rfft_inverse` after switching from a stack-allocated `N`-point complex IFFT to the zero-stack Hermitian real-FFT identity, while preserving `< 256 B` stack across all sizes.
-- `SimdFixedFft(AVX2)` outperforms `MicroFftBackend` across `N = 128..=8192` (up to `1.28×` at `N = 8192`) with `0 B` heap and a single `16,388 B` quarter-wave ROM. `PhastFftBackend` (`std` desktop) reaches `3.18×–3.25×` at `N = 4096..16384`.
+- `SimdFixedFft(AVX2)` (in this pre-PR #55 snapshot) outperformed `MicroFftBackend` across `N = 128..=8192` (up to `1.28×` at `N = 8192`) with `0 B` heap and a single `16,388 B` quarter-wave ROM. The historical `PhastFftBackend` column reached `3.18×–3.25×` at `N = 4096..16384` before PR #55's Stockham Radix-4/8 `SimdFixedFftBackend` surpassed it; `PhastFftBackend` and the `phastft` feature have since been removed.
 - Isolated CMAC calibration (`fft_backends_bench`): `CMAC AVX2` runs at `0.296–0.393 ns/bin` for `bins <= 1025` (L1 cache resident) and steps up to `0.479–0.488 ns/bin` for `bins = 2049..8193` (L1 cache boundary, matching Wefers Table 7.2); `DOT AVX2 (64 taps) = 0.234 ns/tap`, `DOT SSE2 = 0.240 ns/tap`, `DOT Scalar = 0.907 ns/tap`.
 
 ### 7.2 16,384-Tap and 65,536-Tap NUPC vs Hybrid (32-Sample Host Blocks, `SimdFixedFftBackend`)
@@ -207,7 +207,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 | `f32` `SimdFixedFft(AVX2)` | `512`–`16384` | `−60 dBFS` | `129.92`–`135.30 dB` | `195.38`–`201.80 dB` | — (24-bit significand) |
 | `f32` `SimdFixedFft(AVX2)` | `512`–`16384` | `−1 / 0 dBFS` | `129.41`–`135.25 dB` | `136.11`–`142.29 dB` | — (zero overshoot) |
 | `f32` `MicroFftBackend` | `512`–`16384` | `−60 / −1 / 0 dBFS` | `129.07`–`135.61 dB` | `194.56`–`200.95 dB` (`−60`) | — |
-| `f32` `PhastFftBackend` | `512`–`16384` | `−60 / −1 / 0 dBFS` | `127.93`–`134.80 dB` | `195.80`–`200.28 dB` (`−60`) | — |
+| `f32` `PhastFftBackend` *(historical, removed)* | `512`–`16384` | `−60 / −1 / 0 dBFS` | `127.93`–`134.80 dB` | `195.80`–`200.28 dB` (`−60`) | — |
 | `Q1.15` `Partitioned` (`unity_imp`) | `64` (`6`) | `−1 dBFS` | `76.72 dB` | `77.72 dB` | `97.34 dB` (`−20.62 dB`) |
 | `Q1.15` `Partitioned` (`unity_imp`) | `128` (`7`) | `−1 dBFS` | `73.79 dB` | `74.79 dB` | `97.35 dB` (`−23.55 dB`) |
 | `Q1.15` `Partitioned` (`unity_imp`) | `256` (`8`) | `−1 dBFS` | `70.74 dB` | `71.74 dB` | `97.34 dB` (`−26.61 dB`) |

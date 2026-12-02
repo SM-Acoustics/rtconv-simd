@@ -121,9 +121,10 @@ impl FftSize {
 
 /// Core `no_std`, allocation-free FFT backend abstraction.
 ///
-/// Designed so embedded targets use [`MicroFftBackend`] or [`crate::dsp::simd_fft::SimdFixedFftBackend`]
-/// with zero `std`/`alloc`, while desktop targets can plug in optional SIMD FFT backends
-/// (such as PhastFT behind a feature flag) without altering the core convolver algorithms.
+/// Designed so embedded and desktop targets use [`MicroFftBackend`] or
+/// [`crate::dsp::simd_fft::SimdFixedFftBackend`] with zero `std`/`alloc`, while external crates
+/// (such as `rtconv-kernels-native`) can plug in custom FFT backends without altering the core
+/// convolver algorithms.
 pub trait FftBackend {
     /// Human-readable backend name.
     fn name(&self) -> &'static str;
