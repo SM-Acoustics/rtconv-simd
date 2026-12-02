@@ -8,8 +8,12 @@ SPDX-License-Identifier: MPL-2.0
 An opt-in native FFT (the vendored pffft v1.3.2, [`PROVENANCE.md`](PROVENANCE.md)) next to the Rust
 backends. The `rtconv-simd` crate is unchanged: still pure Rust, `no_std`, `forbid(unsafe_code)`.
 
-Built and tested on x86-64 only (Windows with MSVC, Linux with gcc and clang). No other architecture or
-instruction set is claimed to work.
+Built and tested on:
+
+- **x86-64**: Windows with MSVC, Linux with gcc and clang (host + CI).
+- **AArch64 / NEON (`DEVICE_VERIFIED`)**: real ARM64 silicon (Motorola Moto G53 5G / `penang`, Snapdragon 480+ `SM4350-AC`, cross-compiled static-PIE `aarch64-unknown-linux-gnu` with `aarch64-linux-gnu-gcc 13.3` and `rustc 1.99.1`), plus native ARM64 CI (`ubuntu-24.04-arm`). `no_c_alloc` on AArch64 was verified locally under `qemu-aarch64` (`QEMU_VERIFIED`, dynamic glibc) and runs natively in ARM64 CI.
+
+Other architectures and ISAs (`ARMv7`, `Helium`, `RVV 1.0`, `WASM`, `AltiVec`, `i686`, `macOS`) are `NOT_VERIFIED` and no claim of support is made for them.
 
 ## Layers
 
@@ -50,20 +54,25 @@ Rust kernel (`fearless_simd`, or scalar with `BackendChoice::Scalar`).
 | `Native` | pffft | error `BackendUnavailable` (never a silent fallback) | `NativeFft` |
 | `Auto` (default) | **`RustSimd`** | `RustSimd` | **`RustSimd`** |
 
-**`Auto` stays `RustSimd` although pffft measured faster here.** Over nine runs the [results](#benchmarks)
-put `Native` ahead of `RustSimd` (median of the runs) in median and P99 callback time in every scenario, and
-in the scheduled worst case of every non-uniform plan but one, where they tie. It is still not the default
-because:
+**`Auto` stays `RustSimd` on both x86-64 and AArch64/NEON.** On x86-64 (measured prior to PR #55's Stockham
+Radix-4/8 SIMD FFT, nine runs on AMD Zen 1), `Native` led `RustSimd` in median and P99 callback time across
+scenarios and tied on the staged 16384-point plan. On real AArch64/NEON silicon (Moto G53 5G, measured after
+PR #55, five BIG-core runs plus one LITTLE-core reference), pure-Rust `RustSimd` (`SimdFixedFftBackend`
+Stockham Radix-4/8 with `fearless_simd::Neon`) **matches or beats `Native Tier 1`** on transform pairs
+(winning at `N = 64, 256, 16384`; within 5–9 % at `N = 1024, 4096`), ties on uniform convolution (`1.00x`–`1.07x`),
+and **beats `Native Tier 1` by 1.61x–1.71x on the BIG core (2.24x–2.30x on the LITTLE core)** in scheduled
+worst-phase latency on staged non-uniform plans (`64k slack`, `64k optimizer`). Keeping `Auto` on `RustSimd`
+holds because:
 
-- the evidence is one CPU, a first-generation AMD Zen that executes 256-bit AVX2 as two 128-bit halves; there
-  is no Intel, later Zen or ARM number;
+- on AArch64/NEON, `RustSimd` delivers lower worst-phase real-time peaks on staged plans with zero `unsafe`,
+  zero C allocations and `no_std` portability;
 - Cargo unifies features: if `Auto` followed `native-kernels`, one dependency enabling it would change the
   numerics, the workspace sizes and the setup-time allocation of every `Auto` user in the build;
-- on the one plan with a staged 16384-point transform the worst callback is a tie, so the margin is not
-  guaranteed to hold for every plan.
+- x86-64 measurements are still from one first-generation AMD Zen CPU (pre-PR #55), with no Intel or later Zen
+  number yet.
 
-Where your own measurements agree, ask for `Native` explicitly. The rule is pinned by
-`auto_is_rust_simd_whether_or_not_native_is_compiled`.
+Where your own measurements agree (for example large non-staged transforms on x86-64), ask for `Native`
+explicitly. The rule is pinned by `auto_is_rust_simd_whether_or_not_native_is_compiled`.
 
 ## Scale (`1 / N`)
 
@@ -107,9 +116,16 @@ cargo test -p rtconv-kernels-native --features native-kernels --test no_c_alloc
 
 ## Numerical agreement
 
-Results are not bit-identical to the Rust backends. Against an `f64` reference (x86-64, 11 end-to-end
-scenarios x 4 choices, `tests/convolution_e2e.rs`): every combination at 132.0 dB SNR or better; the native one
-at most 0.2 dB below scalar on the same scenario. Tests require 120 dB and at most 6 dB below scalar.
+Results are not bit-identical to the Rust backends. Against an `f64` reference (11 end-to-end scenarios x 4
+choices, `tests/convolution_e2e.rs`):
+
+- **x86-64 (`SSE1`, no FMA)**: every combination at 132.0 dB SNR or better; `Native` at most 0.2 dB below
+  `Scalar` on the same scenario.
+- **AArch64/NEON (`DEVICE_VERIFIED`, Moto G53 5G, baseline ARMv8.0-A FMA)**: every combination at 132.1 dB SNR
+  or better (`Native` 132.7 dB or better); `Native` at most 0.3 dB below `Scalar` (`uniform B=32 L=1275`) and
+  up to 1.7 dB above `Scalar` (`hybrid B=256 L=5000 spread=true`).
+
+Tests require 120 dB and at most 6 dB below scalar.
 
 ## Benchmarks
 
@@ -274,9 +290,81 @@ the number of runs of nine in which native was strictly faster.
   where staging pays. A slower C compiler or a faster staged Rust transform could turn the tie around.
 - Tier 2 takes 13 to 25 % less time than Tier 1 with 4 partitions (median), 9 % less with 16 partitions of
   8192, and the same or up to 8 % more with 64 or more. That does not justify a second engine.
-- Not measured: other CPUs, ARM, hybrid, MIMO and filter-exchange callbacks, setup time, cache pressure from
-  other work, and a real audio callback.
+- Not measured on x86-64: other x86 CPUs, post-PR #55 Stockham Radix-4/8 on x86-64, hybrid, MIMO and
+  filter-exchange callbacks, setup time, cache pressure from other work, and a real audio callback.
 - Windows timer steps are 100 ns, so sub-microsecond medians are coarse.
+
+### AArch64 / NEON (real silicon: Moto G53 5G, post-PR #55)
+
+- **Device (`DEVICE_VERIFIED`)**: Motorola Moto G53 5G (`penang`, Snapdragon 480+ `SM4350-AC` / `holi`, Android 14,
+  kernel `5.4.295-moto`, timer step 52 ns). Static-PIE `aarch64-unknown-linux-gnu` (`rustc 1.99.1`,
+  `aarch64-linux-gnu-gcc 13.3.0`), measured 2026-12-02 after PR #55 (Stockham Radix-4/8 SIMD FFT).
+- **Pinning & governor**: 5 runs pinned to BIG core `cpu7` (Kryo 460 Gold / Cortex-A76 derivative, max 2.208 GHz,
+  `taskset 80`) plus 1 reference run on LITTLE core `cpu0` (Kryo 460 Silver / Cortex-A55 derivative, max 1.901 GHz,
+  `taskset 01`). Governor `schedutil` left untouched (read-only `scaling_cur_freq` logged before/after every run).
+- `rust-simd` is `fearless_simd::Neon` (4 lanes, ARMv8.0-A baseline); `pffft` is its `NEON` path (4 lanes, 183
+  explicit `fmla`/`fmls` instructions via `vfmaq_f32`/`vfmsq_f32`).
+- All raw outputs (`native_bench` 5 BIG + 1 LITTLE, `fft_backends_bench --features std` BIG + LITTLE):
+  [`native-kernels-bench-aarch64-moto-g53-2026-12-02.txt`](native-kernels-bench-aarch64-moto-g53-2026-12-02.txt).
+
+Transform pair (forward + inverse, ns; BIG = 5-run median on `cpu7`, LITTLE = 1 run on `cpu0`):
+
+| N | BIG scalar | BIG rust-simd | BIG native Tier 1 | BIG pffft ordered | BIG pffft unordered | LITTLE rust-simd | LITTLE native Tier 1 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 711 | **268** | 292 | 237 | 206 | **908** | 1082 |
+| 256 | 3159 | **1024** | 1042 | 808 | 712 | **3521** | 4031 |
+| 1024 | 14842 | 4532 | **4159** | 3465 | 3113 | **16025** | 16171 |
+| 4096 | 68623 | 21096 | **20090** | 16417 | 14867 | 88744 | **88548** |
+| 16384 | 317643 | **107205** | 109644 | 93761 | 86447 | 904167 | **625260** |
+
+Spectral multiply-accumulate (5-run BIG median, ns per partition, 32 partitions):
+
+| N | scalar | rust-simd (NEON) | pffft zconvolve_accumulate | pffft / rust-simd |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 31 | 38 | **28** | 0.74x |
+| 256 | 109 | 130 | **90** | 0.69x |
+| 1024 | 510 | 562 | **359** | 0.64x |
+| 4096 | 2017 | 2250 | **1457** | 0.65x |
+| 16384 | 14225 | 13987 | **8947** | 0.64x |
+
+`Native Tier 1` against `rust-simd` on BIG core `cpu7` (5 runs; ratio = `rust-simd / native`, > 1 means native is
+faster, < 1 means `rust-simd` is faster; parentheses = runs of 5 where native was strictly faster):
+
+| scenario | rust-simd med / wp (µs) | native Tier 1 med / wp (µs) | pffft Tier 2 med (µs) | ratio med | ratio P99 | ratio worst phase |
+| :--- | ---: | ---: | ---: | :--- | :--- | :--- |
+| uniform 32, 4 | 0.6 / - | 0.6 / - | 0.4 | 1.00 (0/5) | 1.00 (0/5) | |
+| uniform 32, 256 | 10.4 / - | 10.3 / - | 7.9 | 1.01 (4/5) | 1.00 (2/5) | |
+| uniform 128, 4 | 1.9 / - | 1.9 / - | 1.4 | 1.00 (0/5) | 1.00 (0/5) | |
+| uniform 128, 128 | 19.1 / - | 19.0 / - | 15.9 | 1.01 (3/5) | 1.01 (3/5) | |
+| uniform 1024, 4 | 18.2 / - | 17.0 / - | 12.6 | 1.07 (5/5) | 1.07 (5/5) | |
+| uniform 1024, 64 | 97.6 / - | 96.0 / - | 71.0 | 1.02 (4/5) | 1.03 (4/5) | |
+| uniform 8192, 4 | 205.5 / - | 197.7 / - | 136.1 | 1.04 (5/5) | 1.03 (5/5) | |
+| uniform 8192, 16 | 429.7 / - | 430.1 / - | 255.6 | 1.00 (2/5) | 1.01 (3/5) | |
+| 16k default | 8.8 / 8.9 | 8.3 / 8.6 | - | 1.05 (5/5) | 1.05 (5/5) | 1.03 (5/5) |
+| 16k large, N ≤ 8192 | 3.2 / 48.3 | 3.2 / 45.6 | - | 1.00 (0/5) | 1.05 (5/5) | 1.05 (5/5) |
+| 16k slack, N ≤ 4096 | 6.1 / **19.4** | 4.6 / 20.5 | - | 1.32 (5/5) | **0.95 (0/5)** | **0.95 (0/5)** |
+| 64k default | 21.1 / 21.5 | 20.8 / 21.1 | - | 1.02 (5/5) | 1.02 (4/5) | 1.02 (5/5) |
+| 64k large, N ≤ 16384 | 3.0 / 304.7 | 3.0 / 293.4 | - | 1.00 (0/5) | 1.04 (5/5) | 1.04 (5/5) |
+| 64k slack, N ≤ 16384 | 6.8 / **55.8** | 5.1 / 89.7 | - | 1.33 (5/5) | **0.84 (0/5)** | **0.62 (0/5)** |
+| 64k optimizer Strategy2 | 6.2 / **52.1** | 4.5 / 89.2 | - | 1.36 (5/5) | 1.10 (4/5) | **0.61 (0/5)** |
+
+Key ARM64/NEON takeaways:
+
+- **Stockham Radix-4/8 NEON closes the Tier 1 gap**: on the BIG core, `SimdFixedFftBackend(NEON)` runs
+  2.65x–3.27x faster than scalar `microfft` across `N = 64..16384` (confirmed independently in
+  `fft_backends_bench`: 2.60x–3.23x), matching or beating `Native Tier 1` at `N = 64, 256, 16384` and staying
+  within 5–9 % at `N = 1024, 4096`. On the LITTLE core (32 KiB L1D), `rust-simd` leads at `N = 64..1024`, ties at
+  `4096`, and trails at `16384` (`904 µs` vs `625 µs`) due to out-of-place working-set pressure.
+- **Staged FFT wins decisively in real-time peaks**: on non-uniform plans with slack (`64k slack`, `64k optimizer`),
+  `rust-simd` cuts worst-phase callback latency by **1.61x–1.71x** on BIG (`55.8` vs `89.7 µs`; `52.1` vs `89.2 µs`)
+  and **2.24x–2.30x** on LITTLE (`224.2` vs `502.2 µs`; `203.8` vs `468.4 µs`).
+- **FFI boundary (N = 64)**: median `0.7`–`1.0 ns` on BIG (`107.1–108.0 ns` checked vs `106.5–107.0 ns` raw;
+  `4.5 ns` on LITTLE).
+- **`pffft Tier 2` vs Rust `cmac_simd` on ARM64**: unlike x86-64, `pffft_zconvolve_accumulate` is 0.64x–0.74x of
+  Rust `cmac_simd` on NEON (where `cmac_simd` is slightly slower than `cmac_scalar` for `N ≤ 4096`), giving the
+  reference `pffft Tier 2` loop a 1.20x–1.68x advantage in uniform convolution (`B=8192 P=16`: `255.6 µs` vs
+  `429.7 µs`). Optimizing `simd_kernels::cmac_simd` for NEON would benefit both `RustSimd` and `Native Tier 1`
+  without introducing a second engine.
 
 ## Safety invariants of the FFI boundary
 
@@ -315,10 +403,17 @@ allocator) and `benches/native_bench.rs` (one raw call, to measure the boundary)
   counted with `objdump`), while the SSE1 code path stays the one selected and `simd_arch()` keeps reporting
   `SSE1`. The independent review found the outputs of pffft bit-identical over 110
   sizes with `-mavx2 -mno-fma` and with `-march=haswell -mno-fma`; no test in this repository repeats that.
-- FMA is kept off, because it changes the numbers: with `__FMA__` defined (`-mfma`, `-march=haswell`, or `cl`'s
-  `/arch:AVX2`) pffft uses explicit fused multiply-add intrinsics, which `-ffp-contract=off` does not stop. On x86
-  gcc and clang the build adds `-mno-fma`, which overrides `+fma` inherited from `RUSTFLAGS`; flags that turn FMA
-  on after it (`CFLAGS=-mfma`, `-mavx512f`) fail the build, and so does any FMA-enabling flag for `cl`.
+- FMA policy differs by target baseline:
+  - **x86-64 (`SSE1` baseline)**: FMA is an optional extension and is kept off, because it changes the numbers.
+    With `__FMA__` defined (`-mfma`, `-march=haswell`, or `cl`'s `/arch:AVX2`) pffft uses explicit fused
+    multiply-add intrinsics, which `-ffp-contract=off` does not stop. On x86 gcc and clang the build adds
+    `-mno-fma`, which overrides `+fma` inherited from `RUSTFLAGS`; flags that turn FMA on after it
+    (`CFLAGS=-mfma`, `-mavx512f`) fail the build, and so does any FMA-enabling flag for `cl`.
+  - **AArch64 (`NEON` baseline)**: FMA is mandatory in ARMv8.0-A Advanced SIMD, and vendored `pf_neon_float.h`
+    unconditionally expands `VMADD`/`VMSUB` to explicit `vfmaq_f32`/`vfmsq_f32` intrinsics whenever `__aarch64__`
+    is defined (`121 fmla` + `62 fmls` = 183 FMA vector instructions confirmed via `aarch64-linux-gnu-objdump -d`
+    with `-O2 -ffp-contract=off`). `-ffp-contract=off` remains enabled to prevent implicit compiler contraction
+    outside those intrinsics, and `vendor/pffft/` is kept unpatched.
 - IEEE 754: `-ffp-contract=off` or `/fp:precise`. The build checks the final argument list, `CFLAGS` and `cl`'s
   `CL` and `_CL_` included, and fails on fast-math flags (`-ffast-math`, `-Ofast`, `-fassociative-math`,
   `-freciprocal-math`, `/fp:fast`, ...), on `-ffp-contract` other than `off`, `/fp:contract` and `-ffp-model`.
