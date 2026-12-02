@@ -548,3 +548,31 @@ fn hybrid_worst_callback_for_non_multiple_l_ge_b_bounds_actual_steps() {
     }
 }
 
+/// Adversarial review R2 (finding F13): hold-out validation for `AutoObjective::WorstCallback`
+/// on `docs/measurements/auto_selection_ryzen2300u_sse2_holdout.csv` (using the same p99 metric
+/// and bounds as the fitted-grid test `host_worst_objective_is_within_the_regret_bound`).
+#[test]
+fn host_holdout_worst_callback_is_within_the_regret_bound() {
+    let rows = host_rows_from(HOST_HOLDOUT_CSV);
+    let r = host_regrets_in(&rows, AutoObjective::WorstCallback);
+    assert!(r.len() >= 20, "{} hold-out points", r.len());
+    let mut sorted: Vec<f64> = r.iter().map(|x| x.0).collect();
+    sorted.sort_by(f64::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    let within10 = r.iter().filter(|x| x.0 <= 1.10).count() as f64 / r.len() as f64;
+    let max = sorted.last().copied().unwrap_or(0.0);
+    eprintln!(
+        "host hold-out, worst objective: {} points, median regret {median:.3}, within 10 %: {within10:.3}, max regret {max:.3}",
+        r.len()
+    );
+    for x in r.iter().filter(|x| x.0 > 1.10) {
+        eprintln!(
+            "  above 10 %: regret {:.3} at taps {} callback {} ({:?})",
+            x.0, x.1, x.2, x.3
+        );
+    }
+    // Same bounds as the fitted grid (`host_worst_objective_is_within_the_regret_bound`):
+    // median <= 1.01 and at least 80 % of points within 10 % of the best measured p99.
+    assert!(median <= 1.01, "median regret {median:.3}");
+    assert!(within10 >= 0.80, "within 10 %: {within10:.3}: {r:?}");
+}
