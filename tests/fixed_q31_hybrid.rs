@@ -516,3 +516,142 @@ fn partial_sums_leaving_the_range_do_not_change_an_in_range_total() {
         "the test must exercise the head clipping case ({head_would_clip} samples)"
     );
 }
+
+/// Independent exact integer Q1.31 oracle in `i128`: accumulates `sum h[k] * x[n - k]` exactly
+/// without intermediate scaling, rounds once to nearest even (`>> 31`), and saturates once
+/// symmetrically to `±(2^31 - 1)`.
+fn oracle_i128(h: &[i32], x: &[i32]) -> Vec<i32> {
+    let lim = i32::MAX as i128;
+    let half = 1i128 << 30;
+    let mask = (1i128 << 31) - 1;
+    (0..x.len())
+        .map(|n| {
+            let mut acc = 0i128;
+            for k in 0..h.len().min(n + 1) {
+                acc += i128::from(h[k]) * i128::from(x[n - k]);
+            }
+            let q = acc >> 31;
+            let rem = acc & mask;
+            let r = if rem > half || (rem == half && (q & 1) != 0) {
+                q + 1
+            } else {
+                q
+            };
+            r.clamp(-lim, lim) as i32
+        })
+        .collect()
+}
+
+/// Counterexample of adversarial review R2 (finding F09): with `B = 1024`, head taps `+0.75`,
+/// tail taps `-0.75` and constant input `+0.75`, the steady-state partial sums are
+/// `|y_H| = |y_T| = 576 > 512` (`2^40 / 2^31`). Clamping `process_block_wide` at `±2^40` clipped
+/// the tail to `-512`, leaving `+576 - 512 = +64 -> +1.0` (`i32::MAX`) instead of `0.0`.
+/// Verified against an independent exact `i128` oracle across intense cancellation above 512,
+/// real saturation, every supported block size `32..=1024`, and arbitrary callback fragmentation.
+#[test]
+fn wide_tail_must_not_clip_before_cancellation() {
+    // 1. Exact F09 witness: B = 1024, head +0.75, tail -0.75, input +0.75 -> |y_H| = |y_T| = 576.
+    let block = 1024usize;
+    let mut h = vec![to_q31(0.75); block];
+    h.extend(std::iter::repeat_n(to_q31(-0.75), block));
+    let x = vec![to_q31(0.75); 4 * block];
+    let want = oracle_i128(&h, &x);
+    assert!(
+        want[2 * block..].iter().all(|&v| v == 0),
+        "i128 oracle steady state must cancel to exact zero"
+    );
+    assert!(
+        want[16..block].iter().all(|&v| v == i32::MAX),
+        "i128 oracle transient must genuinely saturate"
+    );
+
+    let got = run(&h, block, &x, &[x.len()]);
+    let steady_worst = got[2 * block..]
+        .iter()
+        .zip(&want[2 * block..])
+        .map(|(&g, &w)| (i64::from(g) - i64::from(w)).abs())
+        .max()
+        .unwrap();
+    // Transient saturates identically, steady state cancels back to ~0 (within BFP FFT rounding).
+    assert_eq!(
+        &got[16..block],
+        &want[16..block],
+        "transient real saturation must match i128 oracle"
+    );
+    assert!(
+        steady_worst < 1_000_000,
+        "F09: steady-state cancellation deviated by {steady_worst} LSB (clipping at ±2^40 yields ~2^31)"
+    );
+
+    // Arbitrary callback fragmentation must produce bit-identical output on the same F09 witness.
+    let mut rng = Rng(0xF09_CAFE);
+    let frags = fragments(&mut rng, x.len(), 3 * block + 17);
+    assert_eq!(
+        run(&h, block, &x, &frags),
+        got,
+        "fragmented callbacks must be bit-identical on F09 witness"
+    );
+
+    // 2. Deeper cancellation above 512 with multiple tail partitions (|y_H| = |y_T| = 924.16).
+    let mut h_deep = vec![to_q31(0.95); block];
+    h_deep.extend(std::iter::repeat_n(to_q31(-0.475), 2 * block));
+    let x_deep = vec![to_q31(0.95); 5 * block];
+    let want_deep = oracle_i128(&h_deep, &x_deep);
+    let got_deep = run(
+        &h_deep,
+        block,
+        &x_deep,
+        &[137, 511, 1025, x_deep.len() - 1673],
+    );
+    let deep_worst = got_deep[3 * block..]
+        .iter()
+        .zip(&want_deep[3 * block..])
+        .map(|(&g, &w)| (i64::from(g) - i64::from(w)).abs())
+        .max()
+        .unwrap();
+    assert!(
+        deep_worst < 2_000_000,
+        "multi-partition deep cancellation deviated by {deep_worst} LSB"
+    );
+
+    // 3. Every supported block size (32..=1024): intense head/tail cancellation and real
+    //    saturation against the exact i128 oracle under fragmented callbacks.
+    for b in [32usize, 64, 128, 256, 512, 1024] {
+        let mut h_cancel = vec![to_q31(0.8); b];
+        h_cancel.extend(std::iter::repeat_n(to_q31(-0.4), 2 * b));
+        let x_dc = vec![to_q31(0.8); 4 * b];
+        let want_c = oracle_i128(&h_cancel, &x_dc);
+        let frags_c = fragments(&mut rng, x_dc.len(), b + 19);
+        let got_c = run(&h_cancel, b, &x_dc, &frags_c);
+        let worst_c = got_c[3 * b..]
+            .iter()
+            .zip(&want_c[3 * b..])
+            .map(|(&g, &w)| (i64::from(g) - i64::from(w)).abs())
+            .max()
+            .unwrap();
+        assert!(
+            worst_c < 2_000_000,
+            "B={b} cancellation vs i128 oracle deviated by {worst_c} LSB"
+        );
+
+        // Real saturation (head + tail same sign -> must saturate symmetrically and match oracle).
+        let h_sat = vec![to_q31(0.8); 2 * b];
+        let want_s = oracle_i128(&h_sat, &x_dc);
+        let config = cfg(h_sat.len(), b);
+        let mut ws = workspace(config);
+        let mut conv = FixedQ31HybridConvolver::prepare(&h_sat, config, &mut ws).unwrap();
+        let mut got_s = vec![0i32; x_dc.len()];
+        let mut at = 0;
+        for &n in &frags_c {
+            conv.process_block(&x_dc[at..at + n], &mut got_s[at..at + n])
+                .unwrap();
+            at += n;
+        }
+        assert_eq!(
+            &got_s[2 * b..],
+            &want_s[2 * b..],
+            "B={b} real saturation must match i128 oracle"
+        );
+        assert!(conv.saturation_count() > 0, "B={b} must count saturations");
+    }
+}
