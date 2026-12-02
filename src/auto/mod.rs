@@ -756,7 +756,7 @@ impl AutoElem for f32 {
     ) -> Result<AutoConvolver<'a>, ConvError> {
         let taps = artifact.frames();
         let engine_len = engine_len_f32_with(taps, hints);
-        let need = engine_len + taps;
+        let need = engine_len.saturating_add(taps);
         if workspace.len() < need {
             return Err(ConvError::WorkspaceTooSmall {
                 required: need,
@@ -789,7 +789,7 @@ impl AutoElem for i16 {
     ) -> Result<AutoConvolver<'a>, ConvError> {
         let taps = artifact.frames();
         let engine_len = engine_len_q15_with(taps, hints);
-        let need = engine_len + 2 * taps;
+        let need = engine_len.saturating_add(taps.saturating_mul(2));
         if workspace.len() < need {
             return Err(ConvError::WorkspaceTooSmall {
                 required: need,
@@ -838,7 +838,7 @@ impl AutoElem for i32 {
     ) -> Result<AutoConvolver<'a>, ConvError> {
         let taps = artifact.frames();
         let engine_len = engine_len_q31_with(taps, hints);
-        let need = engine_len + taps;
+        let need = engine_len.saturating_add(taps);
         if workspace.len() < need {
             return Err(ConvError::WorkspaceTooSmall {
                 required: need,

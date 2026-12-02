@@ -462,3 +462,89 @@ fn host_holdout_points_are_inside_the_regret_bound() {
     assert!(max <= 1.25, "max regret {max:.3}: {r:?}");
     assert!(within10 >= 0.95, "within 10 %: {within10:.3}: {r:?}");
 }
+
+/// Adversarial review R2 (finding F12): when `L >= B` is not a multiple of `B`, the worst
+/// callback executes `ceil(L / B)` tail steps, not `L / B` (the mean). Verified against a
+/// deterministic alignment trace of the staging state machine across `(L, B)` pairs.
+#[test]
+fn hybrid_worst_callback_for_non_multiple_l_ge_b_bounds_actual_steps() {
+    fn gcd(mut a: usize, mut b: usize) -> usize {
+        while b != 0 {
+            let t = a % b;
+            a = b;
+            b = t;
+        }
+        a
+    }
+
+    // Use ESP32_C6_Q31 (`w_hybrid = 1000`, burst tail) so `cost.worst` equals `worst_structure`
+    // directly with no jitter multiplier masking the structural step count.
+    let p = SelectionProfile::ESP32_C6_Q31;
+    let taps = 2048usize;
+    for l in [48usize, 96, 100, 160] {
+        for b in [32usize, 64, 128] {
+            if l < b {
+                continue;
+            }
+            // Exact periodic trace of `FixedQ31HybridConvolver::process_block` /
+            // `HybridConvolver::process_block` staging loop over a full period `b / gcd(l, b)`.
+            let period = b / gcd(l, b);
+            let mut tail_pos = 0usize;
+            let mut max_steps = 0usize;
+            for _ in 0..period {
+                let mut done = 0usize;
+                let mut steps = 0usize;
+                while done < l {
+                    let chunk = (l - done).min(b - tail_pos);
+                    tail_pos += chunk;
+                    done += chunk;
+                    if tail_pos == b {
+                        steps += 1;
+                        tail_pos = 0;
+                    }
+                }
+                max_steps = max_steps.max(steps);
+            }
+            assert_eq!(tail_pos, 0, "full cycle must return to initial alignment");
+            assert_eq!(
+                max_steps,
+                l.div_ceil(b),
+                "L={l} B={b}: actual max tail steps per callback must equal ceil(L/B)"
+            );
+
+            let c = p.hybrid(taps, b, l, false).unwrap();
+            // Reference head and single-step cost from the exact aligned case `L = b`:
+            // at `L = b`, `mean == head(b) + step`, while `direct` + `hybrid_call` gives `head`.
+            let head = p.engine.direct_call
+                + p.engine.hybrid_call
+                + l as u64 * (p.engine.direct_sample + b as u64 * p.kernels.direct_mac);
+            // Since `mean = head + (l * step) / b`, reconstruct `step` from `L = b`:
+            let c_b = p.hybrid(taps, b, b, false).unwrap();
+            let head_b = p.engine.direct_call
+                + p.engine.hybrid_call
+                + b as u64 * (p.engine.direct_sample + b as u64 * p.kernels.direct_mac);
+            let step = c_b.mean - head_b;
+            let expected_worst = head + max_steps as u64 * step;
+            assert!(
+                c.worst >= expected_worst,
+                "F12 L={l} B={b}: predicted worst {} < structural bound {} (mean {}, max_steps {})",
+                c.worst,
+                expected_worst,
+                c.mean,
+                max_steps
+            );
+            if !l.is_multiple_of(b) {
+                assert!(
+                    c.worst > c.mean,
+                    "F12 L={l} B={b}: non-multiple L >= B must have worst > mean"
+                );
+            } else {
+                assert_eq!(
+                    c.worst, c.mean,
+                    "L={l} B={b}: exact multiple has worst == mean"
+                );
+            }
+        }
+    }
+}
+
