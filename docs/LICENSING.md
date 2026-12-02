@@ -36,7 +36,6 @@ validation. No `0.1.0`, `0.2.0`, `1.0.0`, or `2.0.0` release is being announced 
 I am Salatiel Mangabeira Barbosa (GitHub `SalatielBM22`) and maintain this project under the SM Acoustics
 name. The Git history includes AI-assisted work produced in my development sessions. Git attribution
 alone is not a legal determination of authorship or copyright ownership, including for AI-assisted work.
-I have not had external human contributions to this repository.
 
 ## Contributions
 
@@ -48,9 +47,6 @@ contributor has already assigned rights in any code.
 ## Open questions
 
 - **AI-assisted work.** Some work in the repository was created with AI assistance. The legal status of
-  copyright in AI-assisted or generated material can depend on the facts and applicable law. I have not
-  obtained an independent legal determination of the copyright status of that material.
+  copyright in AI-assisted or generated material can depend on the facts and applicable law.
 - **Third-party material.** I have not knowingly copied third-party code, but this statement is not a
   guarantee that all AI-assisted output is free of third-party material.
-- **Independent legal review.** I have not obtained independent legal review of the licensing history,
-  AI-assisted work, or [`CLA.md`](../CLA.md). I intend to seek appropriate review before any release.
