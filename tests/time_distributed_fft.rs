@@ -34,11 +34,49 @@ impl Rng {
 }
 
 // ------------------------------------------------------------------------------------------
-// 1. Bit-exact staged vs. monolithic `SimdFixedFftBackend` (`N64..=N16384`, Scalar & SIMD)
+// 1. Staged vs. monolithic `SimdFixedFftBackend` (`N64..=N16384`, Scalar & SIMD):
+//    strict numerical agreement (SNR > 125 dB, max_abs_diff < 1e-5) + per-path bit determinism.
 // ------------------------------------------------------------------------------------------
 
+fn complex_snr_and_max_diff(a_re: &[f32], a_im: &[f32], b_re: &[f32], b_im: &[f32]) -> (f64, f64) {
+    let mut sig = 0.0f64;
+    let mut err = 0.0f64;
+    let mut max_d = 0.0f64;
+    for k in 0..a_re.len() {
+        let dr = a_re[k] as f64 - b_re[k] as f64;
+        let di = a_im[k] as f64 - b_im[k] as f64;
+        sig += (a_re[k] as f64).powi(2) + (a_im[k] as f64).powi(2);
+        err += dr * dr + di * di;
+        max_d = max_d.max(dr.abs()).max(di.abs());
+    }
+    let snr = if err == 0.0 {
+        f64::INFINITY
+    } else {
+        10.0 * (sig / err).log10()
+    };
+    (snr, max_d)
+}
+
+fn real_snr_and_max_diff(a: &[f32], b: &[f32]) -> (f64, f64) {
+    let mut sig = 0.0f64;
+    let mut err = 0.0f64;
+    let mut max_d = 0.0f64;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let d = x as f64 - y as f64;
+        sig += (x as f64) * (x as f64);
+        err += d * d;
+        max_d = max_d.max(d.abs());
+    }
+    let snr = if err == 0.0 {
+        f64::INFINITY
+    } else {
+        10.0 * (sig / err).log10()
+    };
+    (snr, max_d)
+}
+
 #[test]
-fn simd_fixed_fft_staged_is_bit_exact_with_monolithic_all_sizes_scalar_and_simd() {
+fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
     let mut rng = Rng::new(0x0016_F320);
     for backend in [SimdBackend::scalar(), SimdBackend::detect_or_baseline()] {
         let fft = SimdFixedFftBackend::new(backend);
@@ -59,6 +97,16 @@ fn simd_fixed_fft_staged_is_bit_exact_with_monolithic_all_sizes_scalar_and_simd(
             fft.rfft_forward(size, &time_in, &mut mono_re, &mut mono_im, &mut scratch)
                 .unwrap();
 
+            // Bit-exact determinism within the monolithic forward path.
+            let mut mono_re2 = vec![0.0f32; bins];
+            let mut mono_im2 = vec![0.0f32; bins];
+            fft.rfft_forward(size, &time_in, &mut mono_re2, &mut mono_im2, &mut scratch)
+                .unwrap();
+            for k in 0..bins {
+                assert_eq!(mono_re[k].to_bits(), mono_re2[k].to_bits());
+                assert_eq!(mono_im[k].to_bits(), mono_im2[k].to_bits());
+            }
+
             // Staged forward operates in-place on spec_re/spec_im with empty scratch.
             let mut staged_re = vec![0.0f32; bins];
             let mut staged_im = vec![0.0f32; bins];
@@ -67,20 +115,36 @@ fn simd_fixed_fft_staged_is_bit_exact_with_monolithic_all_sizes_scalar_and_simd(
                 fft.rfft_forward_step(size, step, t_slice, &mut staged_re, &mut staged_im, &mut [])
                     .unwrap();
             }
-            for k in 0..bins {
-                assert_eq!(
-                    staged_re[k].to_bits(),
-                    mono_re[k].to_bits(),
-                    "forward Re bit mismatch backend={} size={size:?} bin={k}",
-                    backend.name()
-                );
-                assert_eq!(
-                    staged_im[k].to_bits(),
-                    mono_im[k].to_bits(),
-                    "forward Im bit mismatch backend={} size={size:?} bin={k}",
-                    backend.name()
-                );
+
+            // Bit-exact determinism within the staged forward path.
+            let mut staged_re2 = vec![0.0f32; bins];
+            let mut staged_im2 = vec![0.0f32; bins];
+            for step in 0..fwd_steps {
+                let t_slice: &[f32] = if step == 0 { &time_in } else { &[] };
+                fft.rfft_forward_step(
+                    size,
+                    step,
+                    t_slice,
+                    &mut staged_re2,
+                    &mut staged_im2,
+                    &mut [],
+                )
+                .unwrap();
             }
+            for k in 0..bins {
+                assert_eq!(staged_re[k].to_bits(), staged_re2[k].to_bits());
+                assert_eq!(staged_im[k].to_bits(), staged_im2[k].to_bits());
+            }
+
+            // Strict numerical agreement between Stockham monolithic and in-place DIT staged.
+            let (fwd_snr, fwd_max_d) =
+                complex_snr_and_max_diff(&mono_re, &mono_im, &staged_re, &staged_im);
+            let fwd_scale = (n as f64).sqrt();
+            assert!(
+                fwd_snr > 125.0 && fwd_max_d < 1e-5 * fwd_scale,
+                "forward mismatch backend={} size={size:?}: snr={fwd_snr:.2} dB max_diff={fwd_max_d:.3e}",
+                backend.name()
+            );
 
             // Out-of-range forward step must fail cleanly.
             assert_eq!(
@@ -101,6 +165,13 @@ fn simd_fixed_fft_staged_is_bit_exact_with_monolithic_all_sizes_scalar_and_simd(
             fft.rfft_inverse(size, &mono_re, &mono_im, &mut mono_out, &mut scratch)
                 .unwrap();
 
+            let mut mono_out2 = vec![0.0f32; n];
+            fft.rfft_inverse(size, &mono_re, &mono_im, &mut mono_out2, &mut scratch)
+                .unwrap();
+            for i in 0..n {
+                assert_eq!(mono_out[i].to_bits(), mono_out2[i].to_bits());
+            }
+
             let mut staged_out = vec![0.0f32; n];
             for step in 0..inv_steps {
                 let o_slice: &mut [f32] = if step + 1 == inv_steps {
@@ -111,14 +182,33 @@ fn simd_fixed_fft_staged_is_bit_exact_with_monolithic_all_sizes_scalar_and_simd(
                 fft.rfft_inverse_step(size, step, &mut staged_re, &mut staged_im, o_slice, &mut [])
                     .unwrap();
             }
-            for i in 0..n {
-                assert_eq!(
-                    staged_out[i].to_bits(),
-                    mono_out[i].to_bits(),
-                    "inverse bit mismatch backend={} size={size:?} sample={i}",
-                    backend.name()
-                );
+            let mut staged_out2 = vec![0.0f32; n];
+            for step in 0..inv_steps {
+                let o_slice: &mut [f32] = if step + 1 == inv_steps {
+                    &mut staged_out2
+                } else {
+                    &mut []
+                };
+                fft.rfft_inverse_step(
+                    size,
+                    step,
+                    &mut staged_re2,
+                    &mut staged_im2,
+                    o_slice,
+                    &mut [],
+                )
+                .unwrap();
             }
+            for i in 0..n {
+                assert_eq!(staged_out[i].to_bits(), staged_out2[i].to_bits());
+            }
+
+            let (inv_snr, inv_max_d) = real_snr_and_max_diff(&mono_out, &staged_out);
+            assert!(
+                inv_snr > 125.0 && inv_max_d < 1e-5,
+                "inverse mismatch backend={} size={size:?}: snr={inv_snr:.2} dB max_diff={inv_max_d:.3e}",
+                backend.name()
+            );
 
             // Out-of-range inverse step must fail cleanly.
             assert_eq!(
@@ -383,7 +473,7 @@ mod nonuniform_pr_c {
     }
 
     #[test]
-    fn nonuniform_f32_time_distributed_is_bit_identical_to_monolithic_and_f64_oracle() {
+    fn nonuniform_f32_time_distributed_matches_monolithic_and_f64_oracle() {
         let mut rng = Rng::new(0x0016_B17E);
         let backend = SimdBackend::detect_or_baseline();
         let staged_fft = SimdFixedFftBackend::new(backend);
@@ -474,14 +564,23 @@ mod nonuniform_pr_c {
             assert_eq!(conv_s.deadline_misses(), 0, "{label} staged misses");
             assert_eq!(conv_m.deadline_misses(), 0, "{label} mono misses");
 
-            // Exact bit-for-bit equality between time-distributed and monolithic transforms!
+            // Strict numerical agreement between time-distributed (in-place DIT) and monolithic
+            // (Stockham Radix-4/8) transforms, plus bit-exact reset determinism per path.
+            let (diff_snr, diff_max) = real_snr_and_max_diff(&out_m, &out_s);
+            assert!(
+                diff_snr > 125.0 && diff_max < 1e-5,
+                "{label}: staged vs mono mismatch: snr={diff_snr:.2} dB max_diff={diff_max:.3e}"
+            );
+            conv_s.reset();
+            let mut out_s2 = vec![0.0f32; x_len];
+            for (ib, os) in input.chunks(64).zip(out_s2.chunks_mut(64)) {
+                conv_s.process_block(ib, os).unwrap();
+            }
             for i in 0..x_len {
                 assert_eq!(
                     out_s[i].to_bits(),
-                    out_m[i].to_bits(),
-                    "{label}: bit mismatch at sample {i}: staged={} mono={}",
-                    out_s[i],
-                    out_m[i]
+                    out_s2[i].to_bits(),
+                    "{label}: staged reset determinism mismatch at sample {i}"
                 );
             }
 
