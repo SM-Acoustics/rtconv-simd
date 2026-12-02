@@ -514,6 +514,10 @@ fn test_case_14_cross_backend_agreement() {
     let input = rng.vec_f32(512, 0.9);
     let reference = reference_convolve_f64(&ir, &input);
 
+    #[cfg_attr(
+        not(any(target_arch = "x86", target_arch = "x86_64")),
+        allow(unused_mut)
+    )]
     let mut backends = vec![SimdBackend::scalar(), SimdBackend::baseline()];
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
