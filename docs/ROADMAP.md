@@ -78,17 +78,10 @@ The policy keeps non-zero input samples, coefficients and transformed spectra at
 
 ## 5. Release milestones
 
-### Pre-publication milestone `0.1.0` (2026-11-22, `MIT OR Apache-2.0`, never published)
+### Pre-publication milestone `0.1.0`
 - `#![no_std]`, `#![forbid(unsafe_code)]`, caller-owned `&mut [f32]` workspaces.
 - `DirectConvolver`, `PartitionedConvolver` (`N64/N128/N256`), zero-latency `HybridConvolver` with `SPREAD`.
 - `MicroFftBackend`, `SimdFixedFftBackend`, optional `PhastFftBackend`.
-
-### `0.1.0`: the first crates.io release
-- The crate was never published before. The milestones that git history numbered `0.1.0` and `0.2.0` (`MIT OR Apache-2.0`, local tags only) are pre-publication; the first release is `0.1.0` under `MPL-2.0` and contains all of it.
-- CI hardening, `f32` NUPC, Q1.15/BFP stack, ESP32-C6 harness (the pre-publication work orders behind them are kept locally, not in the repository).
-- Adversarial review (`docs/REVIEW-2026-11-ADVERSARIAL.md`): true BFP, single-rounding fixed NUPC, honest budget model, per-partition Q1.31 coefficients.
-- `artifact` decoder, `auto` layer, IEEE 754 subnormal guard, measured `AutoConvolver` selection, MIMO and the first part of the filter exchange.
-- The release tag, GitHub release and crates.io publication are **maintainer actions**; see `CHANGELOG.md`.
 
 ### Next: planned
 - R1 (#14), R2 (#15), R3 (#16) as the performance core for long IRs on MCUs.
