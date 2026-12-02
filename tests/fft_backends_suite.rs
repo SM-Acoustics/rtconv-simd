@@ -4,7 +4,6 @@
 //! Comprehensive FFT-backend validation suite comparing:
 //! - `MicroFftBackend` (baseline)
 //! - `SimdFixedFftBackend` (no_std SIMD: Scalar, SSE2, AVX2)
-//! - `PhastFftBackend` (desktop SIMD, under `--features phastft`)
 //! - Independent `f64` DFT & convolution mathematical reference
 //!
 //! Covers round-trip, Parseval energy theorem, impulses, linear convolution,
@@ -17,9 +16,6 @@ use rtconv_simd::{
     UniformConvolver,
 };
 use std::f64::consts::PI;
-
-#[cfg(feature = "phastft")]
-use rtconv_simd::PhastFftBackend;
 
 struct Rng(u64);
 impl Rng {
@@ -345,15 +341,6 @@ fn test_simd_fixed_fft_scalar_sse2_avx2_validation() {
             validate_convolver_with_backend("SimdFixedFft(AVX2)", fft);
         }
     }
-}
-
-#[cfg(feature = "phastft")]
-#[test]
-fn test_phastft_backend_full_validation() {
-    let fft = PhastFftBackend::new();
-    assert!(fft.is_simd_accelerated());
-    validate_fft_backend("PhastFftBackend", &fft);
-    validate_convolver_with_backend("PhastFftBackend", fft);
 }
 
 #[test]

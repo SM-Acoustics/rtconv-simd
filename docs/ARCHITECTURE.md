@@ -50,7 +50,7 @@ An arrow means "may import". The rules are checked in CI by [`scripts/check-laye
 It delivers results according to the ecosystem it was built for or detects, never according to an application's instructions:
 
 - **Compile time**: `build.rs` classifies the target (`cfg(rtconv_no_fpu)`, `cfg(rtconv_native_q31)`, `cfg(rtconv_q31)`) from the target ISA string, so the numeric domain follows the hardware and the user's configuration: `f32` with an FPU, Q1.31 (`i32`) without, `native-q31` forces Q1.31 anywhere, and Q1.15 only when the user asks (`native-q15` or an `i16` workspace). `tests/default_domain.rs` pins this policy.
-- **Features**: `nonuniform`, `fixed-*`, `phastft`, `approx-q31-direct` add code; none changes what another layer is allowed to know.
+- **Features**: `nonuniform`, `fixed-*`, `approx-q31-direct` add code; none changes what another layer is allowed to know.
 - **Run time, optional**: with `std`, `SimdBackend::detect()` probes the CPU once at preparation time (`fearless_simd::Level::new()`); without it the compile-time baseline is used. The probe is made by the caller at setup and never inside `process_*`.
 - **Memory**: every buffer is a caller slice sized by checked arithmetic or by a `const fn`; the caller decides whether it is static, stack or heap.
 - **Cost models are data**: `plan::optimizer::CostModel` presets describe a core (ESP32-C6, ESP32-P4, x86); selecting one is the caller's or `auto`'s decision.
@@ -69,7 +69,7 @@ src/
 │   ├── hybrid/           f32.rs  q31.rs
 │   └── nonuniform/       f32.rs  stages.rs  q15.rs  q31.rs
 ├── plan/                 spec.rs  optimizer.rs  scheduler.rs  memory.rs
-├── dsp/                  backend.rs  fft.rs  simd_fft.rs  simd_fft_tables.rs  simd_kernels.rs  phastft.rs
+├── dsp/                  backend.rs  fft.rs  simd_fft.rs  simd_fft_tables.rs  simd_kernels.rs
 │   └── fixed/            q15.rs  block_float.rs  fft_q15.rs  fft_q31.rs  spectral.rs  (+ tables)
 ├── auto/                 mod.rs
 └── formats/              artifact.rs  numconv.rs
@@ -85,7 +85,6 @@ The two axes of the crate are the **algorithm** (the folder under `engine/`) and
 - `dsp/simd_kernels.rs`: scalar and `fearless_simd` dot-product and split-complex (SoA) CMAC kernels, including partition sub-range accumulation for the time-distributed FDL.
 - `dsp/fft.rs`: the `FftBackend` trait (optional zero-extra-RAM staged transforms), `FftSize` (`N64..=N16384`) and the zero-stack `MicroFftBackend` (`microfft`, caller scratch).
 - `dsp/simd_fft.rs`: `SimdFixedFftBackend` (`N64..=N16384`): `N/2`-point complex FFT for real input; zero-extra-scratch Stockham auto-sort Radix-4/8 with fused output interleaving for monolithic transforms, and cache-friendly SIMD in-place DIT staged steps (`log2(N) - 1` per transform, `0 B` extra RAM, SNR > 125 dB agreement with monolithic and bit-exact determinism within each path). Contiguous per-stage ROM (`65,504 B`) by default or compact quarter-wave ROM (`16,388 B`) under `compact-fft-rom`.
-- `dsp/phastft.rs` (feature `phastft`): desktop `PhastFftBackend` over `phastft`.
 - `dsp/fixed/` (feature `fixed-q15`): Q1.15 conversion and rounding (`q15.rs`); block-floating-point FFT core: `fft_q31.rs` (`i32` mantissas x Q1.31 twiddles, one RNE per product, per-pass headroom detection, real-input packing per Sorensen et al. 1987, staged in `log2(N)` steps, generic over `[i32]` and packed `[i16]`), `spectral.rs` (shared partition transform, guard-bit exact `i64` CMAC, in-place accumulator normalization), `fft_q15.rs` (the earlier public Q1.15 FFT API) and `block_float.rs` (block-floating-point primitives and per-partition tap quantization).
 - `engine/direct/`: `f32` reverse-indexed circular buffer with unit-stride SIMD dot product; `q15` with an `i64` accumulator; `q31` exact (FIR Type I folding only where it is faster, not on `riscv32`); `q31_approx` opt-in, not bit-exact (`docs/Q31-APPROX-DIRECT.md`).
 - `engine/uniform/mimo.rs` (`f32`): the same FDL generalized to `P` inputs and `Q` outputs, one spectral delay line per input and one spectrum set per path, so every input block is transformed once and every output block once (a single-input crossover is bit-identical to independent instances); `MimoConfig::workspace_len` is the `const fn` sizing.
@@ -114,7 +113,7 @@ The two axes of the crate are the **algorithm** (the folder under `engine/`) and
 | `auto` *(default)* | `AutoConvolver`, `AutoStereoConvolver`; implies `fixed-nonuniform` | `auto` |
 | `native-q15`, `native-q31` | force the native domain of `auto` | `auto` |
 | `approx-q31-direct` | `auto` may pick the approximate Q1.31 direct engine | `auto` |
-| `std`, `phastft` | runtime CPU probe, desktop FFT backend | `dsp` |
+| `std` | runtime CPU probe | `dsp` |
 
 ## 7. Three-plane non-uniform architecture
 
@@ -149,7 +148,7 @@ Everything keeps compiling through `src/legacy.rs` (checked by `tests/legacy_pat
 | `fixed::nonuniform`, `fixed::q31_nonuniform` | `engine::nonuniform::q15`, `engine::nonuniform::q31` |
 | `nonuniform::{plan, optimizer, scheduler, memory}` | `plan::{spec, optimizer, scheduler, memory}` |
 | `nonuniform::NonUniformConvolver` | `engine::nonuniform::NonUniformConvolver` |
-| `fft`, `simd_fft`, `simd_kernels`, `phastft_backend` | `dsp::fft`, `dsp::simd_fft`, `dsp::simd_kernels`, `dsp::phastft` |
+| `fft`, `simd_fft`, `simd_kernels` | `dsp::fft`, `dsp::simd_fft`, `dsp::simd_kernels` |
 | `fixed::{q15, block_float, fft_q15}` | `dsp::fixed::{q15, block_float, fft_q15}` |
 | `artifact` | `formats::artifact` |
 | `SimdBackend`, `Capabilities`, `EngineKind` (defined in `lib.rs`) | `dsp::backend::SimdBackend`, `engine::{Capabilities, EngineKind}` (root re-exports unchanged) |

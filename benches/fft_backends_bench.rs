@@ -3,7 +3,7 @@
 
 //! FFT backend benchmark suite:
 //! - Separated stage breakdown: RFFT, IFFT, CMAC, and full FDL
-//! - Backend comparison: MicroFftBackend vs SimdFixedFft (Scalar, SSE2, AVX2) vs PhastFftBackend
+//! - Backend comparison: MicroFftBackend vs SimdFixedFft (Scalar, SSE2, AVX2, NEON)
 //! - Phase-by-phase (0, 1, 2, 3) measurement of `Hybrid(H128/T128)` @ 32-sample host blocks
 //!   BEFORE (burst) vs AFTER (`tail_spreading = true`).
 //!
@@ -16,9 +16,6 @@ use rtconv_simd::{
 };
 use std::hint::black_box;
 use std::time::Instant;
-
-#[cfg(feature = "phastft")]
-use rtconv_simd::PhastFftBackend;
 
 const SAMPLE_RATE_HZ: f64 = 48_000.0;
 const WARMUP: usize = 200;
@@ -322,8 +319,6 @@ fn main() {
     let fixed_wide = wide_entry
         .as_ref()
         .map(|(_, _, b)| SimdFixedFftBackend::new(*b));
-    #[cfg(feature = "phastft")]
-    let phast = PhastFftBackend::new();
 
     for size in FftSize::ALL {
         let base = bench_fft_stages("MicroFftBackend", &micro, size, None);
@@ -332,8 +327,6 @@ fn main() {
         if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, &fixed_wide) {
             bench_fft_stages(lbl, fw, size, Some(base));
         }
-        #[cfg(feature = "phastft")]
-        bench_fft_stages("PhastFftBackend", &phast, size, Some(base));
         println!();
     }
 
@@ -428,8 +421,6 @@ fn main() {
         if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, fixed_wide) {
             bench_partitioned(lbl, fw, best, ir_len, b);
         }
-        #[cfg(feature = "phastft")]
-        bench_partitioned("PhastFftBackend", phast.clone(), best, ir_len, b);
         println!();
     }
 
@@ -460,11 +451,6 @@ fn main() {
         if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, fixed_wide) {
             bench_hybrid_4phases(lbl, fw, best, ir_len, false);
             bench_hybrid_4phases(lbl, fw, best, ir_len, true);
-        }
-        #[cfg(feature = "phastft")]
-        {
-            bench_hybrid_4phases("PhastFftBackend", phast.clone(), best, ir_len, false);
-            bench_hybrid_4phases("PhastFftBackend", phast.clone(), best, ir_len, true);
         }
         println!();
     }

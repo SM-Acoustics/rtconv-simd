@@ -17,6 +17,6 @@ If private vulnerability reporting is unavailable, contact a project maintainer 
 
 `rtconv-simd` is a pure-Rust `#![no_std]`, `#![forbid(unsafe_code)]` DSP library with no network, filesystem, or FFI surface. Relevant security and safety considerations include:
 
-- Supply-chain integrity of dependencies (`fearless_simd`, `fearless_simd_macros`, `microfft`, `libm`, and optional `phastft`).
+- Supply-chain integrity of dependencies (`fearless_simd`, `fearless_simd_macros`, `microfft`, and `libm`).
 - Panic-free and arithmetic-overflow-safe handling of untrusted impulse responses (e.g., `NaN`/`Inf` rejection during `prepare()`, checked memory calculations).
 - Protection against unbounded execution time or unexpected heap allocations in real-time audio callbacks.

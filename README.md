@@ -137,9 +137,8 @@ Typed errors (`ArtifactError`) cover truncation, unsupported formats, non-finite
 | `fixed-nonuniform` | `FixedQ15NonUniformConvolver` | No |
 | `fixed-q31` | `FixedQ31DirectConvolver` (FIR Type I folding), `FixedQ31UniformConvolver`, `FixedQ31HybridConvolver`, `FixedQ31NonUniformConvolver` on the 32-bit-mantissa BFP FFT core; `AutoElem for i32`, `AutoConvolver::process_i32` | No |
 | `std` | Runtime CPU detection (`SimdBackend::detect()`) | Yes |
-| `phastft` | Optional desktop `PhastFftBackend` (`phastft 0.4.1`, `N64..=N16384`) | Yes |
 
-`--no-default-features` gives the minimal core (`Direct`, `Uniform`, `Hybrid`, the FFT backends and `artifact`). Every feature except `std`/`phastft` is `no_std` with no `alloc`.
+`--no-default-features` gives the minimal core (`Direct`, `Uniform`, `Hybrid`, the FFT backends and `artifact`). Every feature except `std` is `no_std` with no `alloc`.
 
 ```toml
 [dependencies]
@@ -204,7 +203,6 @@ More: [`examples/`](./examples) (`direct_fir`, `hybrid_convolution`, `nonuniform
 | :--- | :--- | :--- | :--- | :---: | :--- | :--- |
 | **`MicroFftBackend`** | `rtconv-simd` (core) | `f32` | `64..=16384` | No (radix-2 + Hermitian inverse) | `N` `f32` (`256 B`–`64 KiB`) | `16,380 B` ROM / `< 256 B` stack |
 | **`SimdFixedFftBackend`** | `rtconv-simd` (core) | `f32` | `64..=16384` | Yes (`fearless_simd`, Stockham Radix-4/8; scalar on RISC-V) | `N` `f32` (`256 B`–`64 KiB`) | `65,504 B` ROM (`16,388 B` with `compact-fft-rom`) / `< 256 B` stack |
-| **`PhastFftBackend`** | `rtconv-simd` (`phastft`, `std`) | `f32` | `64..=16384` | Yes (`phastft 0.4.1`) | `N` `f32` (`256 B`–`64 KiB`) | precomputed planner / `< 256 B` stack |
 | **`fft_q15` (BFP radix-2)** | `rtconv-simd` (`fixed-fft`) | Q1.15 mantissa + `i8` exp | `64..=2048` | No (FPU-free `i32` butterflies) | `2N` `i32` / `4N` `i16` (`in ws`) | `1,026 B` ROM / `< 512 B` stack (engines) |
 | **`NativeFft`** | `rtconv-kernels-native` (`native-kernels`, opt-in workspace crate) | `f32` | `64..=16384` | Yes (vendored `pffft v1.3.2`, x86-64 SSE) | `2N + 3` `f32` | ~128 KB setup (`malloc`) / 0 allocs in audio callback (`Linux glibc` verified) |
 

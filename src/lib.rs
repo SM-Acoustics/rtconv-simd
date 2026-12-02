@@ -64,8 +64,6 @@ pub use auto::{
 };
 pub use dsp::backend::SimdBackend;
 pub use dsp::fft::{FftBackend, FftSize, MicroFftBackend};
-#[cfg(feature = "phastft")]
-pub use dsp::phastft::PhastFftBackend;
 pub use dsp::simd_fft::SimdFixedFftBackend;
 pub use engine::direct::f32::{DirectConfig, DirectConvolver, DirectMemoryRequirements};
 #[cfg(feature = "fixed-q15")]
