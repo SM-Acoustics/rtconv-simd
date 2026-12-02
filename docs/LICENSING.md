@@ -1,5 +1,5 @@
 <!--
-SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 SPDX-License-Identifier: MPL-2.0
 -->
 
@@ -112,10 +112,9 @@ text is at the URL above.)
 
 - The maintainer, **Salatiel Mangabeira Barbosa** (GitHub `SalatielBM22`), who leads SM Acoustics, holds
   the copyright in his own work. SM Acoustics is a trade and organization name, not a registered
-  legal entity (no CNPJ/corporate entity yet), so copyright notices name the individual rights holder:
-  `Salatiel Mangabeira Barbosa (SM Acoustics)` (existing files from the initial SPDX rollout retain
-  `and contributors` to reflect historical commits up to 2026-11-24; new files carry
-  `Salatiel Mangabeira Barbosa (SM Acoustics)` under [`CLA.md`](../CLA.md)).
+  legal entity (no CNPJ/corporate entity yet), so copyright notices across the repository name the
+  individual rights holder: `Salatiel Mangabeira Barbosa (SM Acoustics)` (historical notices for the
+  pre-publication `MIT OR Apache-2.0` commits up to 2026-11-24 are preserved verbatim above).
 - A contributor (GitHub `AdhonisBR`) committed on 2026-11-24, while the repository was
   `MIT OR Apache-2.0`. That permissive grant covers those commits (allowing reuse and combination
   into works under other licenses, including `MPL-2.0`, `AGPL-3.0-or-later`, or commercial terms,
