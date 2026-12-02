@@ -11,9 +11,9 @@
 //! NOT formal WCET proofs.
 
 use rtconv_simd::fft::{FftBackend, FftSize, MicroFftBackend};
-use rtconv_simd::simd_kernels::{
-    cmac_fdl_scalar, cmac_fdl_simd, dot_product_scalar, dot_product_simd,
-};
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+use rtconv_simd::simd_kernels::dot_product_simd;
+use rtconv_simd::simd_kernels::{cmac_fdl_scalar, cmac_fdl_simd, dot_product_scalar};
 use rtconv_simd::{
     DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, UniformConfig,
     UniformConvolver,

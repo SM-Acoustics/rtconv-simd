@@ -119,7 +119,7 @@ Read from the vendored `v1.3.2` source; each claim is reproducible with the comm
 | `work == NULL` uses the stack | `FUNC_TRANSFORM_INTERNAL`: `stack_allocate = (scratch == 0 ? Ncvec*2 : 1)` | `Setup::transform` takes a mandatory aligned `work`; `RealFft` owns its own |
 | `assert(VALIGNED(...))` is real | `FUNC_TRANSFORM_INTERNAL` asserts `finput` and `foutput`; `zreorder` and the spectral products assert theirs; **`scratch` is not asserted** | validation of all buffers in safe Rust; negative tests |
 | `f32` alignment is 16 bytes | `VALIGNED`: `& 0xF` for SSE, RVV and the 4-lane scalar fallback; `& 0x3` for NEON, WASM, Helium | `REQUIRED_ALIGN_BYTES = 16` |
-| ISA is chosen at compile time | `pf_sse1_float.h` / `pf_fma_x86.h` select on `__x86_64__`/`_M_X64`; FMA only with `__FMA__` or MSVC `/arch:AVX2`; `fmv.h` is C++-only | `build.rs` passes no ISA flag (baseline of the target) and `-mno-fma` on x86 gcc/clang; `build_flags.rs` refuses what turns FMA on again |
+| ISA is chosen at compile time | `pf_sse1_float.h` / `pf_fma_x86.h` select on `__x86_64__`/`_M_X64` (FMA only with `__FMA__` or MSVC `/arch:AVX2`); `pf_neon_float.h` selects `NEON` on `__aarch64__` with explicit `vfmaq_f32`/`vfmsq_f32` intrinsics (baseline ARMv8.0-A FMA: 121 `fmla` + 62 `fmls` confirmed by `objdump`); `fmv.h` is C++-only | `build.rs` passes no ISA flag (baseline of the target) and `-mno-fma` on x86 gcc/clang; `build_flags.rs` refuses fast-math/contraction and x86 FMA flags |
 | Layout and scale | `pffft.h`: ordered real = `N/2` interleaved complex, DC in `re[0]`, Nyquist in `im[0]`; transforms are not normalized | `Layout`, `Direction::Backward` docs, `1/N` |
 | `zconvolve_accumulate` multiplies DC and Nyquist as real values | `FUNC_ZCONVOLVE_ACCUMULATE`: `abr0 + ar0*br0*scaling`, `abi0 + ai0*bi0*scaling` | differential test against the `f64` reference |
 | Valid real sizes | `pffft_is_valid_size`: `N = 32 * 2^a * 3^b * 5^c` for the 4-lane code | `Setup::new_real` |
@@ -194,12 +194,35 @@ wider path.
 
 Measured error of the native transforms against an `f64` reference, next to the two Rust backends
 (`cargo test -p rtconv-kernels-native --features native-kernels --test differential -- --nocapture`):
-native SNR 132.8 dB or better over 110 cases, at worst 3.3 dB below the scalar Rust backend and up to 4.6 dB above
-it; the tests assert 120 dB and 6 dB.
 
-**Not verified**: any target other than `x86_64` Windows MSVC and Linux (AArch64/NEON, ARMv7, Helium,
-RVV, WASM, AltiVec, i686, macOS: the vendored headers support them, this repository has not built or run them);
-MSVC AddressSanitizer, Rust-side UBSan, ThreadSanitizer, Miri; the abort test on Windows (Unix-only: the CRT's
-`abort` may open a dialog); the allocation proof outside Linux/glibc, and for the non-uniform tail-spreading and
-hybrid modes beyond the configurations listed in the test; callback timing inside a real audio host. Performance:
-[`NATIVE_KERNELS.md`](NATIVE_KERNELS.md#benchmarks) (one CPU).
+- **x86-64 (`SSE1`)**: native SNR 132.8 dB or better over 110 cases, at worst 3.3 dB below the scalar Rust backend
+  and up to 4.6 dB above it.
+- **AArch64/NEON (`DEVICE_VERIFIED`, Moto G53 5G)**: native SNR 133.3 dB or better, at worst 3.1 dB below the
+  scalar Rust backend (`fwd n=128 impulse_mid`) and up to 3.9 dB above it (`fwd n=256 tone`).
+
+The tests assert 120 dB and 6 dB.
+
+### AArch64 / NEON verification record (2026-12-02)
+
+Device: **Motorola Moto G53 5G (`penang`)**, Snapdragon 480+ (`SM4350-AC` / `holi`, 6× Kryo 460 Silver `0x805`
+1.90 GHz + 2× Kryo 460 Gold `0x804` 2.21 GHz), Android 14, kernel `5.4.295-moto`. Cross-compiled on WSL2 Ubuntu
+24.04 (`rustc 1.99.1`, `aarch64-linux-gnu-gcc 13.3.0`) as static-PIE `aarch64-unknown-linux-gnu` (`+crt-static`)
+for real-device execution under `/data/local/tmp/rtconv-neon/` (removed after runs), and as dynamic glibc
+`aarch64-unknown-linux-gnu` for `no_c_alloc` under `qemu-aarch64 -L /usr/aarch64-linux-gnu`. Native ARM64 CI
+(`ubuntu-24.04-arm`) added to `.github/workflows/ci.yml` (`native` job matrix).
+
+| Check | Evidence level | Result |
+| :--- | :--- | :--- |
+| `pffft.c` AArch64 codegen (`-O2 -ffp-contract=off`, `objdump -d`) | `HOST_TESTED` | `VARCH = "NEON"`, 4 lanes, `121 fmla` + `62 fmls` (183 explicit NEON FMA instructions from `pf_neon_float.h`) |
+| `rtconv-simd` release tests (`fft_backends_suite`, `time_distributed_fft`, `cross_backend_equivalence`, `fixed_q31_hybrid`, `no_alloc_rt`) | `DEVICE_VERIFIED` | All pass on Moto G53 (`4 + 7 + 1 + 12` tests + `no_alloc_rt` PASS with `simd_active=true`) |
+| `rtconv-kernels-native` debug tests (`backend_contract`, `differential`, `convolution_e2e`) | `DEVICE_VERIFIED` | All pass on Moto G53 (`8 + 12 + 5` tests; `simd_arch() == "NEON"`, `simd_lanes() == 4`; `differential` ≥ 133.3 dB; `convolution_e2e` ≥ 132.1 dB, native ≥ 132.7 dB, worst -0.3 dB vs scalar) |
+| `rtconv-kernels-native` debug `negative` (`C_ASSERTS_ENABLED=true`) | `DEVICE_VERIFIED` | 11/12 pass on Moto G53, including `raw_misaligned_call_dies_on_the_c_assert` (`SIGABRT` on NEON `& 0x3` `VALIGNED` via +1 byte offset); `library_source_never_passes_a_null_pointer` reads host source tree (passes on host / ARM64 CI) |
+| `rtconv-kernels-native` `no_c_alloc` (dynamic glibc `aarch64-unknown-linux-gnu`) | `QEMU_VERIFIED` | `no_c_alloc: PASS` under `qemu-aarch64` (0 allocations and 0 frees across `Scalar`, `RustSimd`, `Native` and raw calls; sensitivity probe saw 2 C allocs/2 frees in `pffft_new_setup`/`destroy`); also runs natively on `ubuntu-24.04-arm` in CI |
+| Benchmarks (`native_bench` 5 BIG + 1 LITTLE; `fft_backends_bench --features std` BIG + LITTLE) | `DEVICE_VERIFIED` | Recorded in [`native-kernels-bench-aarch64-moto-g53-2026-12-02.txt`](native-kernels-bench-aarch64-moto-g53-2026-12-02.txt) and summarized in [`NATIVE_KERNELS.md`](NATIVE_KERNELS.md#aarch64--neon-real-silicon-moto-g53-5g-post-pr-55) |
+
+**Not verified (`NOT_VERIFIED`)**: any target other than `x86_64` (Windows MSVC, Linux) and `aarch64` Linux/NEON
+(**RVV 1.0**, ARMv7, Helium, WASM, AltiVec, i686, macOS: the vendored headers support them, this repository has
+not built or run them); MSVC AddressSanitizer, Rust-side UBSan, ThreadSanitizer, Miri; the abort test on Windows
+(Unix-only: the CRT's `abort` may open a dialog); the allocation proof outside Linux/glibc, and for the
+non-uniform tail-spreading and hybrid modes beyond the configurations listed in the test; callback timing inside
+a real audio host. Performance: [`NATIVE_KERNELS.md`](NATIVE_KERNELS.md#benchmarks).
