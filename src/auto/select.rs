@@ -26,7 +26,8 @@
 //!   negligible below a few hundred taps).
 //! - **Hybrid(`B`)** (`head_len = tail_block_size = B`): the direct head of `B` taps every
 //!   callback, plus one tail step (`FFT + IFFT + first partition + P - 1` partitions) every `B`
-//!   samples. With `B <= L` each callback runs `L / B` whole steps, so mean and worst coincide.
+//!   samples. With `B <= L` each callback runs `L / B` steps on average and up to `ceil(L / B)`
+//!   whole steps in the worst callback (identical when `L` is a multiple of `B`).
 //!   With `B > L` one callback in `B / L` runs the step: the `f32` engine spreads the extra
 //!   partitions over the block (tail spreading) so that callback pays the transforms and one
 //!   slice; the Q1.31 engine has no spreading, so that callback pays the whole step (a burst).
@@ -38,7 +39,7 @@
 //! one can be trusted. `tests/auto_cost_model.rs` checks the predictions against the recorded
 //! measurements (`docs/measurements/`, `hardware/*/measurements/`), not against timing.
 
-use super::AutoEngine;
+use super::{AUTO_MAX_TAPS, AutoEngine};
 use crate::plan::CostModel;
 
 /// Callback length assumed when the caller gives no hint (the former fixed chunk).
@@ -311,17 +312,65 @@ const fn ceil_div(a: usize, b: usize) -> usize {
     a.div_ceil(b)
 }
 
-/// `x * per_mille / 1000`, rounded to nearest.
+/// `ceil(a / 2^shift)` without division or overflow, for `1 <= shift <= 31`.
+#[inline(always)]
+const fn ceil_div_pow2(a: usize, shift: u32) -> usize {
+    let mask = (1usize << shift) - 1;
+    (a >> shift) + if (a & mask) != 0 { 1 } else { 0 }
+}
+
+/// Out-of-line saturating `u64` addition so 32-bit targets keep a single copy instead of
+/// expanding carry-and-clamp sequences at every call site.
+#[inline(never)]
+const fn sat_add(a: u64, b: u64) -> u64 {
+    a.saturating_add(b)
+}
+
+/// Out-of-line saturating `u64` multiply-add (`base + a * b`), collapsing the common
+/// `sat_add(base, sat_mul(a, b))` pair into a single call on 32-bit targets.
+#[inline(never)]
+const fn sat_fma(base: u64, a: u64, b: u64) -> u64 {
+    base.saturating_add(a.saturating_mul(b))
+}
+
+/// `x * per_mille / 1000`, rounded to nearest, saturating at `u64::MAX`.
+///
+/// Exact pure-`u64` identity using symmetry `(hi, lo)` so `r * lo + 500` never overflows `u64`
+/// (`r < 1000` and `lo <= u64::MAX / 1000`), avoiding `__udivti3` on 32-bit targets.
+#[inline(never)]
 const fn pm(x: u64, per_mille: u64) -> u64 {
-    (x * per_mille + 500) / 1000
+    let (hi, lo) = if x < per_mille {
+        (per_mille, x)
+    } else {
+        (x, per_mille)
+    };
+    if lo > u64::MAX / 1000 {
+        return u64::MAX;
+    }
+    let q = hi / 1000;
+    let r = hi % 1000;
+    sat_fma((r * lo + 500) / 1000, q, lo)
+}
+
+/// `floor(l * step / 2^shift)`, saturating at `u64::MAX`, for `1 <= shift <= 31`.
+#[inline(never)]
+const fn mul_div_pow2(l: usize, step: u64, shift: u32) -> u64 {
+    let s = shift & 31;
+    let p = ((l as u128) * (step as u128)) >> s;
+    if p > u64::MAX as u128 {
+        u64::MAX
+    } else {
+        p as u64
+    }
 }
 
 impl SelectionProfile {
     /// Direct engine: affine in `taps`.
+    #[inline(always)]
     pub const fn direct(&self, taps: usize, l: usize) -> Cost {
         let e = &self.engine;
-        let c =
-            e.direct_call + l as u64 * (e.direct_sample + taps as u64 * self.kernels.direct_mac);
+        let per_sample = sat_fma(e.direct_sample, taps as u64, self.kernels.direct_mac);
+        let c = sat_fma(e.direct_call, l as u64, per_sample);
         Cost {
             mean: c,
             worst: pm(c, e.w_direct),
@@ -330,39 +379,45 @@ impl SelectionProfile {
 
     /// Hybrid with `head_len = tail_block_size = b`. `spread` is the `f32` engine's tail
     /// spreading; without it the tail runs as one burst per `b` samples. `None` if `b` is not a
-    /// supported block size or `taps <= b` (that filter is the direct engine).
+    /// supported block size, `l == 0`, or `taps <= b` (that filter is the direct engine).
     #[inline(never)]
     pub const fn hybrid(&self, taps: usize, b: usize, l: usize, spread: bool) -> Option<Cost> {
-        if taps <= b {
+        if taps <= b || l == 0 {
             return None;
         }
         let Some(k) = block_index(b) else {
             return None;
         };
+        let sh = k as u32 + 5;
         let k_ = &self.kernels;
         let e = &self.engine;
-        let p = ceil_div(taps - b, b);
+        let p = ceil_div_pow2(taps - b, sh);
         let scale = pm(e.p_scale[min_usize(p.ilog2() as usize, 13)], e.b_scale[k]);
-        let fixed = k_.fft[k] + k_.ifft[k] + k_.add[k];
+        let fixed = sat_add(sat_add(k_.fft[k], k_.ifft[k]), k_.add[k]);
         let rep = pm(k_.cmac[k], scale);
         // Transforms plus the first partition (`cmul`) plus the other `p - 1` partitions.
-        let open = fixed + pm(k_.cmul[k], scale);
-        let step = open + (p as u64 - 1) * rep;
-        let head =
-            e.direct_call + e.hybrid_call + l as u64 * (e.direct_sample + b as u64 * k_.direct_mac);
-        let mean = head + l as u64 * step / b as u64;
+        let open = sat_add(fixed, pm(k_.cmul[k], scale));
+        let step = sat_fma(open, p as u64 - 1, rep);
+        let head_per_sample = sat_fma(e.direct_sample, b as u64, k_.direct_mac);
+        let head = sat_fma(
+            sat_add(e.direct_call, e.hybrid_call),
+            l as u64,
+            head_per_sample,
+        );
+        let mean = sat_add(head, mul_div_pow2(l, step, sh));
         let worst_structure = if l >= b {
-            // Every callback runs `l / b` whole tail steps: nothing to hide or spread.
-            mean
+            // Every callback crosses at most `ceil(l / b)` tail block boundaries (exact for burst
+            // hybrids and for exact multiples `l % b == 0`; conservative upper bound for SPREAD).
+            sat_fma(head, ceil_div_pow2(l, sh) as u64, step)
         } else if spread {
             // The `f32` engine runs the past partitions in the first `n - 1` callbacks of a
             // block of `n = ceil(b / l)` callbacks and the transforms plus the first partition
             // in the last one, so the worst callback is the larger of the two.
             let n = ceil_div(b, l);
-            let slice = ceil_div(p - 1, n - 1) as u64 * rep;
-            head + max_u64(open, slice)
+            let slice = sat_fma(0, ceil_div(p - 1, n - 1) as u64, rep);
+            sat_add(head, max_u64(open, slice))
         } else {
-            head + step
+            sat_add(head, step)
         };
         let worst = pm(worst_structure, e.w_hybrid);
         Some(Cost {
@@ -381,17 +436,28 @@ impl SelectionProfile {
             return Some(0);
         }
         let k_ = &self.kernels;
-        let step = k_.fft[k] + k_.cmul[k] + k_.ifft[k] + k_.add[k] + (p as u64 - 1) * k_.cmac[k];
-        Some(l as u64 * step / b as u64)
+        let step = sat_fma(
+            sat_add(
+                sat_add(k_.fft[k], k_.cmul[k]),
+                sat_add(k_.ifft[k], k_.add[k]),
+            ),
+            p as u64 - 1,
+            k_.cmac[k],
+        );
+        Some(mul_div_pow2(l, step, k as u32 + 5))
     }
 
     /// Cost per callback and FDL stage count of the better of the two Strategy-2 NUPC templates
     /// (`D64 | 32 x P1 | 256 x P2` and `D64 | 32 x P1 | 256 x 16 | last x P3`), with the
     /// first-stage partition count `P1` taken from the clearance for callbacks of `l` samples.
     /// `None` if no template applies to `taps`.
+    #[inline(always)]
     const fn nupc_template(&self, taps: usize, l: usize) -> Option<(u64, usize)> {
-        let d64 = l as u64 * 64 * self.kernels.direct_mac;
-        let min_off_256 = crate::plan::ClearancePolicy::Strategy2.min_offset_samples(256, l);
+        let d64 = sat_fma(0, sat_fma(0, l as u64, 64), self.kernels.direct_mac);
+        // For `block_size == 256`, Strategy2 saturates `eff_span` at 256 for any `l >= 256`;
+        // clamping `l` avoids `4 * h` overflow inside `min_slack_samples` for extreme `l`.
+        let min_off_256 =
+            crate::plan::ClearancePolicy::Strategy2.min_offset_samples(256, min_usize(l, 256));
         if min_off_256 <= 64 {
             return None;
         }
@@ -404,17 +470,17 @@ impl SelectionProfile {
         if taps > offset {
             let p2 = ceil_div(taps - offset, 256);
             if let Some(s256) = self.segment(256, p2, l) {
-                best = Some((d64 + s32 + s256, 2));
+                best = Some((sat_add(sat_add(d64, s32), s256), 2));
             }
         }
         let mid = offset + 256 * 16;
-        if taps > mid {
-            let last = self.engine.nupc_last_block;
+        let last = self.engine.nupc_last_block;
+        if taps > mid && last > 0 {
             let p3 = ceil_div(taps - mid, last);
             if let (Some(s256), Some(s_last)) =
                 (self.segment(256, 16, l), self.segment(last, p3, l))
             {
-                let c = d64 + s32 + s256 + s_last;
+                let c = sat_add(sat_add(d64, s32), sat_add(s256, s_last));
                 let better = match best {
                     Some((b, _)) => c < b,
                     None => true,
@@ -434,7 +500,11 @@ impl SelectionProfile {
             return None;
         };
         let e = &self.engine;
-        let mean = e.nupc_call + pm(per_callback, e.nupc_scale) + l as u64 * e.nupc_sample;
+        let mean = sat_fma(
+            sat_add(e.nupc_call, pm(per_callback, e.nupc_scale)),
+            l as u64,
+            e.nupc_sample,
+        );
         Some(Cost {
             mean,
             worst: pm(mean, e.w_nupc[stages - 2]),
@@ -469,9 +539,10 @@ impl SelectionProfile {
 
     /// Like [`select_f32`](Self::select_f32), but only among the candidates whose **predicted
     /// worst callback** is at most `deadline_units` of the profile's time unit (nanoseconds on a
-    /// host profile, CPU cycles on a device profile); `None` means that no configuration is
-    /// predicted to fit, which is the answer a caller with a hard deadline needs instead of the
-    /// cheapest engine that misses it.
+    /// host profile, CPU cycles on a device profile); `None` means that `taps > AUTO_MAX_TAPS` or
+    /// that no configuration is predicted to fit (a saturated cost `u64::MAX` is never admitted
+    /// under a finite deadline `deadline_units < u64::MAX`), which is the answer a caller with a
+    /// hard deadline needs instead of the cheapest engine that misses it.
     ///
     /// The prediction is the cost model, not a worst-case execution time: it is fitted to
     /// measurements of one machine per profile (`docs/REALTIME_CONTRACT.md`), so leave the margin
@@ -497,7 +568,12 @@ impl SelectionProfile {
 
     #[inline(always)]
     const fn select(&self, taps: usize, hints: &AutoHints, domain: Domain) -> AutoEngine {
-        match self.select_within(taps, hints, domain, u64::MAX) {
+        let clamped = if taps > AUTO_MAX_TAPS {
+            AUTO_MAX_TAPS
+        } else {
+            taps
+        };
+        match self.select_within(clamped, hints, domain, u64::MAX) {
             Some(e) => e,
             // Unreachable: the direct engine is always admitted by an unbounded deadline.
             None => match domain {
@@ -505,6 +581,13 @@ impl SelectionProfile {
                 Domain::Q31 => AutoEngine::FixedQ31Direct,
             },
         }
+    }
+
+    /// `true` when `worst` fits within `deadline_units`: under an unbounded deadline (`u64::MAX`)
+    /// any candidate fits; under a finite deadline a saturated cost (`u64::MAX`) is never admitted.
+    #[inline(always)]
+    const fn fits_deadline(worst: u64, deadline_units: u64, deadline: u64) -> bool {
+        deadline_units == u64::MAX || (worst < u64::MAX && worst <= deadline)
     }
 
     #[inline(never)]
@@ -515,38 +598,51 @@ impl SelectionProfile {
         domain: Domain,
         deadline_units: u64,
     ) -> Option<AutoEngine> {
+        if taps > AUTO_MAX_TAPS {
+            return None;
+        }
         let l = hints.callback();
         let objective = hints.objective;
-        let deadline = deadline_units.saturating_mul(COST_SCALE);
+        let deadline = sat_fma(0, deadline_units, COST_SCALE);
         let (spread, max_block) = match domain {
             Domain::F32 => (true, 8192),
             Domain::Q31 => (false, 1024),
         };
         let mut best: Option<(Candidate, Cost)> = None;
-        let direct = self.direct(taps, l);
-        if direct.worst <= deadline {
-            best = Some((Candidate::Direct, direct));
-        }
-        let cap = hybrid_block_cap(taps);
-        let mut i = 0;
-        while i < BLOCKS.len() {
-            let b = BLOCKS[i];
-            if b <= max_block
-                && b <= cap
-                && let Some(c) = self.hybrid(taps, b, l, spread)
-                && c.worst <= deadline
-                && Self::beats(c, best, objective)
-            {
-                best = Some((Candidate::Hybrid(b), c));
+        Self::consider(
+            &mut best,
+            Candidate::Direct,
+            self.direct(taps, l),
+            objective,
+            deadline_units,
+            deadline,
+        );
+        let limit = min_usize(max_block, hybrid_block_cap(taps));
+        let mut b = 32usize;
+        while b <= limit {
+            if let Some(c) = self.hybrid(taps, b, l, spread) {
+                Self::consider(
+                    &mut best,
+                    Candidate::Hybrid(b),
+                    c,
+                    objective,
+                    deadline_units,
+                    deadline,
+                );
             }
-            i += 1;
+            b <<= 1;
         }
         if taps >= self.nupc_gate(objective)
             && let Some(c) = self.nupc(taps, l)
-            && c.worst <= deadline
-            && Self::beats(c, best, objective)
         {
-            best = Some((Candidate::NonUniform, c));
+            Self::consider(
+                &mut best,
+                Candidate::NonUniform,
+                c,
+                objective,
+                deadline_units,
+                deadline,
+            );
         }
         let Some((candidate, _)) = best else {
             return None;
@@ -561,26 +657,41 @@ impl SelectionProfile {
         })
     }
 
-    /// `c` replaces the incumbent (if any) under the rule of [`better`](Self::better).
-    const fn beats(
+    /// Admits `cand` if it fits `deadline_units` and replaces `best` under [`better`](Self::better).
+    #[inline(never)]
+    const fn consider(
+        best: &mut Option<(Candidate, Cost)>,
+        cand: Candidate,
         c: Cost,
-        incumbent: Option<(Candidate, Cost)>,
         objective: AutoObjective,
-    ) -> bool {
-        match incumbent {
+        deadline_units: u64,
+        deadline: u64,
+    ) {
+        if !Self::fits_deadline(c.worst, deadline_units, deadline) {
+            return;
+        }
+        let replace = match *best {
             None => true,
-            Some((_, inc)) => Self::better(c, inc, objective),
+            Some((_, ref inc)) => Self::better(&c, inc, objective),
+        };
+        if replace {
+            *best = Some((cand, c));
         }
     }
 
     /// `c` replaces `incumbent` if it is clearly better under `objective` (more than 5 %), or,
     /// within the noise of the predictions (5 %), if it has the lower mean load.
-    const fn better(c: Cost, incumbent: Cost, objective: AutoObjective) -> bool {
-        let (sc, si) = (Self::score(c, objective), Self::score(incumbent, objective));
-        if sc * 100 < si * 95 {
-            return true;
-        }
-        sc * 100 <= si * 105 && c.mean < incumbent.mean
+    ///
+    /// Exact integer identity over all `u64`: `sc * 100 < si * 95 <=> sc < si - floor(si / 20)`
+    /// and `sc * 100 <= si * 105 <=> sc <= sat_add(si, floor(si / 20))`.
+    #[inline(always)]
+    const fn better(c: &Cost, incumbent: &Cost, objective: AutoObjective) -> bool {
+        let (sc, si) = (
+            Self::score(*c, objective),
+            Self::score(*incumbent, objective),
+        );
+        let margin = si / 20;
+        sc < si - margin || (sc <= sat_add(si, margin) && c.mean < incumbent.mean)
     }
 }
 
