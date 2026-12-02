@@ -645,9 +645,15 @@ fn raw_misaligned_call_child() {
     unsafe {
         let setup = ffi::pffft_new_setup(n as i32, ffi::pffft_transform_t::PFFFT_REAL);
         assert!(!setup.is_null());
+        // +1 byte violates VALIGNED on both 16-byte (SSE/RVV) and 4-byte (NEON/WASM/Helium) paths.
         ffi::pffft_transform_ordered(
             setup,
-            backing.as_slice().as_ptr().add(1),
+            backing
+                .as_slice()
+                .as_ptr()
+                .cast::<u8>()
+                .add(1)
+                .cast::<f32>(),
             out.as_mut_slice().as_mut_ptr(),
             work.as_mut_slice().as_mut_ptr(),
             ffi::pffft_direction_t::PFFFT_FORWARD,
