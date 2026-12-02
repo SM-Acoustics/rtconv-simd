@@ -1,5 +1,5 @@
 #![cfg(feature = "nonuniform")]
-// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
 use rtconv_simd::{NonUniformConvolver, NonUniformPlan, SimdBackend, SimdFixedFftBackend};

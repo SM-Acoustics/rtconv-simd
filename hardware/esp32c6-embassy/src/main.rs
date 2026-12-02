@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
 //! On-device verification of `rtconv-simd` on ESP32-C6 (pure Rust: esp-hal + esp-rtos/embassy).

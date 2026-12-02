@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
 //! `approx-q31-direct`: `AutoConvolver` runs the approximate Q1.31 direct engine for the filters it

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 # SPDX-License-Identifier: MPL-2.0
 
 version = 1
@@ -26,7 +26,7 @@ path = [
     "**/*.csv",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors"
+SPDX-FileCopyrightText = "2026 Salatiel Mangabeira Barbosa (SM Acoustics)"
 SPDX-License-Identifier = "MPL-2.0"
 
 # Vendored pffft v1.3.2 (docs/PROVENANCE.md): each file keeps the license text it carries upstream,

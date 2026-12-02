@@ -1,4 +1,4 @@
-/* SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors */
+/* SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) */
 /* SPDX-License-Identifier: MPL-2.0 */
 
 /* Input of bindgen (scripts/regen-bindings.sh). The allowlists there decide which pffft symbols
