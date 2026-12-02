@@ -14,7 +14,7 @@
 - Provenance label (`PROVEN` / `INFERRED` / `OPEN`; `HOST_ONLY` / `DEVICE_VERIFIED`):
 
 ## Licensing
-- [ ] Every commit is signed off (`git commit -s`), certifying the Developer Certificate of Origin (`DCO` file)
+- [ ] I have read and agree to the Contributor License and Assignment Agreement (`CLA.md`)
 - [ ] Third-party code or data and its license named below, or "none"
 
 ## Agentic software-assurance checklist
