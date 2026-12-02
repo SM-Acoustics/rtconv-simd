@@ -37,11 +37,14 @@
 //! 1. `RIFF....WAVE` header → WAV (format tag and `SubFormat` GUID are validated).
 //! 2. Printable ASCII containing numbers → text.
 //! 3. Otherwise → headerless little-endian IEEE float, choosing `f32` or `f64` by a plausibility
-//!    score (finite values with audio-range magnitudes). Bytes that are valid as both (exact-valued
-//!    `f64` data, `f32` data with every even tap zero) are refused as
-//!    [`ArtifactError::AmbiguousRaw`], never guessed. Raw integer files carry no type information
-//!    and must be opened with [`FirArtifact::parse_raw`], which is also the entry point for any
-//!    file whose encoding you know.
+//!    score (finite values with audio-range magnitudes). Any byte slice that is plausible as both
+//!    `f32` and `f64` (whether its low 32-bit words are zero, like an exact `f64` Dirac, or
+//!    non-zero, like `00 00 00 3F 00 00 00 3F` which reads as `f32 [0.5, 0.5]` and as
+//!    `f64 [3.0517585287270776e-5]`) is refused as [`ArtifactError::AmbiguousRaw`] by
+//!    [`FirArtifact::parse`] and [`FirArtifact::parse_raw_float_auto`], never guessed. Callers
+//!    that want a tie-breaking bias can use [`FirArtifact::parse_raw_float_with_policy`] with
+//!    [`RawFloatPolicy`]; raw integer files or known encodings should be opened with
+//!    [`FirArtifact::parse_raw`].
 //!
 //! rePhase's export dialog is not formally documented; the container/encoding matrix above
 //! covers the formats it is known to write (IEEE 32/64-bit and PCM 16/24/32-bit WAV, mono or
@@ -71,10 +74,10 @@ pub enum ArtifactError {
     /// A headerless binary could not be classified as `f32` or `f64` with confidence (this
     /// includes all-zero bytes, which carry no evidence of the encoding or of the length).
     UnrecognizedBinary,
-    /// A headerless binary is valid both as `f32` and as `f64` and the bytes do not say which
-    /// (for example `f32` `[0.0, 1.0]` is the `f64` `0.0078125`, and an `f32` echo pattern whose
-    /// even taps are zero has the same signature as exact-valued `f64` data). Open it with
-    /// [`FirArtifact::parse_raw`] and the encoding you know.
+    /// A headerless binary is plausible both as `f32` and as `f64` and the bytes do not say which
+    /// (for example `f32` `[0.0, 1.0]` is `f64` `0.0078125`, and `f32` `[0.5, 0.5]` is `f64`
+    /// `3.0517585287270776e-5`). Open it with [`FirArtifact::parse_raw`] (explicit encoding) or
+    /// [`FirArtifact::parse_raw_float_with_policy`] (explicit tie-breaking policy).
     AmbiguousRaw,
     /// The byte length is not a multiple of the frame size for the requested raw layout.
     MisalignedRaw {
@@ -192,6 +195,20 @@ impl SampleEncoding {
     pub const fn is_float(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }
+}
+
+/// Policy for classifying a headerless raw float binary when both `f32` and `f64` readings pass
+/// the plausibility check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawFloatPolicy {
+    /// Refuse any ambiguous raw binary with [`ArtifactError::AmbiguousRaw`]. Used by
+    /// [`FirArtifact::parse`] and [`FirArtifact::parse_raw_float_auto`].
+    Strict,
+    /// Prefer little-endian `f32` when both `f32` and `f64` are plausible (rePhase `.bin`
+    /// convention).
+    PreferF32,
+    /// Prefer little-endian `f64` when both `f32` and `f64` are plausible.
+    PreferF64,
 }
 
 /// Container the artifact was parsed from.
@@ -485,20 +502,6 @@ fn raw_float_score(bytes: &[u8], enc: SampleEncoding) -> (usize, usize) {
     (implausible, nonzero)
 }
 
-/// `true` when, read as `f32`, every even-indexed word is zero while odd words are not —
-/// the signature of `f64` data whose low mantissa words are zero (e.g. a Dirac impulse).
-fn f64_low_words_zero(bytes: &[u8]) -> bool {
-    let mut any_odd = false;
-    for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
-        let nz = chunk.iter().any(|&b| b != 0);
-        if i % 2 == 0 && nz {
-            return false;
-        }
-        any_odd |= i % 2 == 1 && nz;
-    }
-    any_odd
-}
-
 impl<'a> FirArtifact<'a> {
     /// Detects the container automatically (WAV → text → raw float) and returns a view.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, ArtifactError> {
@@ -644,18 +647,25 @@ impl<'a> FirArtifact<'a> {
         })
     }
 
-    /// Classifies a headerless mono binary as little-endian `f32` or `f64`.
+    /// Classifies a headerless mono binary as little-endian `f32` or `f64` under
+    /// [`RawFloatPolicy::Strict`].
     ///
-    /// A candidate is accepted when at most 1 % of its non-zero samples are implausible for a
-    /// FIR filter (non-finite or magnitude outside `[1e-15, 1e4]`). When only one candidate fits
-    /// it is used. When both fit and the `f32` reading shows zero low mantissa words (exact-valued
-    /// `f64` data such as a Dirac, **or** an `f32` file whose even-indexed taps are all zero and
-    /// whose odd taps are of similar size, such as `[0.0, 1.0]` or an echo pattern) the bytes are the same valid file in both encodings
-    /// and the result is [`ArtifactError::AmbiguousRaw`]: open such data with
-    /// [`FirArtifact::parse_raw`] and the encoding you know. When both fit without that
-    /// signature, `f32` is chosen (the rePhase `.bin` default). All-zero bytes are
-    /// [`ArtifactError::UnrecognizedBinary`].
+    /// A candidate is accepted when at most 1 % of its non-zero samples are implausible for a FIR
+    /// filter (non-finite or magnitude outside `[1e-15, 1e4]`). When only one candidate fits it is
+    /// chosen. When both fit, the bytes carry no header to disambiguate them and the result is
+    /// [`ArtifactError::AmbiguousRaw`]: open such data with [`FirArtifact::parse_raw`] (explicit
+    /// encoding) or [`FirArtifact::parse_raw_float_with_policy`]. All-zero, subnormal-only, or
+    /// non-finite-dominated buffers return [`ArtifactError::UnrecognizedBinary`].
     pub fn parse_raw_float_auto(bytes: &'a [u8]) -> Result<Self, ArtifactError> {
+        Self::parse_raw_float_with_policy(bytes, RawFloatPolicy::Strict)
+    }
+
+    /// Classifies a headerless mono binary as little-endian `f32` or `f64`, resolving ties
+    /// (`f32` and `f64` both plausible) according to `policy`.
+    pub fn parse_raw_float_with_policy(
+        bytes: &'a [u8],
+        policy: RawFloatPolicy,
+    ) -> Result<Self, ArtifactError> {
         let fits = |enc: SampleEncoding| -> bool {
             if !bytes.len().is_multiple_of(enc.bytes()) {
                 return false;
@@ -666,11 +676,13 @@ impl<'a> FirArtifact<'a> {
         let f32_ok = fits(SampleEncoding::F32);
         let f64_ok = fits(SampleEncoding::F64);
         let enc = match (f32_ok, f64_ok) {
-            // The same bytes are a valid f32 file and a valid f64 file (an f64 Dirac, an f32
-            // echo pattern with every even tap zero): there is no evidence to choose with, so say so.
-            (true, true) if f64_low_words_zero(bytes) => return Err(ArtifactError::AmbiguousRaw),
-            (true, _) => SampleEncoding::F32,
+            (true, false) => SampleEncoding::F32,
             (false, true) => SampleEncoding::F64,
+            (true, true) => match policy {
+                RawFloatPolicy::Strict => return Err(ArtifactError::AmbiguousRaw),
+                RawFloatPolicy::PreferF32 => SampleEncoding::F32,
+                RawFloatPolicy::PreferF64 => SampleEncoding::F64,
+            },
             (false, false) => return Err(ArtifactError::UnrecognizedBinary),
         };
         Self::parse_raw(bytes, enc, 1)
