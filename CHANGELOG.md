@@ -50,10 +50,9 @@ No release was ever published, so no user is affected; recorded for the history 
 - Measured (`benches/exchange_bench.rs`, `HOST_ONLY`, section 11 of `docs/BENCHMARKS.md`): the exchanged block costs +26-29 % over a static block for 1-2 partitions, +32-42 % for 4-8, +49-52 % for 16 and about +75 % for 64, so it is inside the +17-34 % of the thesis only for short filters.
 - **Not part of this change** (still open in #17): the exchange for the non-uniform and hybrid engines (coherent and asynchronous strategies, time-domain fade of the direct head), the fixed-point engines, `AutoConvolver::exchange_artifact`, and the cost model's knowledge of the exchanged block.
 
-### Contributor sign-off (DCO)
+### Contributor License and Assignment Agreement (CLA)
 
-- **Developer Certificate of Origin 1.1** (`DCO`, verbatim; `LICENSES/LicenseRef-DCO-1.1.txt` for REUSE): every commit of a pull request needs `Signed-off-by: Name <email>` with the author's email (`git commit -s`). `scripts/check_dco.py` (stdlib, with `--self-test`) runs as a new job of the pull-request workflow; merge commits and bots are exempt, and so are commits authored before 2026-11-30. The pull-request template and `CONTRIBUTING.md` section 7 say so. The GitHub noreply address is accepted as the sign-off email.
-- The DCO attests the right to submit; it gives the maintainer no right to relicense contributions. No CLA is in place.
+- **Replaced DCO with `CLA.md`** (removed `DCO`, `LICENSES/LicenseRef-DCO-1.1.txt`, `scripts/check_dco.py`, and the `dco` CI job): external contributions are governed by [`CLA.md`](CLA.md) (`CONTRIBUTING.md` section 7, `.github/pull_request_template.md`, `docs/LICENSING.md`), combining a gratuitous copyright assignment with a fallback broad, irrevocable license grant (including relicensing rights for `AGPL-3.0-or-later`, dual-licensing, or commercial/proprietary products) to **Salatiel Mangabeira Barbosa (SM Acoustics)**, with a license back to contributors for their own contributions.
 
 ### License: `MPL-2.0`, SPDX headers on every file, REUSE compliance
 
