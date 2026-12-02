@@ -20,5 +20,6 @@ pub mod fixed;
 #[cfg(feature = "phastft")]
 pub mod phastft;
 pub mod simd_fft;
+mod simd_fft_stockham;
 mod simd_fft_tables;
 pub mod simd_kernels;
