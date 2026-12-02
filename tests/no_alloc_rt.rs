@@ -18,8 +18,6 @@
 //! syscalls bypassing `GlobalAlloc` (none exist in `#![no_std]` `#![forbid(unsafe_code)]`
 //! core code).
 
-#[cfg(feature = "phastft")]
-use rtconv_simd::PhastFftBackend;
 use rtconv_simd::{
     DirectConfig, DirectConvolver, FilterBank, HybridConfig, HybridConvolver, MicroFftBackend,
     SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver,
@@ -307,43 +305,6 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
     });
     assert_zero_alloc("hybrid_simdfixed_spread::reset", || h_conv.reset());
     assert_zero_alloc("hybrid_simdfixed_spread::metadata", || {
-        black_box(h_conv.latency_samples());
-        black_box(h_conv.capabilities());
-    });
-}
-
-#[cfg(feature = "phastft")]
-fn verify_phastft_audio_callback(backend: SimdBackend) {
-    let ir = [0.25f32; 1024];
-    let input = [0.5f32; 128];
-    let mut output = [0.0f32; 128];
-
-    // Planner is constructed ONCE outside the RT audio callback.
-    let fft = PhastFftBackend::new();
-    let h_cfg = HybridConfig {
-        head_len: 128,
-        tail_block_size: 128,
-        max_ir_len: 1024,
-    };
-    let mut h_ws = vec![
-        0.0f32;
-        HybridConvolver::memory_requirements(h_cfg, &fft)
-            .unwrap()
-            .total_f32
-    ];
-    let mut h_conv =
-        HybridConvolver::prepare_with_tail_spreading(&ir, h_cfg, &mut h_ws, backend, fft, true)
-            .unwrap();
-
-    assert_zero_alloc("hybrid_phastft_spread::process_block", || {
-        for _ in 0..32 {
-            h_conv
-                .process_block(&input[..32], &mut output[..32])
-                .unwrap();
-        }
-    });
-    assert_zero_alloc("hybrid_phastft_spread::reset", || h_conv.reset());
-    assert_zero_alloc("hybrid_phastft_spread::metadata", || {
         black_box(h_conv.latency_samples());
         black_box(h_conv.capabilities());
     });
@@ -675,8 +636,6 @@ fn verify_large_ffts_f32(backend: SimdBackend) {
 
     let micro = MicroFftBackend::new();
     let simd = SimdFixedFftBackend::new(backend);
-    #[cfg(feature = "phastft")]
-    let phast = PhastFftBackend::new();
 
     for &size in &[
         FftSize::N512,
@@ -730,19 +689,6 @@ fn verify_large_ffts_f32(backend: SimdBackend) {
             }
             black_box(&out);
         });
-        #[cfg(feature = "phastft")]
-        {
-            let mut sc_phast = vec![0.0f32; phast.scratch_len_f32(size)];
-            assert_zero_alloc("phastft_large::rfft_irfft", || {
-                phast
-                    .rfft_forward(size, &x, &mut re, &mut im, &mut sc_phast)
-                    .unwrap();
-                phast
-                    .rfft_inverse(size, &re, &im, &mut out, &mut sc_phast)
-                    .unwrap();
-                black_box(&out);
-            });
-        }
     }
 
     // UniformConvolver with B = 8192 (FFT N16384)
@@ -1095,8 +1041,6 @@ fn main() {
     verify_microfft_engines(backend);
     verify_simd_fixed_and_tail_spreading(backend);
     verify_large_ffts_f32(backend);
-    #[cfg(feature = "phastft")]
-    verify_phastft_audio_callback(backend);
     #[cfg(feature = "nonuniform")]
     verify_nonuniform(backend);
     #[cfg(feature = "nonuniform")]

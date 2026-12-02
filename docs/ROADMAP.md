@@ -81,7 +81,7 @@ The policy keeps non-zero input samples, coefficients and transformed spectra at
 ### Pre-publication milestone `0.1.0`
 - `#![no_std]`, `#![forbid(unsafe_code)]`, caller-owned `&mut [f32]` workspaces.
 - `DirectConvolver`, `PartitionedConvolver` (`N64/N128/N256`), zero-latency `HybridConvolver` with `SPREAD`.
-- `MicroFftBackend`, `SimdFixedFftBackend`, optional `PhastFftBackend`.
+- `MicroFftBackend`, `SimdFixedFftBackend`.
 
 ### Next: planned
 - R1 (#14), R2 (#15), R3 (#16) as the performance core for long IRs on MCUs.

@@ -9,9 +9,9 @@ Aligned with `SM-ENG-002` (*Proposed v1*): `prepare()` belongs to **Class B** (o
 
 ## Class A Invariants (`HOST_TESTED`)
 
-1. **Zero heap activity**: Verified via serialized `GlobalAlloc` (`tests/no_alloc_rt.rs`) for `DirectConvolver`, `UniformConvolver` (`N64..=N16384`), `HybridConvolver` (`BURST` and `SPREAD`), `NonUniformConvolver` (up to `N16384`, including staged `rfft_forward_step` / `rfft_inverse_step`), `NonUniformPlan::optimize`, `optimize_block_mode`, `preset_esp32_*`, `FixedQ15DirectConvolver`, `FixedQ15UniformConvolver` (`N64..=N2048`), `FixedQ15NonUniformConvolver` (up to `N2048`, including staged `rfft_q15_bfp_step_with_scratch` / `irfft_q15_bfp_step_with_scratch`), `AutoConvolver` (including `AutoEngine::NonUniform` in-place DP), `MicroFftBackend`, `SimdFixedFftBackend`, and `PhastFftBackend` (with pre-initialized planners up to `N16384`). Also covered since: the Q1.31 engines, `MimoConvolver` (`prepare`, `set_path`, `process_block`, `reset`), `FilterBank` (construction and `prepare`) with `process_block_crossfade`, and `AutoConvolver` with hints (the hybrid and, at 98,304 taps, the non-uniform engine).
+1. **Zero heap activity**: Verified via serialized `GlobalAlloc` (`tests/no_alloc_rt.rs`) for `DirectConvolver`, `UniformConvolver` (`N64..=N16384`), `HybridConvolver` (`BURST` and `SPREAD`), `NonUniformConvolver` (up to `N16384`, including staged `rfft_forward_step` / `rfft_inverse_step`), `NonUniformPlan::optimize`, `optimize_block_mode`, `preset_esp32_*`, `FixedQ15DirectConvolver`, `FixedQ15UniformConvolver` (`N64..=N2048`), `FixedQ15NonUniformConvolver` (up to `N2048`, including staged `rfft_q15_bfp_step_with_scratch` / `irfft_q15_bfp_step_with_scratch`), `AutoConvolver` (including `AutoEngine::NonUniform` in-place DP), `MicroFftBackend`, and `SimdFixedFftBackend`. Also covered since: the Q1.31 engines, `MimoConvolver` (`prepare`, `set_path`, `process_block`, `reset`), `FilterBank` (construction and `prepare`) with `process_block_crossfade`, and `AutoConvolver` with hints (the hybrid and, at 98,304 taps, the non-uniform engine).
 2. **Zero blocking operations**: No mutexes, channels, threads, syscalls, file I/O, or logging in `src/`.
-3. **Zero runtime CPUID, partition optimization, or FFT planning in callback**: `SimdBackend`, `NonUniformPlan::optimize` (Class B), and `PhastFftBackend` planners are resolved once prior to streaming.
+3. **Zero runtime CPUID, partition optimization, or FFT planning in callback**: `SimdBackend` and `NonUniformPlan::optimize` (Class B) are resolved once prior to streaming.
 4. **Bounded per-callback work**:
    - `DirectConvolver`: `O(B · L)` multiply-adds per block of `B` samples and IR length `L`.
    - `UniformConvolver`: `1 RFFT(2B) + P · (B + 1)` CMACs `+ 1 IFFT(2B)` per `B`-sample block (`P = ceil(L / B)`).
@@ -58,7 +58,6 @@ Hosts may still enable FTZ/DAZ in their audio thread for complete coverage; the 
 Read from the dependency sources (not machine-checked); the callers' length checks make every panic path below unreachable.
 
 - `microfft 0.6.0`: `rfft_*` calls `.try_into().unwrap()` on fixed-size arrays of compile-time length `N/2` (infallible); no heap.
-- `phastft 0.4.1` (feature `phastft`, desktop only): its `r2c_fft_f32_with_planner_and_opts` and `c2r_fft_f32_with_planner_and_opts` contain `assert_eq!` length checks; `PhastFftBackend` validates every length first and returns `Err(ConvError)`. `PlannerR2c32::new()` allocates twiddles **only at setup**, before streaming. `default-features = false`: no `rayon`, no threads.
 - `fearless_simd 1.3.0`: `from_slice`/`store_slice` panic only when a slice is shorter than the lane count; every caller guards its loop with `i + lanes <= n` or an exact power-of-two `half % lanes == 0`.
 
 Stack and scratch of the FFT backends are in `docs/MEMORY_MODEL.md` and `docs/SIMD_BACKENDS.md`.

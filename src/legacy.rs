@@ -34,11 +34,6 @@ pub mod simd_fft {
 pub mod simd_kernels {
     pub use crate::dsp::simd_kernels::*;
 }
-#[cfg(feature = "phastft")]
-#[doc(hidden)]
-pub mod phastft_backend {
-    pub use crate::dsp::phastft::*;
-}
 
 /// Former name of [`crate::UniformConvolver`].
 #[deprecated(since = "0.1.0", note = "renamed to `UniformConvolver`")]
