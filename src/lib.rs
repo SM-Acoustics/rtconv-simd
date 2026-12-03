@@ -19,8 +19,7 @@
 //! ## Entry points
 //! - [`auto::AutoConvolver`] / [`auto::AutoStereoConvolver`] (feature `auto`, default): load a
 //!   WAV / raw / text FIR artifact ([`artifact::FirArtifact`]) and let the crate choose the
-//!   numeric domain (`f32` with an FPU, Q1.31 without; Q1.15 only on request), engine, and
-//!   partition size.
+//!   numeric domain (`f32` with an FPU, Q1.31 / BFP-32 without), engine, and partition size.
 //! - [`DirectConvolver`]: time-domain FIR (sample and block API).
 //! - [`UniformConvolver`]: uniform frequency-domain delay line with 50 % overlap-save.
 //!   [`FilterBank`] + `process_block_crossfade` exchange its filter without a glitch (issue #17).
@@ -28,10 +27,14 @@
 //!   FFT per input, one inverse per output): crossovers, binaural, true stereo.
 //! - [`HybridConvolver`]: zero-latency direct head + partitioned FFT tail (BURST / SPREAD).
 //! - `NonUniformConvolver` (feature `nonuniform`): multi-stage zero-latency NUPC.
-//! - `fixed::*` (features `fixed-q15`, `fixed-fft`, `fixed-nonuniform`): Q1.15 / BFP engines;
-//!   feature `fixed-q31`: Q1.31 engines (`FixedQ31DirectConvolver` with FIR Type I folding,
+//! - `dsp::fixed::fft_q31` (feature `fixed-fft-q31`) and `FixedQ31*` engines (feature
+//!   `fixed-q31`, or automatic on FPU-less `auto` builds): 32-bit-mantissa Q1.31 / BFP-32 real
+//!   FFT (`N64..=N2048`) and Q1.31 convolution engines (`FixedQ31DirectConvolver`,
 //!   `FixedQ31UniformConvolver`, `FixedQ31HybridConvolver`, `FixedQ31NonUniformConvolver`) for
-//!   24/32-bit audio. There is no Q1.15 hybrid: 16 bits are too few for a head-plus-tail sum.
+//!   24/32-bit audio without an FPU, with zero dependency on Q1.15.
+//! - `FixedQ15*` / `dsp::fixed::fft_q15` (opt-in legacy features `fixed-q15`, `fixed-fft`,
+//!   `fixed-nonuniform`): manual Q1.15 / BFP engines (never selected by `auto`). There is no
+//!   Q1.15 hybrid: 16 bits are too few for a head-plus-tail sum.
 
 #![no_std]
 #![forbid(unsafe_code)]

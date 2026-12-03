@@ -66,12 +66,17 @@ jobs:
           toolchain: stable
       - run: rustc -vV
       - run: cargo check --lib --no-default-features
+      - run: cargo check --lib --no-default-features --features fixed-q15
+      - run: cargo check --lib --no-default-features --features fixed-fft
+      - run: cargo check --lib --no-default-features --features fixed-fft-q31
+      - run: cargo check --lib --no-default-features --features fixed-q31
       - run: cargo check --all-features
       - run: cargo test --release --no-default-features
+      - run: cargo test --release --no-default-features --features fixed-fft-q31
+      - run: cargo test --release --no-default-features --features fixed-q31
+      - run: cargo test --release --no-default-features --features fixed-nonuniform
       - run: cargo test --release
       - run: cargo test --release --all-features
-      - name: Compact Q1.15 auto profile on the host (native-q15, full suite incl. doctests)
-        run: cargo test --release --features native-q15
       - name: FPU-less default Q1.31 auto domain on the host (native-q31, full suite incl. doctests)
         run: cargo test --release --features native-q31
       - name: Standalone Zero-Allocation RT Suite

@@ -231,26 +231,23 @@ pub enum Scenario {
     /// `AutoConvolver` from a 2,048-tap PCM32 WAV, `i32` workspace (FPU-less default domain),
     /// `process_i32`.
     AutoQ31Long,
-    /// Same artifact, `i16` workspace (compact Q1.15 profile), `process_i16`.
-    AutoQ15Long,
     /// Case A: 255-tap Type I in `FixedQ31DirectConvolver`, folded.
     XoverQ31Folded,
     /// Case A: same filter, unfolded (must hash identically to the folded run).
     XoverQ31Unfolded,
     /// Case B: 1,024 taps, `FixedQ31NonUniformConvolver`, `preset_esp32_c6_q15(1024, 64)`.
     NupcQ31Medium,
-    /// Case B: 1,024 taps, `FixedQ15NonUniformConvolver`, same plan.
+    /// Case B: 1,024 taps, `FixedQ15NonUniformConvolver` (manual), same plan.
     NupcQ15Medium,
     /// Case B: 2,048 taps, Q1.31.
     NupcQ31Long,
-    /// Case B: 2,048 taps, Q1.15.
+    /// Case B: 2,048 taps, Q1.15 (manual).
     NupcQ15Long,
 }
 
 /// All scenarios in execution order.
-pub const SCENARIOS: [Scenario; 8] = [
+pub const SCENARIOS: [Scenario; 7] = [
     Scenario::AutoQ31Long,
-    Scenario::AutoQ15Long,
     Scenario::XoverQ31Folded,
     Scenario::XoverQ31Unfolded,
     Scenario::NupcQ31Medium,
@@ -264,7 +261,6 @@ impl Scenario {
     pub const fn label(self) -> &'static str {
         match self {
             Self::AutoQ31Long => "auto_q31_2048_i32",
-            Self::AutoQ15Long => "auto_q15_2048_i16",
             Self::XoverQ31Folded => "xover_q31_255_folded",
             Self::XoverQ31Unfolded => "xover_q31_255_unfolded",
             Self::NupcQ31Medium => "nupc_q31_1024",
@@ -275,7 +271,17 @@ impl Scenario {
     }
 
     const fn seed(self) -> u32 {
-        0x1234_5678 ^ (self as u32).wrapping_mul(0x9E37_79B9)
+        // Keep the original ordinal seeds so every surviving scenario's pinned hash is unchanged.
+        let ord: u32 = match self {
+            Self::AutoQ31Long => 0,
+            Self::XoverQ31Folded => 2,
+            Self::XoverQ31Unfolded => 3,
+            Self::NupcQ31Medium => 4,
+            Self::NupcQ15Medium => 5,
+            Self::NupcQ31Long => 6,
+            Self::NupcQ15Long => 7,
+        };
+        0x1234_5678 ^ ord.wrapping_mul(0x9E37_79B9)
     }
 }
 
@@ -284,8 +290,9 @@ pub const WS_I32_WORDS: usize = max(
     rtconv_simd::auto::workspace_len_q31(LONG_TAPS),
     2 * rtconv_simd::auto::workspace_len_q31(MEDIUM_TAPS),
 );
-/// Words of the shared `i16` workspace: the largest Q1.15 need of any scenario.
-pub const WS_I16_WORDS: usize = rtconv_simd::auto::workspace_len_q15(LONG_TAPS);
+/// Words of the shared `i16` workspace for the manual `FixedQ15NonUniformConvolver` scenarios
+/// (`preset_esp32_c6_q15(2048, 64)` needs `13,174` words).
+pub const WS_I16_WORDS: usize = 13_312;
 
 const fn max(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
@@ -310,16 +317,6 @@ pub fn run<C: Clock>(
                 return Err(ConvError::InvalidStateTransition);
             }
             let mut out = drive_q31(clock, seed, |x, y| c.process_i32(x, y))?;
-            out.saturations += c.saturation_count();
-            Ok(out)
-        }
-        Scenario::AutoQ15Long => {
-            write_rephase_wav(LONG_TAPS, wav);
-            let mut c = AutoConvolver::from_bytes(wav, 0, ws16)?;
-            if c.info().engine != AutoEngine::FixedNonUniform {
-                return Err(ConvError::InvalidStateTransition);
-            }
-            let mut out = drive_q15(clock, seed, |x, y| c.process_i16(x, y))?;
             out.saturations += c.saturation_count();
             Ok(out)
         }
@@ -430,9 +427,8 @@ pub const EXPECTED_APPROX: u64 = 0xef9a_5399_0c2b_e59b;
 
 /// Output hashes computed on the host (`tests/esp32c6_device_scenarios.rs` asserts them), in
 /// the order of [`SCENARIOS`]. The device must reproduce every one.
-pub const EXPECTED: [u64; 8] = [
+pub const EXPECTED: [u64; 7] = [
     0xd5a049248c1516a2, // auto_q31_2048_i32 (FixedQ31Hybrid B = 64, selected by the C6 cost model)
-    0x66954853c73d3a85, // auto_q15_2048_i16
     0xdb93a6d007741614, // xover_q31_255_folded
     0xdb93a6d007741614, // xover_q31_255_unfolded (identical by construction)
     0x7ede4d4e3bc3f867, // nupc_q31_1024

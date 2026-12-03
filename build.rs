@@ -5,13 +5,12 @@
 //! numeric domain of `rtconv_simd::auto`.
 //!
 //! - `cfg(rtconv_no_fpu)`: targets whose `f32` arithmetic would be software-emulated (the `f32`
-//!   engines leave the automatic layer). The features `native-q15` and `native-q31` force it on
-//!   any target.
-//! - `cfg(rtconv_native_q31)`: `auto::NativeElem = i32` (Q1.31). Default on FPU-less targets;
-//!   forced on any target by `native-q31`. The `native-q15` feature (compact profile for
-//!   extremely limited targets) opts out of it unless `native-q31` is also enabled.
+//!   engines leave the automatic layer and `auto::NativeElem = i32`, Q1.31). The `native-q31`
+//!   feature forces it on any target.
 //! - `cfg(rtconv_q31)`: the Q1.31 engines are compiled, either requested with `fixed-q31` or
-//!   needed by `auto` because the native domain is Q1.31.
+//!   needed by `auto` on an FPU-less / `native-q31` build.
+//! - `cfg(rtconv_fft_q31)`: the public `dsp::fixed::fft_q31` BFP-32 real FFT API is exposed,
+//!   either requested with `fixed-fft-q31` or implied by `cfg(rtconv_q31)`.
 //!
 //! On stable Rust the RISC-V `F`/`D` extensions are not exposed as `cfg(target_feature)`
 //! (`riscv32imafc-unknown-none-elf`, used by ESP32-P4, and `riscv32imac-unknown-none-elf`, used
@@ -27,8 +26,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=TARGET");
     println!("cargo:rustc-check-cfg=cfg(rtconv_no_fpu)");
-    println!("cargo:rustc-check-cfg=cfg(rtconv_native_q31)");
     println!("cargo:rustc-check-cfg=cfg(rtconv_q31)");
+    println!("cargo:rustc-check-cfg=cfg(rtconv_fft_q31)");
 
     emit_fpu_cfg();
     generate_fft_tables();
@@ -41,7 +40,6 @@ fn emit_fpu_cfg() {
     let features = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
     let has_feature = |name: &str| features.split(',').any(|f| f == name);
     let feature = |name: &str| env::var_os(format!("CARGO_FEATURE_{name}")).is_some();
-    let native_q15 = feature("NATIVE_Q15");
     let native_q31 = feature("NATIVE_Q31");
 
     let has_fpu = match arch.as_str() {
@@ -73,17 +71,16 @@ fn emit_fpu_cfg() {
         _ => true,
     };
 
-    if native_q15 || native_q31 || !has_fpu {
+    let no_fpu = native_q31 || !has_fpu;
+    if no_fpu {
         println!("cargo:rustc-cfg=rtconv_no_fpu");
     }
-    // Q1.31 is the native domain without an FPU; `native-q15` selects the compact Q1.15
-    // profile instead, and `native-q31` wins when both features are on (`--all-features`).
-    let q31_native = native_q31 || (!has_fpu && !native_q15);
-    if q31_native {
-        println!("cargo:rustc-cfg=rtconv_native_q31");
-    }
-    if feature("FIXED_Q31") || (feature("AUTO") && q31_native) {
+    let q31_engines = feature("FIXED_Q31") || (feature("AUTO") && no_fpu);
+    if q31_engines {
         println!("cargo:rustc-cfg=rtconv_q31");
+    }
+    if feature("FIXED_FFT_Q31") || q31_engines {
+        println!("cargo:rustc-cfg=rtconv_fft_q31");
     }
 }
 

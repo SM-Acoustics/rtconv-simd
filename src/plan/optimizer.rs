@@ -1165,9 +1165,9 @@ pub(crate) const fn optimizer_scratch_len_f32(
     (max_fdl_stages + 1) * cols + 2 * cols + levels * max_fdl_stages * cols
 }
 
-/// Required `&mut [i16]` scratch elements for [`optimize_in_i16_scratch`].
+/// Required `&mut [i32]` scratch elements for [`optimize_in_i32_scratch`].
 #[cfg(feature = "auto")]
-pub(crate) const fn optimizer_scratch_len_i16(
+pub(crate) const fn optimizer_scratch_len_i32(
     ir_len: usize,
     max_block_size: usize,
     max_fdl_stages: usize,
@@ -1180,8 +1180,8 @@ pub(crate) const fn optimizer_scratch_len_i16(
         return 0;
     }
     let cols = u_max_for_sample_dp(ir_len, max_block_size) + 1;
-    // dp: (S+1)*cols*2 i16, f_val: cols*2 i16, f_start: cols i16, bp: levels*S*cols i16
-    (max_fdl_stages + 1) * cols * 2 + 2 * cols + cols + levels * max_fdl_stages * cols
+    // dp: (S+1)*cols i32, f_val: cols i32, f_start: cols i32, bp: levels*S*cols i32
+    (max_fdl_stages + 1) * cols + 2 * cols + levels * max_fdl_stages * cols
 }
 
 /// Runs the exact same Viterbi DP inside an `&mut [f32]` caller buffer (`AutoConvolver` zero-alloc
@@ -1379,14 +1379,14 @@ pub(crate) fn optimize_in_f32_scratch(
 }
 
 /// Exact integer image of a [`CostModel`] whose entries are non-negative integers (cycle
-/// counts), used by the FPU-less Q1.15 planner so the Viterbi DP runs without floating point.
+/// counts), used by the FPU-less Q1.31 planner so the Viterbi DP runs without floating point.
 ///
 /// Per-sample costs are scaled by [`IntegerCostModel::SCALE`] `= 8192` (the largest optimizer
 /// block), so `open(B) = (t_fft + t_cmul + t_ifft + t_add) * 8192 / B`,
 /// `repeat(B) = t_cmac * 8192 / B` and `direct(L) = L * t_direct_mac * 8192` are exact
 /// integers. Construction is `const` and rejects (at compile time when used in a `const`)
 /// models with fractional, negative or oversized entries.
-#[cfg(feature = "auto")]
+#[cfg(all(feature = "auto", any(test, rtconv_q31)))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IntegerCostModel {
     open: [u32; 9],
@@ -1394,7 +1394,7 @@ pub(crate) struct IntegerCostModel {
     direct_mac: u32,
 }
 
-#[cfg(feature = "auto")]
+#[cfg(all(feature = "auto", any(test, rtconv_q31)))]
 impl IntegerCostModel {
     /// Fixed-point scale of every per-sample cost.
     pub(crate) const SCALE: u64 = 8192;
@@ -1450,73 +1450,13 @@ impl IntegerCostModel {
 
 /// [`CostModel::esp32_c6_q15_estimate`] as an exact [`IntegerCostModel`] (evaluated at compile
 /// time; the planner never touches `f64` at run time).
-#[cfg(feature = "auto")]
+#[cfg(all(feature = "auto", any(test, rtconv_q31)))]
 pub(crate) const ESP32_C6_Q15_INTEGER_MODEL: IntegerCostModel =
     IntegerCostModel::from_integral(&CostModel::esp32_c6_q15_estimate());
 
-/// Word type of the planner scratch: `i16` (`u32` costs in two words, used by the Q1.15
-/// domain) or `i32` (one word per cost, Q1.31 domain). Back-pointers take one word either way.
-#[cfg(feature = "auto")]
-pub(crate) trait DpWord: Copy {
-    /// Words per `u32` cost cell.
-    const COST_WORDS: usize;
-    /// Loads cost cell `idx`.
-    fn load_cost(buf: &[Self], idx: usize) -> u32;
-    /// Stores cost cell `idx`.
-    fn store_cost(buf: &mut [Self], idx: usize, v: u32);
-    /// Back-pointer word for a `u16` value (`u16::MAX` = skip).
-    fn from_u16(v: u16) -> Self;
-    /// `u16` value of a back-pointer word.
-    fn to_u16(self) -> u16;
-}
-
-#[cfg(feature = "auto")]
-impl DpWord for i16 {
-    const COST_WORDS: usize = 2;
-    #[inline(always)]
-    fn load_cost(buf: &[i16], idx: usize) -> u32 {
-        ((buf[2 * idx] as u16 as u32) << 16) | (buf[2 * idx + 1] as u16 as u32)
-    }
-    #[inline(always)]
-    fn store_cost(buf: &mut [i16], idx: usize, v: u32) {
-        buf[2 * idx] = (v >> 16) as u16 as i16;
-        buf[2 * idx + 1] = v as u16 as i16;
-    }
-    #[inline(always)]
-    fn from_u16(v: u16) -> i16 {
-        v as i16
-    }
-    #[inline(always)]
-    fn to_u16(self) -> u16 {
-        self as u16
-    }
-}
-
-#[cfg(feature = "auto")]
-impl DpWord for i32 {
-    const COST_WORDS: usize = 1;
-    #[inline(always)]
-    fn load_cost(buf: &[i32], idx: usize) -> u32 {
-        buf[idx] as u32
-    }
-    #[inline(always)]
-    fn store_cost(buf: &mut [i32], idx: usize, v: u32) {
-        buf[idx] = v as i32;
-    }
-    #[inline(always)]
-    fn from_u16(v: u16) -> i32 {
-        v as i32
-    }
-    #[inline(always)]
-    fn to_u16(self) -> u16 {
-        self as u16
-    }
-}
-
-/// Runs the fixed-point auto planner's Viterbi DP inside a caller buffer with **integer
-/// arithmetic only** (`AutoConvolver` Q1.15 / Q1.31 integration, `#![forbid(unsafe_code)]`, zero
-/// stack arrays, `u32` costs in [`DpWord::COST_WORDS`] words). The `i32` scratch needs no more
-/// words than the `i16` one ([`optimizer_scratch_len_i16`]).
+/// Runs the fixed-point auto planner's Viterbi DP inside a caller `&mut [i32]` buffer with
+/// **integer arithmetic only** (`AutoConvolver` Q1.31 integration, `#![forbid(unsafe_code)]`,
+/// zero stack arrays, one `i32` word per cost or back-pointer cell).
 ///
 /// Costs are exact multiples of `1 / IntegerCostModel::SCALE` cycles per sample, added with
 /// saturation (`u32::MAX` = unreachable). Saturation cannot affect the optimum: every partial
@@ -1525,16 +1465,16 @@ impl DpWord for i32 {
 /// `B <= 1024` partitions costs about `28` cycles per partition, `< 60,000` for the largest
 /// accepted IR). Equal costs keep the first candidate found, in the same loop order as the
 /// floating-point DP it replaces, which is verified to choose identical plans in the unit tests.
-#[cfg(feature = "auto")]
+#[cfg(all(feature = "auto", any(test, rtconv_q31)))]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn optimize_in_i16_scratch<W: DpWord>(
+pub(crate) fn optimize_in_i32_scratch(
     ir_len: usize,
     host_block_max: usize,
     max_block_size: usize,
     max_fdl_stages: usize,
     cost_model: &IntegerCostModel,
     policy: ClearancePolicy,
-    scratch: &mut [W],
+    scratch: &mut [i32],
 ) -> Result<NonUniformPlan, ConvError> {
     if ir_len == 0 || host_block_max == 0 || max_fdl_stages == 0 {
         return Err(ConvError::InvalidNonUniformConfig);
@@ -1571,10 +1511,9 @@ pub(crate) fn optimize_in_i16_scratch<W: DpWord>(
         if u_max >= u16::MAX as usize {
             return Err(ConvError::ArithmeticOverflow);
         }
-        // dp: (max_fdl + 1) * cols cost cells, f_val: cols cost cells,
-        // f_start: cols words (u16), bp: active_levels * max_fdl * cols words (u16)
-        let dp_words = (max_fdl + 1) * cols * W::COST_WORDS;
-        let f_val_words = cols * W::COST_WORDS;
+        // dp: (max_fdl + 1) * cols, f_val: cols, f_start: cols, bp: active_levels * max_fdl * cols
+        let dp_words = (max_fdl + 1) * cols;
+        let f_val_words = cols;
         let f_start_words = cols;
         let bp_words = active_levels * max_fdl * cols;
         let needed = dp_words + f_val_words + f_start_words + bp_words;
@@ -1586,25 +1525,21 @@ pub(crate) fn optimize_in_i16_scratch<W: DpWord>(
         }
 
         const INF: u32 = u32::MAX;
-        let load_u32 = W::load_cost;
-        let store_u32 = W::store_cost;
+        const SKIP: i32 = u16::MAX as i32;
 
         let (dp, rest) = scratch.split_at_mut(dp_words);
         let (f_val, rest) = rest.split_at_mut(f_val_words);
         let (f_start, rest) = rest.split_at_mut(f_start_words);
         let bp = &mut rest[..bp_words];
 
-        let skip = W::from_u16(u16::MAX);
         let max_l0_fdl = policy.max_direct_head_with_fdl(host_block_max);
 
-        for i in 0..((max_fdl + 1) * cols) {
-            store_u32(dp, i, INF);
-        }
-        for u in 0..cols {
+        dp.fill(INF as i32);
+        for (u, slot) in dp[..cols].iter_mut().enumerate() {
             let l0 = u * UNIT_SAMPLES;
             if l0 > 0 && l0 <= max_l0_fdl {
                 let c = cost_model.direct(l0);
-                store_u32(dp, u, if c >= INF as u64 { INF } else { c as u32 });
+                *slot = (if c >= INF as u64 { INF } else { c as u32 }) as i32;
             }
         }
 
@@ -1617,29 +1552,27 @@ pub(crate) fn optimize_in_i16_scratch<W: DpWord>(
 
             for s in (1..=max_fdl).rev() {
                 let bp_base = (k * max_fdl + (s - 1)) * cols;
-                for u in 0..cols {
-                    store_u32(f_val, u, INF);
-                }
-                f_start.fill(skip);
-                bp[bp_base..bp_base + cols].fill(skip);
+                f_val.fill(INF as i32);
+                f_start.fill(SKIP);
+                bp[bp_base..bp_base + cols].fill(SKIP);
 
                 let prev_row = (s - 1) * cols;
                 let cur_row = s * cols;
                 for u in step..=u_max {
                     let u_prev = u - step;
                     let mut best_c = INF;
-                    let mut best_st = skip;
+                    let mut best_st = SKIP;
                     if u_prev >= u0_min {
-                        let pv = load_u32(dp, prev_row + u_prev);
+                        let pv = dp[prev_row + u_prev] as u32;
                         if pv != INF {
                             let cand = pv.saturating_add(open_c);
                             if cand < best_c {
                                 best_c = cand;
-                                best_st = W::from_u16(u_prev as u16);
+                                best_st = u_prev as i32;
                             }
                         }
                     }
-                    let fv = load_u32(f_val, u_prev);
+                    let fv = f_val[u_prev] as u32;
                     if fv != INF {
                         let cand = fv.saturating_add(rep_c);
                         if cand < best_c {
@@ -1647,10 +1580,10 @@ pub(crate) fn optimize_in_i16_scratch<W: DpWord>(
                             best_st = f_start[u_prev];
                         }
                     }
-                    store_u32(f_val, u, best_c);
+                    f_val[u] = best_c as i32;
                     f_start[u] = best_st;
-                    if best_c < load_u32(dp, cur_row + u) {
-                        store_u32(dp, cur_row + u, best_c);
+                    if best_c < dp[cur_row + u] as u32 {
+                        dp[cur_row + u] = best_c as i32;
                         bp[bp_base + u] = best_st;
                     }
                 }
@@ -1663,7 +1596,7 @@ pub(crate) fn optimize_in_i16_scratch<W: DpWord>(
         for s in 1..=max_fdl {
             let row = s * cols;
             for u in u_target..=u_max {
-                let c = load_u32(dp, row + u);
+                let c = dp[row + u] as u32;
                 if c < best_c {
                     best_c = c;
                     best_s = s;
@@ -1682,7 +1615,7 @@ pub(crate) fn optimize_in_i16_scratch<W: DpWord>(
                     break;
                 }
                 let bp_base = (k * max_fdl + (s - 1)) * cols;
-                let st = bp[bp_base + u].to_u16();
+                let st = bp[bp_base + u] as u16;
                 if st != u16::MAX {
                     let u0 = st as usize;
                     fdl_rev[fdl_count] = (
@@ -1732,7 +1665,7 @@ pub(crate) fn optimize_in_i16_scratch<W: DpWord>(
     })
 }
 
-/// Test oracle: the `f32` Viterbi DP that [`optimize_in_i16_scratch`] replaced (IEEE `f32` bits
+/// Test oracle: the `f32` Viterbi DP that [`optimize_in_i32_scratch`] replaced (IEEE `f32` bits
 /// packed as 2 `i16` words). Kept only to prove that the integer DP selects identical plans.
 #[cfg(all(test, feature = "auto"))]
 #[allow(clippy::too_many_arguments)]
@@ -2376,10 +2309,12 @@ mod integer_planner_tests {
         fdl: usize,
         policy: ClearancePolicy,
     ) -> (NonUniformPlan, NonUniformPlan) {
-        let len = optimizer_scratch_len_i16(taps, max_b, fdl).max(1);
-        let mut a = vec![0i16; len];
-        let mut b = vec![0i16; len];
-        let int = optimize_in_i16_scratch(
+        let len32 = optimizer_scratch_len_i32(taps, max_b, fdl).max(1);
+        // The test-only f32-packed-in-i16 oracle needs up to 2x words per cost cell.
+        let len16 = len32 * 2;
+        let mut a = vec![0i32; len32];
+        let mut b = vec![0i16; len16];
+        let int = optimize_in_i32_scratch(
             taps,
             64,
             max_b,
@@ -2400,37 +2335,6 @@ mod integer_planner_tests {
         )
         .unwrap();
         (int, flt)
-    }
-
-    #[test]
-    fn i32_scratch_planner_matches_i16_scratch() {
-        for taps in (129..=9000).step_by(7) {
-            let max_b = auto_cap(taps, 1024);
-            let len = optimizer_scratch_len_i16(taps, max_b, 3).max(1);
-            let mut a = vec![0i16; len];
-            let mut b = vec![0i32; len];
-            let p16 = optimize_in_i16_scratch(
-                taps,
-                64,
-                max_b,
-                3,
-                &ESP32_C6_Q15_INTEGER_MODEL,
-                ClearancePolicy::Strategy2,
-                &mut a,
-            )
-            .unwrap();
-            let p32 = optimize_in_i16_scratch(
-                taps,
-                64,
-                max_b,
-                3,
-                &ESP32_C6_Q15_INTEGER_MODEL,
-                ClearancePolicy::Strategy2,
-                &mut b,
-            )
-            .unwrap();
-            assert_eq!(p16, p32, "taps={taps}");
-        }
     }
 
     #[test]

@@ -15,8 +15,8 @@
 
 use rtconv_simd::auto::{
     AUTO_MAX_TAPS, AutoConvolver, AutoHints, NativeElem, engine_len_f32, engine_len_f32_with,
-    engine_len_q15, engine_len_q31, select_f32, select_f32_with, select_q15, select_q31,
-    stereo_workspace_len, workspace_len, workspace_len_f32, workspace_len_q15, workspace_len_q31,
+    engine_len_q31, select_f32, select_f32_with, select_q31, stereo_workspace_len, workspace_len,
+    workspace_len_f32, workspace_len_q31,
 };
 use rtconv_simd::{
     ArtifactError, ConvError, DirectConfig, DirectConvolver, FirArtifact, HybridConfig,
@@ -78,7 +78,7 @@ fn sizing_and_selection_never_overflow_on_absurd_lengths() {
     ];
     let mut previous = 0usize;
     for &taps in &lengths {
-        let _ = (select_f32(taps), select_q15(taps), select_q31(taps));
+        let _ = (select_f32(taps), select_q31(taps));
         for h in &hints {
             let _ = select_f32_with(taps, h);
             let a = engine_len_f32_with(taps, h);
@@ -88,10 +88,8 @@ fn sizing_and_selection_never_overflow_on_absurd_lengths() {
         }
         let sizes = [
             engine_len_f32(taps),
-            engine_len_q15(taps),
             engine_len_q31(taps),
             workspace_len_f32(taps),
-            workspace_len_q15(taps),
             workspace_len_q31(taps),
             workspace_len(taps),
             stereo_workspace_len(taps),
