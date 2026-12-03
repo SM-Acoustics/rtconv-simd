@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "rtconv-kernels-esp-dsp-sys"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+# Our files are MPL-2.0; `vendor/esp-dsp` is Apache-2.0 (see THIRD-PARTY-NOTICES.md).
+license = "MPL-2.0"
+repository = "https://github.com/SM-Acoustics/rtconv-simd"
+description = "Raw no_std FFI to a vendored, pinned subset of espressif/esp-dsp v1.8.2 (f32 FFT and dot-product kernels for ESP32-P4 and ANSI reference). Internal: use rtconv-kernels-esp-dsp."
+publish = false
+links = "esp_dsp_rtconv"
+build = "build.rs"
+
+[features]
+default = []
+# Compiles vendored ANSI C reference kernels (`*_ansi.c`) for host/CI verification.
+# Off (default), this crate is empty and needs no C compiler.
+esp-dsp-ansi = []
+# Assembles vendored ESP32-P4 assembly kernels (`*_arp4.S`, RV32F + `xesploop` `esp.lp.setup`).
+# Refused on any target whose `target_arch != "riscv32"`.
+esp-dsp-pie = []
+
+[build-dependencies]
+cc = "1"
