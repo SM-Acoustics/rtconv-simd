@@ -23,12 +23,12 @@
 //! stage metadata and scheduler state.
 
 use crate::dsp::fft::FftSize;
-use crate::dsp::fixed::block_float::round_shift_even_i64;
-use crate::dsp::fixed::fft_q15::fixed_fft_supports_size;
 use crate::dsp::fixed::fft_q31::{
-    Q31FftState, ZERO_SPECTRUM_EXP, acc_i64_to_q31_spectrum_in_place, q31_fft_steps,
-    q31_irfft_sample, q31_irfft_step, q31_rfft_step, q31_spectrum_to_i32, scale_rne_sat,
+    Q31FftState, ZERO_SPECTRUM_EXP, acc_i64_to_q31_spectrum_in_place, fft_q31_supports_size,
+    q31_fft_steps, q31_irfft_sample, q31_irfft_step, q31_rfft_step, q31_spectrum_to_i32,
+    scale_rne_sat,
 };
+use crate::dsp::fixed::round_shift_even_i64;
 use crate::dsp::fixed::spectral::{cmac_partition_q31, prepare_partition_q31, q31_storage_bits};
 use crate::engine::direct::q31::{q31_product_shift_with, round_sat_q31_sym};
 use crate::error::ConvError;
@@ -162,7 +162,7 @@ impl<'a> FixedQ31NonUniformConvolver<'a> {
                 }
                 NonUniformStageKind::Fdl => {
                     let fft = FftSize::from_len(st.fft_size)?;
-                    if !fixed_fft_supports_size(fft) {
+                    if !fft_q31_supports_size(fft) {
                         return Err(ConvError::UnsupportedFftSize {
                             fft_size: st.fft_size,
                         });

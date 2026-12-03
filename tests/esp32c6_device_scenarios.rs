@@ -5,8 +5,9 @@
 //!
 //! Runs the same integer-only scenarios as the firmware and pins their output hashes in
 //! `scenarios::EXPECTED`; the firmware recomputes them on the silicon. Needs `auto` and the
-//! Q1.31 engines (`fixed-q31`, `native-q31` or `--all-features` on the host).
-#![cfg(all(rtconv_q31, feature = "auto"))]
+//! Q1.31 engines (`fixed-q31`, `native-q31` or `--all-features` on the host) and `fixed-nonuniform`
+//! for the manual Q1.15 comparison scenarios.
+#![cfg(all(rtconv_q31, feature = "auto", feature = "fixed-nonuniform"))]
 #![allow(dead_code)]
 
 #[path = "../hardware/esp32c6-embassy/src/scenarios.rs"]
@@ -71,7 +72,7 @@ fn approximate_crossover_hash_is_pinned_and_differs_from_the_exact_one() {
     assert_eq!(o.saturations, 0);
     assert_eq!(o.hash, scenarios::EXPECTED_APPROX, "approx hash changed");
     // The engine is opt-in and approximate: it must not silently equal the exact output.
-    assert_ne!(o.hash, EXPECTED[2]);
+    assert_ne!(o.hash, EXPECTED[1]);
 }
 
 /// With `approx-q31-direct`, `AutoConvolver` (the production dispatch) must pick the approximate

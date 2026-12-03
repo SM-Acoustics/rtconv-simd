@@ -223,7 +223,7 @@ pub(crate) const fn f32_to_q31_rne(x: f32, shift: u32) -> Option<(i32, bool)> {
 }
 
 /// `f32` → Q1.15 `RNE(x * 2^15)` with saturation (NaN → `(0, false)`), integer-only.
-#[cfg(any(test, feature = "auto"))]
+#[cfg(test)]
 #[inline]
 pub(crate) const fn f32_to_q15_rne_sat(x: f32) -> (i16, bool) {
     match ieee_to_fixed_rne(
@@ -238,7 +238,7 @@ pub(crate) const fn f32_to_q15_rne_sat(x: f32) -> (i16, bool) {
 }
 
 /// Exact `q / 32768` as `f32`, assembled from IEEE 754 single fields without an FPU.
-#[cfg(any(test, feature = "auto"))]
+#[cfg(test)]
 #[inline]
 pub(crate) const fn q15_to_f32_exact(q: i16) -> f32 {
     if q == 0 {
@@ -256,7 +256,7 @@ pub(crate) const fn q15_to_f32_exact(q: i16) -> f32 {
 /// `RNE(q / 2^31)` as `f32` (24-bit significand), assembled from IEEE 754 single fields
 /// without an FPU; bit-identical to `q as f32 / 2^31` (whose `as` conversion rounds to nearest
 /// even).
-#[cfg(any(test, all(feature = "auto", any(not(rtconv_no_fpu), rtconv_q31))))]
+#[cfg(any(test, feature = "auto"))]
 #[inline]
 pub(crate) const fn q31_to_f32_rne(q: i32) -> f32 {
     if q == 0 {
