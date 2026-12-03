@@ -11,36 +11,7 @@
 //! Q15 FFT while guaranteeing zero intermediate overflow.
 
 use crate::dsp::fixed::q15::sat_i16_from_i32;
-
-/// Convergent (round-to-nearest-even) arithmetic right shift for `i32` (`1 <= shift <= 30`).
-/// Overflow-free even at `i32::MAX` and `i32::MIN`.
-#[inline(always)]
-pub(crate) const fn round_shift_even_i32(v: i32, shift: u32) -> i32 {
-    let half = 1i32 << (shift - 1);
-    let mask = (1i32 << shift) - 1;
-    let q = v >> shift;
-    let rem = v & mask;
-    if rem > half || (rem == half && (q & 1) != 0) {
-        q + 1
-    } else {
-        q
-    }
-}
-
-/// Convergent (round-to-nearest-even) arithmetic right shift for `i64` (`1 <= shift <= 62`).
-/// Overflow-free even at `i64::MAX` and `i64::MIN`.
-#[inline(always)]
-pub(crate) const fn round_shift_even_i64(v: i64, shift: u32) -> i64 {
-    let half = 1i64 << (shift - 1);
-    let mask = (1i64 << shift) - 1;
-    let q = v >> shift;
-    let rem = v & mask;
-    if rem > half || (rem == half && (q & 1) != 0) {
-        q + 1
-    } else {
-        q
-    }
-}
+pub(crate) use crate::dsp::fixed::{round_shift_even_i32, round_shift_even_i64};
 
 /// Loads a big-endian `i32` packed into two consecutive `i16` words (`zero unsafe`).
 #[inline(always)]
@@ -174,6 +145,7 @@ pub fn bfp_normalize_acc_i64_to_q15(
 }
 
 /// Rounds a Q1.31 tap to Q1.15 (nearest-even) with saturation.
+#[cfg(feature = "fixed-nonuniform")]
 #[inline]
 pub(crate) fn q31_to_q15(v: i32) -> i16 {
     let q = round_shift_even_i64(v as i64, 16);
@@ -185,6 +157,7 @@ pub(crate) trait TapSource {
     /// Number of taps.
     fn len(&self) -> usize;
     /// Tap `i` rounded to absolute Q1.15 (direct-form stages).
+    #[cfg(feature = "fixed-nonuniform")]
     fn q15(&self, i: usize) -> i16;
     /// Tap `i` as exact Q1.31 (`value = tap / 2^31`), the input of the partition transforms.
     fn tap_q31(&self, i: usize) -> i32;
@@ -196,6 +169,7 @@ impl TapSource for &[i16] {
     fn len(&self) -> usize {
         <[i16]>::len(self)
     }
+    #[cfg(feature = "fixed-nonuniform")]
     #[inline]
     fn q15(&self, i: usize) -> i16 {
         self[i]
@@ -218,6 +192,7 @@ impl<F: Fn(usize) -> i32> TapSource for Q31Taps<F> {
     fn len(&self) -> usize {
         self.len
     }
+    #[cfg(feature = "fixed-nonuniform")]
     #[inline]
     fn q15(&self, i: usize) -> i16 {
         q31_to_q15((self.tap)(i))
