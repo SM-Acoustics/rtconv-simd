@@ -7,4 +7,6 @@
 # Vendored third-party code is kept byte for byte (no line-ending or other conversion); the
 # provenance check (scripts/verify-vendored.py, docs/PROVENANCE.md) compares the bytes with upstream.
 crates/rtconv-kernels-native-sys/vendor/** -text
+crates/rtconv-kernels-esp-dsp-sys/vendor/** -text
 LICENSES/LicenseRef-pffft-*.txt -text
+LICENSES/Apache-2.0.txt -text
