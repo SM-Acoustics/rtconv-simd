@@ -712,14 +712,38 @@ enum Candidate {
 // Profiles
 // ------------------------------------------------------------------------------------------
 
-/// [`EngineCosts::p_scale`] of the host profiles, fitted to the Ryzen sweep.
-const HOST_P_SCALE: [u64; 14] = [
-    1020, 1050, 1040, 1090, 1080, 1080, 1110, 1130, 1170, 1270, 1100, 1100, 1100, 1100,
+/// [`EngineCosts::p_scale`] of the x86-64 SSE2 profile, fitted strictly on
+/// `docs/measurements/auto_selection_ryzen2300u_sse2_v2.csv`.
+const X86_SSE2_P_SCALE: [u64; 14] = [
+    2200, 2200, 1680, 1470, 1240, 1120, 1070, 1120, 1190, 1390, 1390, 1390, 1390, 1390,
 ];
 
-/// [`EngineCosts::b_scale`] of the host profiles, fitted jointly with [`HOST_P_SCALE`]; entries
-/// for blocks of 1,024 and above stay `1000` (too few measurements).
-const HOST_B_SCALE: [u64; 9] = [940, 940, 1010, 1140, 1230, 1000, 1000, 1000, 1000];
+/// [`EngineCosts::b_scale`] of the x86-64 SSE2 profile, fitted jointly with [`X86_SSE2_P_SCALE`].
+const X86_SSE2_B_SCALE: [u64; 9] = [560, 900, 1080, 1310, 1410, 1920, 1000, 1000, 1000];
+
+/// [`EngineCosts::p_scale`] of the x86-64 AVX2+FMA profile, fitted strictly on
+/// `docs/measurements/auto_selection_ryzen2300u_avx2.csv`.
+const X86_AVX2_P_SCALE: [u64; 14] = [
+    1800, 1650, 1440, 1020, 990, 900, 860, 900, 980, 1060, 1060, 1060, 1060, 1060,
+];
+
+/// [`EngineCosts::b_scale`] of the x86-64 AVX2+FMA profile, fitted jointly with [`X86_AVX2_P_SCALE`].
+const X86_AVX2_B_SCALE: [u64; 9] = [480, 830, 1110, 1400, 1610, 2500, 1000, 1000, 1000];
+
+/// [`EngineCosts::p_scale`] of the AArch64 NEON profile, fitted strictly on
+/// `docs/measurements/auto_selection_moto_g53_neon.csv` (Motorola Moto G53 5G BIG `cpu7`).
+const AARCH64_NEON_P_SCALE: [u64; 14] = [
+    2270, 2270, 2270, 1650, 1390, 1510, 1750, 2210, 2270, 2270, 2270, 2270, 2270, 2270,
+];
+
+/// [`EngineCosts::b_scale`] of the AArch64 NEON profile, fitted jointly with [`AARCH64_NEON_P_SCALE`].
+const AARCH64_NEON_B_SCALE: [u64; 9] = [510, 730, 1100, 1470, 1660, 2420, 1000, 1000, 1000];
+
+/// [`EngineCosts::p_scale`] of the ESP32-P4 profile, fitted strictly on
+/// `hardware/esp32p4-idf/measurements/2026-12-03-run4-recal-sweep/report.txt` (`SWEEP` lines only).
+const ESP32_P4_P_SCALE: [u64; 14] = [
+    1400, 1400, 1330, 1060, 960, 930, 950, 1020, 1000, 1000, 1000, 1000, 1000, 1000,
+];
 
 /// [`EngineCosts::p_scale`] of the ESP32-C6, fitted to the device sweep (the cost per partition
 /// of the Q1.31 tail falls from 1.36 times the fitted value at one partition to 0.7 at 64).
@@ -760,29 +784,28 @@ const fn esp32_c6_q31_kernels() -> KernelCosts {
     }
 }
 
-/// `f32` kernel costs of the ESP32-P4 in CPU cycles, per FDL block size: `fixed` is the cost of one
-/// tail step without partitions (forward FFT, inverse FFT and the overlap-save copies) and
-/// `per_partition` that of one spectral multiply-accumulate, fitted to the hybrid sweep of the
-/// board (`hardware/esp32p4-idf/measurements/`, linear regression over the partition count at
-/// callbacks of 32, 64 and 128 samples: 0.3 % to 2.6 % residual of the tail cost). Blocks of
-/// 1,024 and above are extrapolated (about 2.2 times per doubling for the transforms, 2 times for
-/// the multiply-accumulate).
+/// `f32` kernel costs of the ESP32-P4 rev v1.3 in CPU cycles (post-PR #55/#61), per FDL block size:
+/// `fixed` is the cost of one tail step without partitions (Stockham forward/inverse FFT plus
+/// overlap-save copies) and `per_partition` that of one spectral multiply-accumulate, fitted
+/// strictly to the `SWEEP` grid of `hardware/esp32p4-idf/measurements/2026-12-03-run4-recal-sweep/`
+/// (callbacks of 32, 64 and 128 samples; `HOLDOUT` points were never used in the fit). Blocks of
+/// 1,024 and above are extrapolated (`~2.2×` per doubling for transforms, `2×` for CMAC).
 const P4_FIXED: [f64; 9] = [
-    14_248.0,
-    29_827.0,
-    63_802.0,
-    136_122.0,
-    290_688.0,
-    640_000.0,
-    1_400_000.0,
-    3_100_000.0,
-    6_800_000.0,
+    8_262.1,
+    20_015.3,
+    42_821.6,
+    93_899.1,
+    192_085.9,
+    423_000.0,
+    931_000.0,
+    2_048_000.0,
+    4_506_000.0,
 ];
 const P4_PER_PARTITION: [f64; 9] = [
-    705.0, 1_374.0, 2_732.0, 5_577.0, 11_595.0, 23_200.0, 46_400.0, 92_800.0, 185_600.0,
+    657.0, 1_323.4, 2_581.4, 5_435.1, 11_024.2, 22_000.0, 44_000.0, 88_000.0, 176_000.0,
 ];
-/// One multiply-accumulate of the direct engine on the P4, in cycles (fitted: 5.018).
-const P4_DIRECT_MAC: f64 = 5.018;
+/// One multiply-accumulate of the direct engine on the P4 (post-PR #61, fitted: 4.5224).
+const P4_DIRECT_MAC: f64 = 4.5224;
 
 /// The P4 kernel table as the `f64` [`CostModel`] the non-uniform optimizer takes.
 const fn esp32_p4_cost_model() -> CostModel {
@@ -807,50 +830,83 @@ impl SelectionProfile {
     /// x86-64 with SSE2: the baseline of every x86-64 build, and what
     /// `SimdBackend::detect_or_baseline()` returns without the `std` feature.
     ///
-    /// Kernel tables of [`CostModel::x86_sse2_calibrated`] (the direct term replaced by the
-    /// measured one); the engine-level terms fitted to
-    /// `docs/measurements/auto_selection_ryzen2300u_sse2.csv` (AMD Ryzen 3 PRO 2300U, Zen 1,
-    /// WSL2): the hybrid means are predicted within about 6 % on average over 48..131,072
-    /// taps. Another CPU shifts the constants (a Xeon in #30 measured about half the direct cost
-    /// per MAC) and, by less, the choice near a crossover.
+    /// Kernel tables of [`CostModel::x86_sse2_calibrated`] and engine-level terms fitted strictly to
+    /// `docs/measurements/auto_selection_ryzen2300u_sse2_v2.csv` (AMD Ryzen 3 PRO 2300U, Zen 1,
+    /// WSL2, post-PR #55/#61): hybrid means are predicted within ~4.4 % on the fitting grid and
+    /// ~4.5 % on the disjoint hold-out (`auto_selection_ryzen2300u_sse2_holdout_v2.csv`).
     pub const X86_SSE2: Self = Self {
         name: "x86-64 SSE2",
         provenance: Provenance::HostOnly,
-        kernels: KernelCosts::from_model(&CostModel {
-            t_direct_mac: 0.1755,
-            ..CostModel::x86_sse2_calibrated()
-        }),
+        kernels: KernelCosts::from_model(&CostModel::x86_sse2_calibrated()),
         engine: EngineCosts {
             direct_call: 0,
-            direct_sample: 137_000,
-            w_direct: 1500,
+            direct_sample: 130_319,
+            w_direct: 1650,
             hybrid_call: 0,
             nupc_call: 0,
-            nupc_sample: 810_000,
+            nupc_sample: 1_138_699,
             nupc_scale: 1000,
-            w_hybrid: 1650,
-            b_scale: HOST_B_SCALE,
-            w_nupc: [3000, 4300],
-            p_scale: HOST_P_SCALE,
-            nupc_min_taps: [49_152, 24_576],
+            w_hybrid: 1850,
+            b_scale: X86_SSE2_B_SCALE,
+            w_nupc: [2600, 3100],
+            p_scale: X86_SSE2_P_SCALE,
+            nupc_min_taps: [98_304, 65_536],
             nupc_last_block: 4096,
         },
     };
 
     /// x86-64 with AVX2 and FMA (runtime-detected with the `std` feature, or compiled with
-    /// `-C target-cpu`). Kernel tables of [`CostModel::x86_avx2_calibrated`]; the engine-level
-    /// terms are those of [`Self::X86_SSE2`] (see its note): `HostOnly` on the same CPU.
+    /// `-C target-cpu`). Kernel tables of [`CostModel::x86_avx2_calibrated`] and dedicated
+    /// engine-level terms fitted strictly to `docs/measurements/auto_selection_ryzen2300u_avx2.csv`
+    /// (`HostOnly`, verified out-of-sample on `auto_selection_ryzen2300u_avx2_holdout.csv`).
     pub const X86_AVX2: Self = Self {
         name: "x86-64 AVX2",
         provenance: Provenance::HostOnly,
-        kernels: KernelCosts::from_model(&CostModel {
-            t_direct_mac: 0.1755,
-            ..CostModel::x86_avx2_calibrated()
-        }),
-        engine: Self::X86_SSE2.engine,
+        kernels: KernelCosts::from_model(&CostModel::x86_avx2_calibrated()),
+        engine: EngineCosts {
+            direct_call: 0,
+            direct_sample: 167_738,
+            w_direct: 1650,
+            hybrid_call: 0,
+            nupc_call: 0,
+            nupc_sample: 1_235_361,
+            nupc_scale: 1000,
+            w_hybrid: 1750,
+            b_scale: X86_AVX2_B_SCALE,
+            w_nupc: [2500, 2900],
+            p_scale: X86_AVX2_P_SCALE,
+            nupc_min_taps: [131_072, 65_536],
+            nupc_last_block: 4096,
+        },
     };
 
-    /// Targets with an FPU for which nothing was measured (Cortex-M4F/M7, AArch64, WebAssembly):
+    /// AArch64 with NEON (`DEVICE_VERIFIED`, post-PR #55/#61): kernel tables of
+    /// [`CostModel::aarch64_neon_calibrated`] and engine-level terms fitted strictly to
+    /// `docs/measurements/auto_selection_moto_g53_neon.csv` on a Motorola Moto G53 5G
+    /// (`SM4350-AC`, Cortex-A76 BIG `cpu7`, `schedutil` untouched), verified out-of-sample on the
+    /// strictly disjoint hold-out `docs/measurements/auto_selection_moto_g53_neon_holdout.csv`.
+    pub const AARCH64_NEON: Self = Self {
+        name: "AArch64 NEON",
+        provenance: Provenance::DeviceVerified,
+        kernels: KernelCosts::from_model(&CostModel::aarch64_neon_calibrated()),
+        engine: EngineCosts {
+            direct_call: 0,
+            direct_sample: 134_759,
+            w_direct: 1100,
+            hybrid_call: 0,
+            nupc_call: 0,
+            nupc_sample: 1_323_813,
+            nupc_scale: 1000,
+            w_hybrid: 1100,
+            b_scale: AARCH64_NEON_B_SCALE,
+            w_nupc: [1300, 2900],
+            p_scale: AARCH64_NEON_P_SCALE,
+            nupc_min_taps: [98_304, 65_536],
+            nupc_last_block: 4096,
+        },
+    };
+
+    /// Targets with an FPU for which nothing was measured (Cortex-M4F/M7, WebAssembly):
     /// the ESP32-P4 scalar estimate for the kernels and no engine-level terms. `Estimate`: replace with a measurement (#24).
     pub const GENERIC_F32: Self = Self {
         name: "generic f32 (estimate)",
@@ -899,11 +955,12 @@ impl SelectionProfile {
         },
     };
 
-    /// ESP32-P4 (`riscv32imafc`, scalar `f32`, no PIE SIMD), in CPU cycles: every constant fitted to
-    /// the sweep of the board (`hardware/esp32p4-idf/measurements/`, run 1). The chip was a
-    /// revision v1.3 at 360 MHz (Waveshare ESP32-P4-WIFI6-POE-ETH); a revision 3 chip at 400 MHz
-    /// is another part ("huge hardware difference") and the cycle counts, not the clock, are the
-    /// claim. `DeviceVerified` for 32, 64 and 128-sample callbacks and filters up to 8,192 taps;
+    /// ESP32-P4 (`riscv32imafc`, scalar `f32`, no PIE SIMD), in CPU cycles: every constant fitted
+    /// strictly to the `SWEEP` grid of `hardware/esp32p4-idf/measurements/2026-12-03-run4-recal-sweep/`
+    /// (post-PR #55/#61) and verified out-of-sample on the disjoint `HOLDOUT` sweep of the same run.
+    /// The chip was a revision v1.3 at 360 MHz (Waveshare ESP32-P4-WIFI6-POE-ETH); a revision 3 chip
+    /// at 400 MHz is another part ("huge hardware difference") and the cycle counts, not the clock,
+    /// are the claim. `DeviceVerified` for 32..128-sample callbacks and filters up to 8,192 taps;
     /// the kernels of blocks of 1,024 and above are extrapolated.
     pub const ESP32_P4_F32: Self = Self {
         name: "ESP32-P4 f32",
@@ -911,16 +968,16 @@ impl SelectionProfile {
         kernels: KernelCosts::from_model(&esp32_p4_cost_model()),
         engine: EngineCosts {
             direct_call: 0,
-            direct_sample: 1_558_000,
+            direct_sample: 1_637_454,
             w_direct: 1030,
             hybrid_call: 0,
             nupc_call: 0,
-            nupc_sample: 5_300_000,
+            nupc_sample: 7_130_906,
             nupc_scale: 1000,
             w_hybrid: 1050,
             b_scale: [1000; 9],
             w_nupc: [1450, 1500],
-            p_scale: [1000; 14],
+            p_scale: ESP32_P4_P_SCALE,
             nupc_min_taps: [16_384, 12_288],
             nupc_last_block: 4096,
         },
@@ -942,11 +999,20 @@ impl SelectionProfile {
         {
             Self::X86_SSE2
         }
+        #[cfg(target_arch = "aarch64")]
+        {
+            Self::AARCH64_NEON
+        }
         #[cfg(target_arch = "riscv32")]
         {
             Self::ESP32_P4_F32
         }
-        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "riscv32")))]
+        #[cfg(not(any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv32"
+        )))]
         {
             Self::GENERIC_F32
         }
@@ -959,8 +1025,8 @@ impl SelectionProfile {
 }
 
 /// The kernel costs the non-uniform optimizer uses for the `f32` engines on this target, as the
-/// `f64` [`CostModel`] it takes (the direct term replaced by the measured one on x86-64). Only
-/// targets with an FPU run the `f32` planner, so this is the one place the profile needs `f64`.
+/// `f64` [`CostModel`] it takes. Only targets with an FPU run the `f32` planner, so this is the
+/// one place the profile needs `f64`.
 #[cfg(not(rtconv_no_fpu))]
 pub(crate) fn planner_model_f32() -> CostModel {
     #[cfg(all(
@@ -968,26 +1034,29 @@ pub(crate) fn planner_model_f32() -> CostModel {
         target_feature = "avx2"
     ))]
     {
-        CostModel {
-            t_direct_mac: 0.1755,
-            ..CostModel::x86_avx2_calibrated()
-        }
+        CostModel::x86_avx2_calibrated()
     }
     #[cfg(all(
         any(target_arch = "x86", target_arch = "x86_64"),
         not(target_feature = "avx2")
     ))]
     {
-        CostModel {
-            t_direct_mac: 0.1755,
-            ..CostModel::x86_sse2_calibrated()
-        }
+        CostModel::x86_sse2_calibrated()
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        CostModel::aarch64_neon_calibrated()
     }
     #[cfg(target_arch = "riscv32")]
     {
         esp32_p4_cost_model()
     }
-    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "riscv32")))]
+    #[cfg(not(any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv32"
+    )))]
     {
         CostModel::esp32_p4_f32_estimate()
     }
