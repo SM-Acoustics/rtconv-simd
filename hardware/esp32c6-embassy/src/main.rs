@@ -36,7 +36,9 @@ use esp_hal::time::Instant;
 use esp_hal::timer::timg::TimerGroup;
 use esp_println::println;
 use rtconv_simd::auto::{AutoConvolver, AutoStereoConvolver, NATIVE_DOMAIN, NumericDomain};
-use rtconv_simd::{FixedQ31DirectConfig, FixedQ31DirectConvolver};
+use rtconv_simd::{
+    FixedQ15NonUniformConvolver, FixedQ31DirectConfig, FixedQ31DirectConvolver, preset_esp32_c6_q15,
+};
 use scenarios::{
     BLOCK, Clock, EXPECTED, LONG_TAPS, MEDIUM_TAPS, Outcome, SCENARIOS, WS_I16_WORDS, WS_I32_WORDS,
     XOVER_TAPS, wav_bytes,
@@ -172,7 +174,6 @@ fn run_all(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &mut Sum
 fn domain_label(d: NumericDomain) -> &'static str {
     match d {
         NumericDomain::Float32 => "f32",
-        NumericDomain::FixedQ15 => "q15",
         NumericDomain::FixedQ31 => "q31",
     }
 }
@@ -320,12 +321,20 @@ fn stack_reports(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &m
     } else {
         report_stack(summary, "auto_q31_2048", None, false);
     }
-    // Compact Q1.15 profile: AutoConvolver::process_i16, 2,048 taps.
-    if let Ok(mut c) = AutoConvolver::from_bytes(wav, 0, &mut *ws16) {
-        let (b, ok) = measure_blocks(|| c.process_i16(&x16, &mut y16).is_ok());
-        report_stack(summary, "auto_q15_process_i16_2048", b, ok);
+    // Manual Q1.15 NUPC: FixedQ15NonUniformConvolver::process_block, 2,048 taps.
+    if let Ok(plan) = preset_esp32_c6_q15(LONG_TAPS, BLOCK)
+        && let Ok(mut c) = FixedQ15NonUniformConvolver::prepare_q31_with(
+            LONG_TAPS,
+            |k| scenarios::rephase_tap(LONG_TAPS, k),
+            plan,
+            None,
+            &mut *ws16,
+        )
+    {
+        let (b, ok) = measure_blocks(|| c.process_block(&x16, &mut y16).is_ok());
+        report_stack(summary, "nupc_q15_process_block_2048", b, ok);
     } else {
-        report_stack(summary, "auto_q15_2048", None, false);
+        report_stack(summary, "nupc_q15_2048", None, false);
     }
     // 255-tap Type I crossover, folded.
     let cfg = FixedQ31DirectConfig {
