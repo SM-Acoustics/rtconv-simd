@@ -28,10 +28,13 @@
 use std::hint::black_box;
 use std::time::Duration;
 
+use rtconv_kernels_esp_dsp::{EspDspFft, dotprod_f32 as esp_dsp_dotprod_f32};
 use rtconv_simd::auto::{AutoConvolver, AutoHints, engine_len_f32_with};
+use rtconv_simd::simd_kernels::dot_product_scalar;
 use rtconv_simd::{
-    ConvError, DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, NonUniformConvolver,
-    SimdBackend, SimdFixedFftBackend, preset_esp32_p4_f32,
+    ConvError, DirectConfig, DirectConvolver, FftBackend, FftSize, HybridConfig, HybridConvolver,
+    MicroFftBackend, NonUniformConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    UniformConvolver, preset_esp32_p4_f32,
 };
 
 /// Longest filter of the sweep.
@@ -398,6 +401,348 @@ fn subnormal(ws: &mut [f32]) {
     }
 }
 
+/// Signal-to-noise ratio in tenths of dB (`9999` when error energy is zero).
+fn snr_db_x10(reference: impl Iterator<Item = f32>, actual: impl Iterator<Item = f32>) -> u32 {
+    let mut sig = 0.0f64;
+    let mut err = 0.0f64;
+    for (r, a) in reference.zip(actual) {
+        let rf = f64::from(r);
+        let af = f64::from(a);
+        if !af.is_finite() {
+            return 0;
+        }
+        sig += rf * rf;
+        let d = rf - af;
+        err += d * d;
+    }
+    if err == 0.0 {
+        9999
+    } else if sig == 0.0 {
+        0
+    } else {
+        (10.0 * (sig / err).log10() * 10.0).clamp(0.0, 9999.0) as u32
+    }
+}
+
+/// Side-by-side ESP32-P4 comparison: `MicroFftBackend` (scalar) vs `SimdFixedFftBackend`
+/// (PR #55 Stockham scalar on RV32) vs `EspDspFft` (`espressif/esp-dsp` `*_arp4.S`, RV32F +
+/// `xesploop` `esp.lp.setup`), plus `dotprod_f32` (`dsps_dotprod_f32_arp4` with `len - 1`
+/// over-read mitigation). Emits `RTCONV|P4_PIE|...` lines without altering existing `RTCONV|SWEEP|`.
+fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f32]) -> u32 {
+    let mut failures = 0u32;
+    let backend = SimdBackend::detect_or_baseline();
+    let micro = MicroFftBackend::new();
+    let stockham = SimdFixedFftBackend::new(backend);
+    let esp_fft = EspDspFft::new();
+
+    // 1. Isolated RFFT + IFFT pairs across N = 64..=8192 (median, P99, worst cycles + max diff).
+    let mut times = [0u32; 32];
+    for size in [
+        FftSize::N64,
+        FftSize::N128,
+        FftSize::N256,
+        FftSize::N512,
+        FftSize::N1024,
+        FftSize::N2048,
+        FftSize::N4096,
+        FftSize::N8192,
+    ] {
+        std::thread::sleep(Duration::from_millis(10));
+        let n = size.len();
+        let bins = size.spectrum_bins();
+        let (x, rest) = ws.split_at_mut(n);
+        let (re_ref, rest) = rest.split_at_mut(bins);
+        let (im_ref, rest) = rest.split_at_mut(bins);
+        let (re, rest) = rest.split_at_mut(bins);
+        let (im, rest) = rest.split_at_mut(bins);
+        let (out, rest) = rest.split_at_mut(n);
+        let (scratch, _) = rest.split_at_mut(esp_fft.scratch_len_f32(size));
+        let mut noise = Noise(0x91E0_0000 ^ (n as u32));
+        for v in x.iter_mut() {
+            *v = noise.next();
+        }
+        let _ = micro.rfft_forward(size, x, re_ref, im_ref, scratch);
+        let peak_spec = re_ref
+            .iter()
+            .chain(im_ref.iter())
+            .fold(1.0e-9f32, |m, v| m.max(v.abs()));
+
+        for (label, fft_dyn) in [
+            ("microfft", &micro as &dyn FftBackend),
+            ("stockham", &stockham as &dyn FftBackend),
+            ("esp_dsp_arp4", &esp_fft as &dyn FftBackend),
+        ] {
+            let mut ok = true;
+            for slot in &mut times {
+                let (res, dt) = irq::masked(|| {
+                    let t0 = cycles::now();
+                    let r1 = fft_dyn.rfft_forward(size, black_box(x), re, im, scratch);
+                    let r2 = fft_dyn.rfft_inverse(size, re, im, out, scratch);
+                    (r1.and(r2), cycles::now().wrapping_sub(t0))
+                });
+                if res.is_err() {
+                    ok = false;
+                }
+                *slot = dt;
+            }
+            times.sort_unstable();
+            let med = times[times.len() / 2];
+            let p99 = times[times.len() - 1];
+            let max_spec_diff = re_ref
+                .iter()
+                .zip(re.iter())
+                .chain(im_ref.iter().zip(im.iter()))
+                .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+            let max_rt_diff = x
+                .iter()
+                .zip(out.iter())
+                .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+            let spec_snr_x10 = snr_db_x10(
+                re_ref.iter().chain(im_ref.iter()).copied(),
+                re.iter().chain(im.iter()).copied(),
+            );
+            let rt_snr_x10 = snr_db_x10(x.iter().copied(), out.iter().copied());
+            let spec_ppm = (max_spec_diff / peak_spec * 1.0e6) as u32;
+            let rt_e9 = (max_rt_diff * 1.0e9) as u32;
+            let pass = ok && spec_ppm < 50 && rt_e9 < 50_000 && rt_snr_x10 >= 1200;
+            failures += u32::from(!pass);
+            println!(
+                "RTCONV|P4_PIE|fft={label} n={n} med_cycles={med} p99_cycles={p99} \
+                 spec_rel_ppm={spec_ppm} spec_snr_x10={spec_snr_x10} \
+                 rt_err_e9={rt_e9} rt_snr_x10={rt_snr_x10} ok={}",
+                if pass { "yes" } else { "NO" }
+            );
+        }
+    }
+
+    // 2. End-to-end UniformConvolver & HybridConvolver (2048 taps, block=64, B=64/128)
+    let (taps, l) = (2048usize, 64usize);
+    let ir_slice = &ir[..taps];
+    let peak = out_ref.iter().fold(1.0e-9f32, |m, v| m.max(v.abs()));
+    for (b, label_sfx) in [(64usize, "b64"), (128usize, "b128")] {
+        let ucfg = UniformConfig {
+            block_size: b,
+            max_ir_len: taps,
+        };
+        for (bname, use_esp) in [("stockham", false), ("esp_dsp_arp4", true)] {
+            std::thread::sleep(Duration::from_millis(10));
+            let res = if use_esp {
+                UniformConvolver::memory_requirements(ucfg, &esp_fft)
+                    .ok()
+                    .and_then(|req| {
+                        UniformConvolver::prepare(
+                            ir_slice,
+                            ucfg,
+                            &mut ws[..req.total_f32],
+                            backend,
+                            esp_fft,
+                        )
+                        .ok()
+                    })
+                    .and_then(|mut c| bench(b, |x, y| c.process_block(x, y)))
+            } else {
+                UniformConvolver::memory_requirements(ucfg, &stockham)
+                    .ok()
+                    .and_then(|req| {
+                        UniformConvolver::prepare(
+                            ir_slice,
+                            ucfg,
+                            &mut ws[..req.total_f32],
+                            backend,
+                            stockham,
+                        )
+                        .ok()
+                    })
+                    .and_then(|mut c| bench(b, |x, y| c.process_block(x, y)))
+            };
+            if let Some((max_c, mean_c)) = res {
+                println!(
+                    "RTCONV|P4_PIE|uniform_{label_sfx} fft={bname} taps={taps} \
+                     mean_cycles={mean_c} max_cycles={max_c}"
+                );
+            } else {
+                failures += 1;
+            }
+        }
+    }
+
+    // Hybrid(64) throughput (`stockham` vs `esp_dsp_arp4`) + agreement against DirectConvolver.
+    let hcfg = HybridConfig {
+        head_len: 64,
+        tail_block_size: 64,
+        max_ir_len: taps,
+    };
+    for (bname, use_esp) in [("stockham", false), ("esp_dsp_arp4", true)] {
+        std::thread::sleep(Duration::from_millis(10));
+        let res = if use_esp {
+            HybridConvolver::memory_requirements(hcfg, &esp_fft)
+                .ok()
+                .and_then(|req| {
+                    HybridConvolver::prepare_with_tail_spreading(
+                        ir_slice,
+                        hcfg,
+                        &mut ws[..req.total_f32],
+                        backend,
+                        esp_fft,
+                        true,
+                    )
+                    .ok()
+                })
+                .and_then(|mut c| bench(l, |x, y| c.process_block(x, y)))
+        } else {
+            HybridConvolver::memory_requirements(hcfg, &stockham)
+                .ok()
+                .and_then(|req| {
+                    HybridConvolver::prepare_with_tail_spreading(
+                        ir_slice,
+                        hcfg,
+                        &mut ws[..req.total_f32],
+                        backend,
+                        stockham,
+                        true,
+                    )
+                    .ok()
+                })
+                .and_then(|mut c| bench(l, |x, y| c.process_block(x, y)))
+        };
+        if let Some((max_c, mean_c)) = res {
+            println!(
+                "RTCONV|P4_PIE|hybrid_64 fft={bname} taps={taps} \
+                 mean_cycles={mean_c} max_cycles={max_c}"
+            );
+        } else {
+            failures += 1;
+        }
+    }
+
+    if let Ok(req) = HybridConvolver::memory_requirements(hcfg, &esp_fft)
+        && let Ok(mut c) = HybridConvolver::prepare_with_tail_spreading(
+            ir_slice,
+            hcfg,
+            &mut ws[..req.total_f32],
+            backend,
+            esp_fft,
+            true,
+        )
+    {
+        let mut noise = Noise(0xA6EE_0001);
+        let mut x = [0.0f32; 64];
+        let mut ok = true;
+        for blk in out_test.chunks_mut(l) {
+            for v in &mut x {
+                *v = noise.next();
+            }
+            if c.process_block(&x, blk).is_err() {
+                ok = false;
+                break;
+            }
+        }
+        let diff = out_ref
+            .iter()
+            .zip(out_test.iter())
+            .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        let rel_ppm = (diff / peak * 1.0e6) as u32;
+        let pass = ok && rel_ppm < 100;
+        failures += u32::from(!pass);
+        println!(
+            "RTCONV|P4_PIE|agree engine=hybrid_64_esp_dsp taps={taps} rel_to_peak_ppm={rel_ppm} within={}",
+            if pass { "yes" } else { "NO" }
+        );
+    }
+
+    // 3. Dot product (`dot_product_scalar` vs `esp_dsp_dotprod_f32`) with NaN sentinel at index
+    //    `len` to verify the `len - 1` mitigation prevents the upstream +4 B over-read in silicon.
+    let sentinel_lens = [0usize, 1, 2, 3, 4, 5, 15, 63, 64, 256, 257, 1024];
+    let mut sentinel_ok = true;
+    let mut sentinel_max_diff_e9 = 0u32;
+    for &len in &sentinel_lens {
+        let (a_full, rest) = ws.split_at_mut(len + 1);
+        let (b_full, _) = rest.split_at_mut(len + 1);
+        let mut noise = Noise(0xD079_5E00 ^ len as u32);
+        for v in &mut a_full[..len] {
+            *v = noise.next();
+        }
+        for v in &mut b_full[..len] {
+            *v = noise.next();
+        }
+        // Any +4 B over-read past `len` multiplies `NaN * NaN` and poisons the accumulator.
+        a_full[len] = f32::NAN;
+        b_full[len] = f32::NAN;
+        let ref_val = dot_product_scalar(&a_full[..len], &b_full[..len]);
+        let esp_res = esp_dsp_dotprod_f32(black_box(&a_full[..len]), black_box(&b_full[..len]));
+        let ok = match esp_res {
+            Ok(v) if v.is_finite() => {
+                let d = ((ref_val - v).abs() * 1.0e9) as u32;
+                sentinel_max_diff_e9 = sentinel_max_diff_e9.max(d);
+                d < 50_000
+            }
+            _ => false,
+        };
+        if !ok {
+            sentinel_ok = false;
+        }
+    }
+    failures += u32::from(!sentinel_ok);
+    println!(
+        "RTCONV|P4_PIE|dotprod_sentinel cases={} nan_guard={} max_diff_e9={sentinel_max_diff_e9}",
+        sentinel_lens.len(),
+        if sentinel_ok { "PASS" } else { "FAIL" }
+    );
+
+    let mut sc_times = [0u32; 32];
+    let mut esp_times = [0u32; 32];
+    for len in [64usize, 256, 1024] {
+        let (a_full, rest) = ws.split_at_mut(len + 1);
+        let (b_full, _) = rest.split_at_mut(len + 1);
+        let mut noise = Noise(0xD079_0000 ^ len as u32);
+        for v in &mut a_full[..len] {
+            *v = noise.next();
+        }
+        for v in &mut b_full[..len] {
+            *v = noise.next();
+        }
+        a_full[len] = f32::NAN;
+        b_full[len] = f32::NAN;
+        let a = &a_full[..len];
+        let b = &b_full[..len];
+        let mut ref_val = 0.0f32;
+        let mut esp_val = f32::NAN;
+        let mut esp_ok = true;
+        for (sc_slot, esp_slot) in sc_times.iter_mut().zip(esp_times.iter_mut()) {
+            let (v, dt) = irq::masked(|| {
+                let t0 = cycles::now();
+                let v = dot_product_scalar(black_box(a), black_box(b));
+                (v, cycles::now().wrapping_sub(t0))
+            });
+            ref_val = v;
+            *sc_slot = dt;
+            let (res, dt) = irq::masked(|| {
+                let t0 = cycles::now();
+                let v = esp_dsp_dotprod_f32(black_box(a), black_box(b));
+                (v, cycles::now().wrapping_sub(t0))
+            });
+            match res {
+                Ok(v) if v.is_finite() => esp_val = v,
+                _ => esp_ok = false,
+            }
+            *esp_slot = dt;
+        }
+        sc_times.sort_unstable();
+        esp_times.sort_unstable();
+        let sc_med = sc_times[sc_times.len() / 2];
+        let esp_med = esp_times[esp_times.len() / 2];
+        let diff_e9 = ((ref_val - esp_val).abs() * 1.0e9) as u32;
+        let pass = esp_ok && diff_e9 < 50_000;
+        failures += u32::from(!pass);
+        println!(
+            "RTCONV|P4_PIE|dotprod len={len} scalar_cycles={sc_med} esp_dsp_cycles={esp_med} \
+             diff_e9={diff_e9} ok={}",
+            if pass { "yes" } else { "NO" }
+        );
+    }
+    failures
+}
+
 fn main() {
     esp_idf_sys::link_patches();
     let ir = &mut *Box::leak(vec![0.0f32; MAX_TAPS].into_boxed_slice());
@@ -424,6 +769,7 @@ fn main() {
         if runs == 1 {
             sweep(ir, ws);
             errors += agreement(ir, ws, out_ref, out_test);
+            errors += pie_comparison(ir, ws, out_ref, out_test);
             subnormal(ws);
         }
         println!("RTCONV|END");

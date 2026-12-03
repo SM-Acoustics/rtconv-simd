@@ -104,6 +104,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtconv-kernels-esp-dsp"
+version = "0.1.0"
+dependencies = [
+ "rtconv-kernels-esp-dsp-sys",
+ "rtconv-simd",
+]
+
+[[package]]
+name = "rtconv-kernels-esp-dsp-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "rtconv-kernels-native"
 version = "0.1.0"
 dependencies = [

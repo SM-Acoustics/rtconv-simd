@@ -13,6 +13,7 @@ description = "On-device calibration of rtconv-simd on ESP32-P4 (esp-idf-sys, st
 # Default features: `AutoConvolver` in its native `f32` domain (the P4 has a hardware FPU; the
 # `riscv32imafc` target selects the scalar `f32` backend: no PIE SIMD is used by the crate).
 rtconv-simd = { path = "../..", default-features = false, features = ["auto"] }
+rtconv-kernels-esp-dsp = { path = "../../crates/rtconv-kernels-esp-dsp", default-features = false, features = ["esp-dsp-pie"] }
 esp-idf-sys = { version = "0.39", features = ["binstart"] }
 
 [build-dependencies]

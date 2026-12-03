@@ -6,9 +6,10 @@ SPDX-License-Identifier: MPL-2.0
 # Third-party notices
 
 `rtconv-simd` (the crate published from the repository root) contains no third-party code. The
-optional native backend (`crates/rtconv-kernels-native-sys`, built by `rtconv-kernels-native` with the
-feature `native-kernels`) compiles the following component. **A binary that includes it must reproduce
-these notices in its documentation** (the second condition of the license texts below).
+optional native backends (`crates/rtconv-kernels-native-sys` for `pffft`, and
+`crates/rtconv-kernels-esp-dsp-sys` for `espressif/esp-dsp`) compile the following components when
+their opt-in features are enabled. **A binary that includes either component must reproduce its
+notices in its documentation.**
 
 ## pffft v1.3.2
 
@@ -96,3 +97,15 @@ Copyright (c) 2024  hayguen@web.de
 ```
 
 `src/pffft_common.c` has no header upstream and is covered by the first text.
+
+---
+
+## espressif/esp-dsp v1.8.2
+
+- Source: <https://github.com/espressif/esp-dsp>, tag `v1.8.2`, commit `a53a0756833c045311ea1d79a2badf495cdfde4c`.
+- Files and exact bytes: [`docs/PROVENANCE.md`](docs/PROVENANCE.md). No local patches.
+- Copyright: `2018-2024 Espressif Systems (Shanghai) PTE LTD`.
+- License: `Apache-2.0` (verbatim text in [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) and `crates/rtconv-kernels-esp-dsp-sys/vendor/esp-dsp/LICENSE`).
+- `modules/common/include/dsp_types.h`, `modules/dotprod/include/dsps_dotprod_platform.h`,
+  `modules/fft/include/dsps_fft2r_platform.h`, and `modules/fft/include/dsps_fft4r_platform.h`
+  carry no license header upstream and are covered by the upstream `LICENSE` (`Apache-2.0`).
