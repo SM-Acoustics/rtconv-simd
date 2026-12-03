@@ -44,13 +44,16 @@ const MAX_TAPS: usize = 8192;
 const WS_WORDS: usize = 64 * 1024;
 /// Samples every engine processes per measurement (96 blocks of 64).
 const SAMPLES: usize = 96 * 64;
-/// Callback lengths of the sweep.
+/// Callback lengths of the fitting sweep.
 const LENS: [usize; 3] = [64, 32, 128];
-/// Filter lengths at `L = 64` and at the other callback lengths.
+/// Filter lengths at `L = 64` and at the other callback lengths (fitting grid).
 const TAPS_64: [usize; 14] = [
     64, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192,
 ];
 const TAPS_OTHER: [usize; 7] = [128, 256, 512, 1024, 2048, 4096, 8192];
+/// Strictly disjoint off-grid hold-out points (both axes off the fitting grid; `6144 % 48 == 0`, `6144 % 96 == 0`).
+const HOLDOUT_LENS: [usize; 2] = [48, 96];
+const HOLDOUT_TAPS: [usize; 7] = [100, 300, 700, 1300, 2500, 3700, 5500];
 
 
 /// CPU cycle counter of the HP core: the standard RISC-V `cycle` CSR, as `rv_utils_get_cycle_count`
@@ -160,17 +163,17 @@ fn bench(
     Some((max, (total / calls as u64) as u32))
 }
 
-fn line(engine: &str, taps: usize, l: usize, ws_words: usize, r: Option<(u32, u32)>) {
+fn line(tag: &str, engine: &str, taps: usize, l: usize, ws_words: usize, r: Option<(u32, u32)>) {
     match r {
         Some((max, mean)) => println!(
-            "RTCONV|SWEEP|engine={engine} taps={taps} block={l} mean_cycles={mean} \
+            "RTCONV|{tag}|engine={engine} taps={taps} block={l} mean_cycles={mean} \
              max_cycles={max} ws_words={ws_words}"
         ),
-        None => println!("RTCONV|SWEEP|engine={engine} taps={taps} block={l} error"),
+        None => println!("RTCONV|{tag}|engine={engine} taps={taps} block={l} error"),
     }
 }
 
-fn sweep_point(ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
+fn sweep_point(tag: &str, ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
     // Let the idle task and the other IDF tasks run between points.
     std::thread::sleep(Duration::from_millis(20));
     let ir = &ir[..taps];
@@ -183,7 +186,7 @@ fn sweep_point(ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
             let r = DirectConvolver::prepare(ir, cfg, &mut ws[..req.total_f32], backend)
                 .ok()
                 .and_then(|mut c| bench(l, |x, y| c.process_block(x, y)));
-            line("direct", taps, l, req.total_f32, r);
+            line(tag, "direct", taps, l, req.total_f32, r);
         }
     }
     for b in [32usize, 64, 128, 256, 512] {
@@ -211,7 +214,7 @@ fn sweep_point(ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
         )
         .ok()
         .and_then(|mut c| bench(l, |x, y| c.process_block(x, y)));
-        line(&format!("hybrid_{b}"), taps, l, req.total_f32, r);
+        line(tag, &format!("hybrid_{b}"), taps, l, req.total_f32, r);
     }
     if taps > 160
         && let Ok(plan) = preset_esp32_p4_f32(taps, l)
@@ -221,7 +224,7 @@ fn sweep_point(ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
         let r = NonUniformConvolver::prepare(ir, plan, &mut ws[..req.total_f32], backend, fft)
             .ok()
             .and_then(|mut c| bench(l, |x, y| c.process_block(x, y)));
-        line("nupc_preset", taps, l, req.total_f32, r);
+        line(tag, "nupc_preset", taps, l, req.total_f32, r);
     }
     // `AutoConvolver`, told the callback length of the row.
     let hints = AutoHints::DEFAULT.with_callback_len(l);
@@ -231,10 +234,10 @@ fn sweep_point(ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
             Ok(mut c) => {
                 let engine = c.info().engine;
                 let m = bench(l, |x, y| c.process_f32(x, y));
-                println!("RTCONV|SWEEP|auto_engine taps={taps} block={l} selected={engine:?}");
-                line("auto", taps, l, need, m);
+                println!("RTCONV|{tag}|auto_engine taps={taps} block={l} selected={engine:?}");
+                line(tag, "auto", taps, l, need, m);
             }
-            Err(e) => println!("RTCONV|SWEEP|engine=auto taps={taps} block={l} error={e:?}"),
+            Err(e) => println!("RTCONV|{tag}|engine=auto taps={taps} block={l} error={e:?}"),
         }
     }
 }
@@ -244,10 +247,23 @@ fn sweep(ir: &[f32], ws: &mut [f32]) {
     for l in LENS {
         let taps_list: &[usize] = if l == 64 { &TAPS_64 } else { &TAPS_OTHER };
         for &taps in taps_list {
-            sweep_point(ir, taps, l, ws);
+            sweep_point("SWEEP", ir, taps, l, ws);
         }
     }
     println!("RTCONV|SWEEP|end");
+}
+
+fn holdout_sweep(ir: &[f32], ws: &mut [f32]) {
+    println!(
+        "RTCONV|HOLDOUT|begin lens={} samples={SAMPLES}",
+        HOLDOUT_LENS.len()
+    );
+    for l in HOLDOUT_LENS {
+        for &taps in &HOLDOUT_TAPS {
+            sweep_point("HOLDOUT", ir, taps, l, ws);
+        }
+    }
+    println!("RTCONV|HOLDOUT|end");
 }
 
 /// The other engines against the direct one on the same noise (2,048 taps, 64-sample blocks).
@@ -768,6 +784,7 @@ fn main() {
         }
         if runs == 1 {
             sweep(ir, ws);
+            holdout_sweep(ir, ws);
             errors += agreement(ir, ws, out_ref, out_test);
             errors += pie_comparison(ir, ws, out_ref, out_test);
             subnormal(ws);
