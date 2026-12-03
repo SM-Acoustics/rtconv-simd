@@ -15,28 +15,29 @@ Every number in this repository comes from one of these sets. The raw data of th
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Windows host | AMD Ryzen 3 PRO 2300U, Windows 11 Pro, `x86_64-pc-windows-gnu` | `cargo bench` (`rtconv_bench`, `fft_backends_bench`, `nonuniform_bench`, `fixed_q15_bench`, `denormal_bench`) | tables in this file | `HOST_ONLY` | 1-5 and the Windows numbers of the README |
 | Linux container | shared virtualized x86-64 host, Intel Xeon 2.30 GHz | the same benches for issues #14-#16 | tables in this file | `HOST_ONLY` | 6-9 |
-| Ryzen under WSL2 | Ryzen 3 PRO 2300U, WSL2 Linux 6.18, process pinned (`taskset`), 5 runs, median | `benches/auto_selection_bench.rs`: 27 lengths x callbacks of 32/64/128 samples, per-callback mean/p50/p99/p99.9/max, timer overhead subtracted | `docs/measurements/auto_selection_ryzen2300u_sse2.csv` | `HOST_ONLY` | 10 |
-| Ryzen under WSL2 (exchange) | same | `benches/exchange_bench.rs`, 3 runs of 2,000 blocks | `docs/measurements/filter_exchange_ryzen2300u.csv` | `HOST_ONLY` | 11 |
+| Ryzen under WSL2 (SSE2 / AVX2, post-PR #55/#61) | Ryzen 3 PRO 2300U, WSL2 Linux 6.18, pinned (`taskset -c 3`), median of 5 runs (SSE2) / 3 runs (AVX2 + hold-outs) | `benches/auto_selection_bench.rs`: 27 lengths x callbacks of 32/64/128 samples + disjoint hold-out (48/96/256), timer overhead subtracted | `docs/measurements/auto_selection_ryzen2300u_{sse2_v2,sse2_holdout_v2,avx2,avx2_holdout}.csv` | `HOST_ONLY` | 10 |
+| Moto G53 5G (AArch64 NEON, post-PR #55/#61) | Motorola Moto G53 5G (`penang`, Cortex-A76 BIG `cpu7`, `taskset 80`, governor `schedutil` untouched) | `benches/auto_selection_bench.rs`: 24 lengths x 32/64/128 + disjoint hold-out (48/96/256), median of 3 runs, timer overhead subtracted | `docs/measurements/auto_selection_moto_g53_neon{,_holdout}.csv` | `DEVICE_VERIFIED` (this device and build) | 10.2, 10.5 |
+| Ryzen under WSL2 (exchange) | same Ryzen WSL2 host | `benches/exchange_bench.rs`, 3 runs of 2,000 blocks | `docs/measurements/filter_exchange_ryzen2300u.csv` | `HOST_ONLY` | 11 |
 | ESP32-C6 | one board, `riscv32imac`, 160 MHz, esp-hal + Embassy firmware | CPU cycle counter, worst call includes the first (cold) one; stack high-water by painting; 8 runs | `hardware/esp32c6-embassy/measurements/` | `DEVICE_VERIFIED` (this board and build) | 10, `ESP32C6-DEVICE-RUN-2.md` |
-| ESP32-P4 | **one chip, revision v1.3**, `riscv32imafc`, 360 MHz, Rust `std` on ESP-IDF v6.1 | standard `cycle` CSR, interrupts masked around each timed callback; 2 runs | `hardware/esp32p4-idf/measurements/` | `DEVICE_VERIFIED` (this chip revision and build) | 10.4 |
+| ESP32-P4 | **one chip, revision v1.3**, `riscv32imafc`, 360 MHz, Rust `std` on ESP-IDF v6.1 | standard `cycle` CSR, interrupts masked around each timed callback; sweep + disjoint hold-out (`run4`) | `hardware/esp32p4-idf/measurements/` | `DEVICE_VERIFIED` (this chip revision and build) | 10.4 |
 
-The `auto:` rows of the Ryzen CSV are the engine the selection ran **before** the cost model of #30 replaced it (they are the "before" of that issue); the cost model is checked against the measured candidates by `tests/auto_cost_model.rs`, not against those rows.
+The `auto:` rows of the original `auto_selection_ryzen2300u_sse2.csv` are the engine the selection ran **before** the cost model of #30 replaced it; the post-PR #55/#61 profiles are checked against the measured candidates (fitting + strictly disjoint hold-outs) by `tests/auto_cost_model.rs`.
 
 ## Efficiency at a glance
 
-One 64-sample callback at 48 kHz is 1,333 µs (213,299 cycles at the measured 160 MHz of the ESP32-C6, about 480,000 at 360 MHz on the ESP32-P4). The engine `AutoConvolver` runs for each length when told the 64-sample callback; the Ryzen column is the best measured candidate (the model's choice is within 1.10 of it at 98.7 % of the grid points for the mean objective, section 10.2).
+One 64-sample callback at 48 kHz is 1,333 µs (213,299 cycles at the measured 160 MHz of the ESP32-C6, about 480,000 at 360 MHz on the ESP32-P4). Post-PR #55 (Stockham Radix-4/8) and PR #61 (4-way scalar dot, FMLS CMAC, cache-tiled FDL): the desktop and ARM64 columns show the best measured candidate (model choice within 1.10 of it at 97.4 % SSE2 / 100 % NEON of the fitting grid and 100 % on both hold-outs for `MeanLoad`, section 10.2); ESP32-C6 Q1.31 is unchanged.
 
-| Taps | Ryzen (SSE2) mean (p99) | ESP32-C6 (Q1.31) mean (worst) cycles, % of budget | ESP32-P4 rev v1.3 (`f32`) mean (worst) cycles, % of budget |
-| ---: | :--- | :--- | :--- |
-| 256 | 3.29 µs (4.57) | 165,072 (167,093) = 77 % (78 %) | 58,639 (63,148) = 12 % (13 %) |
-| 1,024 | 3.84 µs (5.26) | 248,882 (258,930) = 117 % (121 %) | 80,212 (90,719) = 17 % (19 %) |
-| 2,048 | 4.52 µs (6.40) | 350,218 (390,957) = 164 % (183 %) | 100,733 (113,593) = 21 % (24 %) |
-| 4,096 | 5.07 µs (9.91) | `hybrid_64`: 487,501 (654,323) = 229 % (307 %) | 123,869 (145,092) = 26 % (30 %) |
-| 8,192 | 7.01 µs (19.18) | not measured | 172,830 (240,120) = 36 % (50 %) |
+| Taps | Ryzen SSE2 (`HOST_ONLY`) mean (p99) | Moto G53 NEON (`DEVICE_VERIFIED`) mean (p99) | ESP32-C6 Q1.31 (`DEVICE_VERIFIED`) mean (worst) cycles, % budget | ESP32-P4 rev v1.3 `f32` (`DEVICE_VERIFIED`) mean (worst) cycles, % budget |
+| ---: | :--- | :--- | :--- | :--- |
+| 256 | 2.08 µs (2.25) | 2.48 µs (2.97) | 165,072 (167,093) = 77 % (78 %) | 50,580 (74,996) = 11 % (16 %) |
+| 1,024 | 2.77 µs (6.02) | 2.84 µs (3.39) | 248,882 (258,930) = 117 % (121 %) | 68,804 (70,731) = 14 % (15 %) |
+| 2,048 | 3.14 µs (4.55) | 3.28 µs (3.80) | 350,218 (390,957) = 164 % (183 %) | 86,296 (89,081) = 18 % (19 %) |
+| 4,096 | 3.54 µs (7.23) | 4.11 µs (4.58) | `hybrid_64`: 487,501 (654,323) = 229 % (307 %) | 106,002 (125,994) = 22 % (26 %) |
+| 8,192 | 4.19 µs (7.70) | 5.76 µs (6.51) | not measured | 150,609 (183,359) = 31 % (38 %) |
 
-Sources: C6 `hardware/esp32c6-embassy/measurements/2026-11-29-run8-auto-hints/report.txt` (`auto` rows; the 4,096-tap row is the `hybrid_64` candidate, `auto` was run to 2,048 taps), P4 `hardware/esp32p4-idf/measurements/2026-11-29-run2-profile/report.txt`, Ryzen `docs/measurements/auto_selection_ryzen2300u_sse2.csv` (callback 64).
+Sources: Ryzen SSE2 `docs/measurements/auto_selection_ryzen2300u_sse2_v2.csv`, Moto G53 NEON `docs/measurements/auto_selection_moto_g53_neon.csv`, C6 `hardware/esp32c6-embassy/measurements/2026-11-29-run8-auto-hints/report.txt` (`auto` rows; 4,096 taps is `hybrid_64`), P4 `hardware/esp32p4-idf/measurements/2026-12-03-run4-recal-sweep/report.txt` (callback 64).
 
-What it says: on the Ryzen every length up to 131,072 taps costs about 1 % of the budget or less; on the ESP32-P4 (hardware FPU) 8,192 taps use half of one core's budget in the worst call; the ESP32-C6 (no FPU, 160 MHz) holds the exact Q1.31 engines inside the budget only up to about 600 taps at this callback length. What it does not say: a worst case. The P4 numbers exclude interrupt and RTOS interference (interrupts are masked), the C6 numbers come from one board, the host tails come from a shared machine, and the P4 numbers do not transfer to a revision 3.0 chip.
+What it says: on both Ryzen and Moto G53 (Cortex-A76), every length up to 8,192 taps costs under 0.5 % of the 48 kHz budget (and up to 65,536–131,072 taps stays around 1 % or less); on the ESP32-P4 rev v1.3 (hardware FPU, post-PR #55/#61), 8,192 taps drop from 36 % / 50 % down to **31 % mean / 38 % worst** of one core's budget; the ESP32-C6 (no FPU, 160 MHz) holds exact Q1.31 inside the budget only up to about 600 taps at this callback length. What it does not say: a worst case. The P4 numbers exclude interrupt and RTOS interference (interrupts are masked), the C6 and Moto G53 numbers come from one device each, the host tails come from a shared VM, and the P4 numbers do not transfer to a revision 3.0 chip.
 
 ## Host Environment of sections 1-5 (Windows)
 
@@ -373,41 +374,51 @@ The operation-count model chose the non-uniform engine from 5,121 taps. Measured
 
 (cycles per 64-sample block, mean, ESP32-C6 at 160 MHz; budget at 48 kHz is 213,299). The hybrid's cost grows with the filter length, the NUPC's does not, so the NUPC wins again above about 4,400 taps (mean) or 5,600 (worst callback) at 64-sample callbacks, and earlier for 32-sample ones.
 
-### 10.2 Accuracy of the new model against its own data
+### 10.2 Accuracy of the recalibrated models (post-PR #55/#61) against fitting and strictly disjoint hold-out grids
 
-| Profile | Rows | Mean error | Largest error | Choice vs measured best |
-| :--- | ---: | ---: | ---: | :--- |
-| ESP32-C6 Q1.31 (cycles) | 99 (direct and hybrid means) | 3.1 % | 17 % | worst callback: 24 of 24 points within 10 %, largest regret 1.046 |
-| x86-64 SSE2 (ns), hybrid means | 336 | 6.2 % (98.8 % of rows within 25 %) | n/a | mean objective: 98.7 % of 78 points within 10 %, largest regret 1.155 |
-| x86-64 SSE2, worst-callback objective (judged on p99) | 78 points | n/a | n/a | median regret 1.000, 87 % of points within 10 % |
+Every recalibrated profile below was fitted exclusively on its fitting grid (`L ∈ {32, 64, 128}`) and evaluated out-of-sample on a strictly disjoint hold-out grid (`L ∈ {48, 96, 256}` on desktop/ARM64, `L ∈ {48, 96}` on ESP32-P4) whose points were never touched during fitting (`tests/auto_cost_model.rs` asserts disjointness explicitly):
 
-The p99 of a single candidate on a shared virtual machine is noisy: in a few rows one hybrid block (for instance `B = 128` at 8,192 taps with 64-sample callbacks) sits two to three times above its neighbours with no structural cause, which is why the worst-callback regret on the host is looser than the mean one. The AVX2 profile reuses the engine-level terms of the SSE2 one (`HOST_ONLY`, not measured separately), the Cortex-M and AArch64 profiles are `ESTIMATE` (nothing was measured on them); the ESP32-P4 profile is `DEVICE_VERIFIED` for one chip revision (section 10.4).
+| Profile | Provenance | Fitting grid (mean `|err|`, `MeanLoad`, `WorstCallback`) | Strictly disjoint hold-out (`MeanLoad`, `WorstCallback`) |
+| :--- | :--- | :--- | :--- |
+| `ESP32_C6_Q31` (cycles, untouched) | `DEVICE_VERIFIED` | 99 rows: 3.1 % (max 17.0 %); worst 24/24 ≤ 10 % (max 1.046) | n/a (unchanged since #30) |
+| `X86_SSE2` (ns, `sse2_v2`) | `HOST_ONLY` | 336 hybrid rows: 4.3 % (100 % ≤ 25 %); mean 97.4 % ≤ 10 % (max 1.186); worst med 1.000, 83.3 % ≤ 10 % | 24 pts: mean **100 %** ≤ 10 % (max 1.078); worst med 1.000, **87.5 %** ≤ 10 % |
+| `X86_AVX2` (ns, dedicated terms) | `HOST_ONLY` | 336 hybrid rows: 4.9 % (99.7 % ≤ 25 %); mean 97.4 % ≤ 10 % (max 1.147); worst med 1.000, 79.5 % ≤ 10 % | 24 pts: mean **95.8 %** ≤ 10 % (max 1.101); worst med 1.000, 70.8 % ≤ 10 % |
+| `AARCH64_NEON` (ns, Moto G53 BIG `cpu7`) | `DEVICE_VERIFIED` | 288 hybrid rows: 6.9 % (96.9 % ≤ 25 %); mean **100 %** ≤ 10 % (max 1.050); worst med 1.000, **94.2 %** ≤ 10 % | 24 pts: mean **100 %** ≤ 10 % (max 1.021); worst med 1.000, **87.5 %** ≤ 10 % |
+| `ESP32_P4_F32` (cycles, rev v1.3, `run4`) | `DEVICE_VERIFIED` | 135 rows: 2.0 % (max 10.3 %); mean **28/28** ≤ 10 % (max 1.009); worst **19/19** ≤ 10 % (max 1.046) | 70 rows (1.9 % mean `|err|`): mean **14/14** ≤ 10 % (max 1.032); worst 8/10 ≤ 10 % (max 1.169) |
+
+The `p99` of a single candidate on a shared WSL2 virtual machine is noisy (single short-tap hybrid blocks can sit 2× above neighbours with no structural cause), which explains why the WSL2 `WorstCallback` fraction (70.8–87.5 %) is looser than on bare silicon (Moto G53 `87.5–94.2 %`, ESP32-P4 `80–100 %`) while median regret stays `1.000` on every profile. `X86_AVX2` now carries its own measured engine-level terms rather than reusing `X86_SSE2`; `AARCH64_NEON` replaces `GENERIC_F32` as the default `aarch64` `f32` profile (`CostModel::for_target_f32` and `SelectionProfile::for_target_f32`); Cortex-M and WASM remain `Estimate`.
 
 ### 10.3 Reproduce
 
 ```text
-cargo bench --bench auto_selection_bench -- --runs 5 > auto_bench.csv     # host (pin the process: taskset -c N)
-cd hardware/esp32c6-embassy && FEATURES=sweep flash-run.sh <dir>          # device (feature `sweep`)
-cargo test --release --test auto_cost_model --test auto_hints             # model vs the recorded rows
+cargo bench --bench auto_selection_bench -- --runs 5 > auto_bench.csv     # host SSE2 (pin: taskset -c N)
+cargo bench --features std --bench auto_selection_bench -- --runs 3       # host AVX2+FMA
+cd hardware/esp32c6-embassy && FEATURES=sweep flash-run.sh <dir>          # ESP32-C6 (feature `sweep`)
+cargo test --release --test auto_cost_model --test auto_hints             # all 5 profiles vs recorded rows
 ```
 
-### 10.4 ESP32-P4 (`f32`, scalar), measured
+### 10.4 ESP32-P4 (`f32`, scalar), measured post-PR #55/#61
 
-**Provenance**: `DEVICE_VERIFIED` for **one chip, revision v1.3 at 359,958 kHz** (Waveshare ESP32-P4-WIFI6-POE-ETH; a revision 3 chip at 400 MHz is another part). Firmware `hardware/esp32p4-idf` (Rust `std` on ESP-IDF v6.1: `esp-hal` supports only revision 3.0 and later), interrupts masked around every timed callback, `hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep` (sweep) and `run2-profile` (the same sweep after the P4 profile was added, with `AutoConvolver` told the callback length).
+**Provenance**: `DEVICE_VERIFIED` for **one chip, revision v1.3 at 359,961 kHz** (Waveshare ESP32-P4-WIFI6-POE-ETH; a revision 3 chip at 400 MHz is another part). Firmware `hardware/esp32p4-idf` (Rust `std` on ESP-IDF v6.1), interrupts masked around every timed callback, `hardware/esp32p4-idf/measurements/2026-12-03-run4-recal-sweep` (post-PR #55 Stockham FFT + PR #61 4-way scalar dot product + cache-tiled FDL CMAC, including the disjoint `HOLDOUT` grid at `L ∈ {48, 96}`).
 
 Cycles per 64-sample block, mean (budget at 48 kHz: 480,000):
 
 | Taps | Direct | Hybrid `B = 32` | `B = 64` | `B = 128` | `B = 256` | NUPC (preset) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 256 | 92.2k | **58.6k** | 64.9k | 84.8k | n/a | 87.6k |
-| 1,024 | 338k | 90.1k | **80.2k** | 91.9k | 130k | 125k |
-| 2,048 | 668k | 133k | **100k** | 102k | 135k | 169k |
-| 4,096 | n/a | 224k | 144k | **123k** | 146k | 152k |
-| 8,192 | n/a | 436k | 245k | 172k | **170k** | 175k |
+| 256 | 84.7k | **50.6k** | 55.5k | 70.9k | n/a | 80.0k |
+| 1,024 | 306.5k | 76.5k | **68.8k** | 78.3k | 112.2k | 122.0k |
+| 2,048 | 603.5k | 112.0k | **86.3k** | 87.2k | 117.3k | 167.0k |
+| 4,096 | n/a | 186.3k | 123.2k | **106.0k** | 127.5k | 137.0k |
+| 8,192 | n/a | 383.3k | 224.2k | 151.5k | **150.6k** | 160.3k |
 
-An 8,192-tap filter costs 35 % of one core's 48 kHz budget with the hybrid, where the direct engine needs 139 % at 2,048 taps. The cost model fits the P4 closely: direct `155.8 + 5.02 * taps` cycles per sample (0.1 % mean error), and the hybrid tail `F(B) + P * c(B)` per block with `F = 14.2k, 29.8k, 63.8k, 136k, 291k` and `c = 705, 1,374, 2,732, 5,577, 11,595` cycles for `B = 32 ... 512` (0.3 % to 2.6 % residual). `tests/auto_cost_model.rs`: 135 rows, mean error 1.0 % (largest 6.6 %); the profile's choice is within 1.015 of the best measured mean at 28 points and within 1.009 of the best measured worst call (from 512 taps) at 19. On the board (run 2), `AutoConvolver` is within 1.016 of the best measured candidate's mean at all 28 rows.
+Post-PR #55/#61 cuts `Direct` at `2,048` taps from `668k` to `603.5k`, `Hybrid(64)` at `2,048` taps from `100.7k` to `86.3k` (`−14.3 %`), and `Hybrid(256)` at `8,192` taps from `170k` to `150.6k` (`31 %` of one core's 48 kHz budget, `38 %` worst call). The recalibrated cost model fits the P4 to `2.0 %` mean error on the 135-row fitting sweep (`0.7 %` max direct error; `28/28` mean regret ≤ 1.009, `19/19` worst regret ≤ 1.046) and `1.9 %` mean error on the 70-row disjoint hold-out (`14/14` mean regret ≤ 1.032, `8/10` worst regret ≤ 1.10, max `1.169`).
 
-Subnormals (issue #24): a multiply-accumulate loop costs 19.0 cycles per MAC on normal operands and 21.0 on subnormal ones (+10 %); the crate's direct engine, which flushes subnormals, costs 91.9k cycles per block of 255 taps on normal input and 94.1k (+2.3 %) on subnormal input. The P4 FPU has no large subnormal penalty, and the engines do not depend on it.
+Subnormals (issue #24): a multiply-accumulate loop costs 19.0 cycles per MAC on normal operands and 21.0 on subnormal ones (+10 %); the crate's direct engine, which flushes subnormals, costs 84.4k cycles per block of 255 taps on normal input and 85.9k (+1.8 %) on subnormal input (run 4). The P4 FPU has no large subnormal penalty, and the engines do not depend on it.
+
+### 10.5 AArch64 NEON (Motorola Moto G53 5G) & x86-64 AVX2+FMA
+
+- **Motorola Moto G53 5G (`DEVICE_VERIFIED`, Snapdragon 480+ SM4350-AC, BIG `cpu7` Cortex-A76, `taskset 80`, governor `schedutil` untouched):** `docs/measurements/auto_selection_moto_g53_neon.csv` (24 filter lengths `16..65,536` × `L ∈ {32, 64, 128}`) + `_holdout.csv` (`L ∈ {48, 96, 256}`). With PR #55 Stockham and PR #61 FMLS CMAC + 2-segment FDL accumulation, `AARCH64_NEON` achieves `100 %` of points within 10 % of the best measured candidate for `MeanLoad` on both fitting (`max 1.050`) and hold-out (`max 1.021`), and `94.2 %` (fit) / `87.5 %` (hold-out) within 10 % for `WorstCallback` (median `1.000`).
+- **AMD Ryzen 3 PRO 2300U AVX2+FMA (`HOST_ONLY`, `--features std`, `taskset -c 3`):** `docs/measurements/auto_selection_ryzen2300u_avx2.csv` + `_holdout.csv`. Dedicated `X86_AVX2` engine-level terms (`direct_call`, `hybrid_call`, per-`B` and per-`P` scales) replace the previous SSE2 reuse, reaching `4.9 %` hybrid mean error (`99.7 % ≤ 25 %`), `97.4 %` fit / `95.8 %` hold-out within 10 % for `MeanLoad`, and median `1.000` for `WorstCallback`.
 
 ## 11. Filter exchange: cost of the exchanged block (#17, `HOST_ONLY`)
 

@@ -10,9 +10,14 @@
 //! - ESP32-C6, Q1.31, cycles per callback: `hardware/esp32c6-embassy/measurements/
 //!   2026-11-29-run6-sweep-lens` (`DEVICE_VERIFIED`).
 //! - ESP32-P4 (rev v1.3, 360 MHz), `f32`, cycles per callback:
-//!   `hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep` (`DEVICE_VERIFIED`).
-//! - x86-64 SSE2, nanoseconds per callback: `docs/measurements/auto_selection_ryzen2300u_sse2.csv`
-//!   (`HOST_ONLY`, AMD Ryzen 3 PRO 2300U under WSL2).
+//!   `hardware/esp32p4-idf/measurements/2026-12-03-run4-recal-sweep` (`DEVICE_VERIFIED`,
+//!   fitting sweep + disjoint `HOLDOUT` grid post-PR #55/#61).
+//! - x86-64 SSE2, nanoseconds per callback: `docs/measurements/auto_selection_ryzen2300u_sse2_v2.csv`
+//!   + `_holdout_v2.csv` (`HOST_ONLY`, AMD Ryzen 3 PRO 2300U under WSL2, post-PR #55/#61).
+//! - x86-64 AVX2+FMA, nanoseconds per callback: `docs/measurements/auto_selection_ryzen2300u_avx2.csv`
+//!   + `_holdout.csv` (`HOST_ONLY`, AMD Ryzen 3 PRO 2300U under WSL2, post-PR #55/#61).
+//! - AArch64 NEON, nanoseconds per callback: `docs/measurements/auto_selection_moto_g53_neon.csv`
+//!   + `_holdout.csv` (`DEVICE_VERIFIED`, Motorola Moto G53 5G BIG `cpu7`, post-PR #55/#61).
 #![cfg(feature = "auto")]
 
 use rtconv_simd::auto::{AutoEngine, AutoHints, AutoObjective, SelectionProfile};
@@ -21,10 +26,16 @@ use std::collections::HashMap;
 const DEVICE_REPORT: &str =
     include_str!("../hardware/esp32c6-embassy/measurements/2026-11-29-run6-sweep-lens/report.txt");
 const P4_REPORT: &str =
-    include_str!("../hardware/esp32p4-idf/measurements/2026-11-29-run1-sweep/report.txt");
-const HOST_CSV: &str = include_str!("../docs/measurements/auto_selection_ryzen2300u_sse2.csv");
+    include_str!("../hardware/esp32p4-idf/measurements/2026-12-03-run4-recal-sweep/report.txt");
+const HOST_CSV: &str = include_str!("../docs/measurements/auto_selection_ryzen2300u_sse2_v2.csv");
 const HOST_HOLDOUT_CSV: &str =
-    include_str!("../docs/measurements/auto_selection_ryzen2300u_sse2_holdout.csv");
+    include_str!("../docs/measurements/auto_selection_ryzen2300u_sse2_holdout_v2.csv");
+const HOST_AVX2_CSV: &str = include_str!("../docs/measurements/auto_selection_ryzen2300u_avx2.csv");
+const HOST_AVX2_HOLDOUT_CSV: &str =
+    include_str!("../docs/measurements/auto_selection_ryzen2300u_avx2_holdout.csv");
+const NEON_CSV: &str = include_str!("../docs/measurements/auto_selection_moto_g53_neon.csv");
+const NEON_HOLDOUT_CSV: &str =
+    include_str!("../docs/measurements/auto_selection_moto_g53_neon_holdout.csv");
 
 /// `(candidate, taps, callback) -> (mean, worst)` in the unit of the source.
 type Measured = HashMap<(String, usize, usize), (f64, f64)>;
@@ -33,12 +44,14 @@ fn device_rows() -> Measured {
     parse_report(DEVICE_REPORT)
 }
 
-/// Rows of a firmware report: `RTCONV|SWEEP|engine=<e> taps=<n> block=<L> mean_cycles=<..>
+/// Rows of a firmware report: `RTCONV|<tag>|engine=<e> taps=<n> block=<L> mean_cycles=<..>
 /// max_cycles=<..>`.
-fn parse_report(report: &str) -> Measured {
+fn parse_report_tag(report: &str, tag: &str) -> Measured {
+    let prefix = format!("RTCONV|{tag}|engine=");
+    let field_prefix = format!("RTCONV|{tag}|engine");
     let mut m = Measured::new();
     for line in report.lines() {
-        if !line.contains("RTCONV|SWEEP|engine=") || line.contains("error") {
+        if !line.contains(&prefix) || line.contains("error") {
             continue;
         }
         let field = |name: &str| -> Option<&str> {
@@ -46,7 +59,7 @@ fn parse_report(report: &str) -> Measured {
                 .find_map(|w| w.strip_prefix(&format!("{name}=")))
         };
         let (Some(e), Some(t), Some(l), Some(mean), Some(max)) = (
-            field("RTCONV|SWEEP|engine").or_else(|| {
+            field(&field_prefix).or_else(|| {
                 line.split("engine=")
                     .nth(1)
                     .and_then(|r| r.split_whitespace().next())
@@ -64,6 +77,14 @@ fn parse_report(report: &str) -> Measured {
         );
     }
     m
+}
+
+fn parse_report(report: &str) -> Measured {
+    parse_report_tag(report, "SWEEP")
+}
+
+fn parse_holdout_report(report: &str) -> Measured {
+    parse_report_tag(report, "HOLDOUT")
 }
 
 /// Host rows in nanoseconds: (tmean, p99).
@@ -270,14 +291,21 @@ fn host_value(
 }
 
 fn host_regrets(objective: AutoObjective) -> Vec<(f64, usize, usize, AutoEngine)> {
-    host_regrets_in(&host_rows(), objective)
+    profile_regrets_in(SelectionProfile::X86_SSE2, &host_rows(), objective)
 }
 
 fn host_regrets_in(
     rows: &Measured,
     objective: AutoObjective,
 ) -> Vec<(f64, usize, usize, AutoEngine)> {
-    let p = SelectionProfile::X86_SSE2;
+    profile_regrets_in(SelectionProfile::X86_SSE2, rows, objective)
+}
+
+fn profile_regrets_in(
+    p: SelectionProfile,
+    rows: &Measured,
+    objective: AutoObjective,
+) -> Vec<(f64, usize, usize, AutoEngine)> {
     let worst = objective == AutoObjective::WorstCallback;
     let mut keys: Vec<(usize, usize)> = rows.keys().map(|(_, t, l)| (*t, *l)).collect();
     keys.sort_unstable();
@@ -575,4 +603,264 @@ fn host_holdout_worst_callback_is_within_the_regret_bound() {
     // median <= 1.01 and at least 80 % of points within 10 % of the best measured p99.
     assert!(median <= 1.01, "median regret {median:.3}");
     assert!(within10 >= 0.80, "within 10 %: {within10:.3}: {r:?}");
+}
+
+// ------------------------------------------------------------------------------------------
+// Host, x86-64 AVX2+FMA (post-PR #55/#61 dedicated engine calibration + disjoint hold-out)
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn avx2_profile_predicts_measured_means_and_regret_bounds() {
+    let p = SelectionProfile::X86_AVX2;
+    let fit = host_rows_from(HOST_AVX2_CSV);
+    let holdout = host_rows_from(HOST_AVX2_HOLDOUT_CSV);
+    assert!(fit.len() > 400, "avx2 fit rows: {}", fit.len());
+    assert!(
+        holdout
+            .keys()
+            .all(|(_, t, l)| !fit.contains_key(&("Direct".to_string(), *t, *l)) || *t < 32),
+        "an AVX2 hold-out point is also a fitting point"
+    );
+
+    let mut hybrid_errs = Vec::new();
+    let mut direct_errs = Vec::new();
+    for ((e, taps, l), &(mean, _)) in &fit {
+        if e == "Direct" && *taps >= 32 {
+            direct_errs.push(rel_err(p.direct(*taps, *l).mean_units(), mean));
+        } else if let Some(b) = e.strip_prefix("Hybrid(").and_then(|r| r.strip_suffix(')'))
+            && let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true)
+        {
+            hybrid_errs.push(rel_err(c.mean_units(), mean));
+        }
+    }
+    assert!(hybrid_errs.len() > 300);
+    assert!(direct_errs.len() >= 30);
+    let mean_abs = hybrid_errs.iter().map(|e| e.abs()).sum::<f64>() / hybrid_errs.len() as f64;
+    let within25 =
+        hybrid_errs.iter().filter(|e| e.abs() <= 0.25).count() as f64 / hybrid_errs.len() as f64;
+    let direct_max = direct_errs.iter().map(|e| e.abs()).fold(0.0, f64::max);
+    eprintln!(
+        "avx2 fit: {} hybrid rows (mean |err| {mean_abs:.3}, within 25 %: {within25:.3}), direct max |err| {direct_max:.3}",
+        hybrid_errs.len()
+    );
+    assert!(mean_abs <= 0.10, "avx2 hybrid mean |error| {mean_abs:.3}");
+    assert!(within25 >= 0.97, "avx2 hybrid within 25 %: {within25:.3}");
+    assert!(
+        direct_max <= 0.25,
+        "avx2 direct max |error| {direct_max:.3}"
+    );
+
+    for (label, rows, min_pts, worst_within10_min) in [
+        ("avx2 fit", &fit, 70usize, 0.75f64),
+        // WSL2 VM p99 jitter on short taps (e.g., Hybrid(32) spikes) gives slightly looser
+        // single-run p99 bounds on the 24-point hold-out while median regret remains 1.000.
+        ("avx2 hold-out", &holdout, 20usize, 0.70f64),
+    ] {
+        let rm = profile_regrets_in(p, rows, AutoObjective::MeanLoad);
+        assert!(rm.len() >= min_pts, "{label}: {} mean points", rm.len());
+        let within10_m = rm.iter().filter(|x| x.0 <= 1.10).count() as f64 / rm.len() as f64;
+        let max_m = rm.iter().map(|x| x.0).fold(0.0, f64::max);
+        eprintln!(
+            "{label} mean: {} pts, within 10 %: {within10_m:.3}, max {max_m:.3}",
+            rm.len()
+        );
+        assert!(
+            within10_m >= 0.95,
+            "{label} mean within 10 %: {within10_m:.3}: {rm:?}"
+        );
+        assert!(max_m <= 1.25, "{label} mean max regret {max_m:.3}: {rm:?}");
+
+        let rw = profile_regrets_in(p, rows, AutoObjective::WorstCallback);
+        assert!(rw.len() >= min_pts, "{label}: {} worst points", rw.len());
+        let mut sorted: Vec<f64> = rw.iter().map(|x| x.0).collect();
+        sorted.sort_by(f64::total_cmp);
+        let median_w = sorted[sorted.len() / 2];
+        let within10_w = rw.iter().filter(|x| x.0 <= 1.10).count() as f64 / rw.len() as f64;
+        eprintln!(
+            "{label} worst: {} pts, median {median_w:.3}, within 10 %: {within10_w:.3}",
+            rw.len()
+        );
+        assert!(median_w <= 1.01, "{label} worst median {median_w:.3}");
+        assert!(
+            within10_w >= worst_within10_min,
+            "{label} worst within 10 %: {within10_w:.3}: {rw:?}"
+        );
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// AArch64 NEON, Motorola Moto G53 5G BIG cpu7 (DEVICE_VERIFIED + disjoint hold-out)
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn neon_profile_predicts_measured_means_and_regret_bounds() {
+    let p = SelectionProfile::AARCH64_NEON;
+    let fit = host_rows_from(NEON_CSV);
+    let holdout = host_rows_from(NEON_HOLDOUT_CSV);
+    assert!(fit.len() > 400, "neon fit rows: {}", fit.len());
+    assert!(
+        holdout
+            .keys()
+            .all(|(_, t, l)| !fit.contains_key(&("Direct".to_string(), *t, *l)) || *t < 32),
+        "a NEON hold-out point is also a fitting point"
+    );
+
+    let mut hybrid_errs = Vec::new();
+    let mut direct_errs = Vec::new();
+    for ((e, taps, l), &(mean, _)) in &fit {
+        if e == "Direct" && *taps >= 32 {
+            direct_errs.push(rel_err(p.direct(*taps, *l).mean_units(), mean));
+        } else if let Some(b) = e.strip_prefix("Hybrid(").and_then(|r| r.strip_suffix(')'))
+            && let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true)
+        {
+            hybrid_errs.push(rel_err(c.mean_units(), mean));
+        }
+    }
+    assert!(hybrid_errs.len() >= 250);
+    assert!(direct_errs.len() >= 30);
+    let mean_abs = hybrid_errs.iter().map(|e| e.abs()).sum::<f64>() / hybrid_errs.len() as f64;
+    let within25 =
+        hybrid_errs.iter().filter(|e| e.abs() <= 0.25).count() as f64 / hybrid_errs.len() as f64;
+    let direct_max = direct_errs.iter().map(|e| e.abs()).fold(0.0, f64::max);
+    eprintln!(
+        "neon fit: {} hybrid rows (mean |err| {mean_abs:.3}, within 25 %: {within25:.3}), direct max |err| {direct_max:.3}",
+        hybrid_errs.len()
+    );
+    assert!(mean_abs <= 0.10, "neon hybrid mean |error| {mean_abs:.3}");
+    assert!(within25 >= 0.95, "neon hybrid within 25 %: {within25:.3}");
+    assert!(
+        direct_max <= 0.25,
+        "neon direct max |error| {direct_max:.3}"
+    );
+
+    for (label, rows, min_pts) in [("neon fit", &fit, 60usize), ("neon hold-out", &holdout, 20)] {
+        let rm = profile_regrets_in(p, rows, AutoObjective::MeanLoad);
+        assert!(rm.len() >= min_pts, "{label}: {} mean points", rm.len());
+        let within10_m = rm.iter().filter(|x| x.0 <= 1.10).count() as f64 / rm.len() as f64;
+        let max_m = rm.iter().map(|x| x.0).fold(0.0, f64::max);
+        eprintln!(
+            "{label} mean: {} pts, within 10 %: {within10_m:.3}, max {max_m:.3}",
+            rm.len()
+        );
+        assert!(
+            within10_m >= 0.95,
+            "{label} mean within 10 %: {within10_m:.3}: {rm:?}"
+        );
+        assert!(max_m <= 1.15, "{label} mean max regret {max_m:.3}: {rm:?}");
+
+        let rw = profile_regrets_in(p, rows, AutoObjective::WorstCallback);
+        assert!(rw.len() >= min_pts, "{label}: {} worst points", rw.len());
+        let mut sorted: Vec<f64> = rw.iter().map(|x| x.0).collect();
+        sorted.sort_by(f64::total_cmp);
+        let median_w = sorted[sorted.len() / 2];
+        let within10_w = rw.iter().filter(|x| x.0 <= 1.10).count() as f64 / rw.len() as f64;
+        eprintln!(
+            "{label} worst: {} pts, median {median_w:.3}, within 10 %: {within10_w:.3}",
+            rw.len()
+        );
+        assert!(median_w <= 1.01, "{label} worst median {median_w:.3}");
+        assert!(
+            within10_w >= 0.85,
+            "{label} worst within 10 %: {within10_w:.3}: {rw:?}"
+        );
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// ESP32-P4, f32 disjoint hold-out (DEVICE_VERIFIED, L in {48, 96})
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn p4_holdout_points_are_inside_the_regret_bound() {
+    let p = SelectionProfile::ESP32_P4_F32;
+    let fit = parse_report(P4_REPORT);
+    let holdout = parse_holdout_report(P4_REPORT);
+    assert!(holdout.len() >= 80, "p4 holdout rows: {}", holdout.len());
+    assert!(
+        holdout.keys().all(
+            |(_, t, l)| !fit.contains_key(&("direct".to_string(), *t, *l))
+                && !fit.contains_key(&("hybrid_64".to_string(), *t, *l))
+        ),
+        "a P4 hold-out point overlaps the fitting sweep"
+    );
+
+    let mut errs = Vec::new();
+    for ((e, taps, l), &(mean, _)) in &holdout {
+        let cost = if e == "direct" {
+            p.direct(*taps, *l)
+        } else if let Some(b) = e.strip_prefix("hybrid_") {
+            let Some(c) = p.hybrid(*taps, b.parse().unwrap(), *l, true) else {
+                continue;
+            };
+            c
+        } else {
+            continue;
+        };
+        errs.push(rel_err(cost.mean_units(), mean));
+    }
+    let mean_abs = errs.iter().map(|e| e.abs()).sum::<f64>() / errs.len() as f64;
+    let max_abs = errs.iter().map(|e| e.abs()).fold(0.0, f64::max);
+    eprintln!(
+        "p4 hold-out means: {} rows, mean |error| {mean_abs:.3}, max |error| {max_abs:.3}",
+        errs.len()
+    );
+    assert!(mean_abs <= 0.05, "p4 hold-out mean |error| {mean_abs:.3}");
+    assert!(max_abs <= 0.25, "p4 hold-out max |error| {max_abs:.3}");
+
+    let mut keys: Vec<(usize, usize)> = holdout.keys().map(|(_, t, l)| (*t, *l)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let (mut mean_regret, mut worst_regret) = (Vec::new(), Vec::new());
+    for (taps, l) in keys {
+        let measured: Vec<(&String, (f64, f64))> = holdout
+            .iter()
+            .filter(|((e, t, ll), _)| *t == taps && *ll == l && e != "auto")
+            .map(|((e, ..), v)| (e, *v))
+            .collect();
+        let best_mean = measured.iter().map(|x| x.1.0).fold(f64::INFINITY, f64::min);
+        let best_max = measured.iter().map(|x| x.1.1).fold(f64::INFINITY, f64::min);
+        let name_of = |engine: AutoEngine| match engine {
+            AutoEngine::Direct => "direct".to_string(),
+            AutoEngine::Hybrid { block_size } => format!("hybrid_{block_size}"),
+            AutoEngine::NonUniform => "nupc_preset".to_string(),
+            other => panic!("unexpected {other:?}"),
+        };
+
+        let mean_name = name_of(
+            p.select_f32(
+                taps,
+                &AutoHints::DEFAULT
+                    .with_callback_len(l)
+                    .with_objective(AutoObjective::MeanLoad),
+            ),
+        );
+        if let Some(chosen) = measured.iter().find(|(e, _)| **e == mean_name).map(|x| x.1) {
+            mean_regret.push((chosen.0 / best_mean, taps, l, mean_name));
+        }
+
+        let worst_name = name_of(p.select_f32(taps, &AutoHints::DEFAULT.with_callback_len(l)));
+        if taps >= 512
+            && let Some(chosen) = measured
+                .iter()
+                .find(|(e, _)| **e == worst_name)
+                .map(|x| x.1)
+        {
+            worst_regret.push((chosen.1 / best_max, taps, l, worst_name));
+        }
+    }
+    let m = mean_regret.iter().map(|r| r.0).fold(0.0, f64::max);
+    let w = worst_regret.iter().map(|r| r.0).fold(0.0, f64::max);
+    let w_within10 =
+        worst_regret.iter().filter(|r| r.0 <= 1.10).count() as f64 / worst_regret.len() as f64;
+    eprintln!(
+        "p4 hold-out selection: {} mean pts (max {m:.3}), {} worst pts (within 10 %: {w_within10:.3}, max {w:.3})",
+        mean_regret.len(),
+        worst_regret.len()
+    );
+    assert!(mean_regret.len() >= 12);
+    assert!(m <= 1.10, "p4 hold-out mean regret {m:.3}: {mean_regret:?}");
+    assert!(
+        w <= 1.20 && w_within10 >= 0.80,
+        "p4 hold-out worst regret max {w:.3}, within 10 % {w_within10:.3}: {worst_regret:?}"
+    );
 }

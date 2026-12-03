@@ -228,6 +228,7 @@ fn the_non_uniform_engine_is_never_selected_below_its_gate() {
     let f32_profiles = [
         SelectionProfile::X86_SSE2,
         SelectionProfile::X86_AVX2,
+        SelectionProfile::AARCH64_NEON,
         SelectionProfile::GENERIC_F32,
         SelectionProfile::ESP32_P4_F32,
     ];
