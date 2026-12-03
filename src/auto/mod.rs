@@ -1153,17 +1153,19 @@ impl<'a> AutoConvolver<'a> {
     /// (NaN → `0`, clips counted in [`Self::saturation_count`]), output `RNE(q / 2^31)` to `f32`.
     pub fn process_f32(&mut self, input: &[f32], output: &mut [f32]) -> Result<(), ConvError> {
         Self::check_len(input.len(), output.len())?;
-        #[cfg(not(rtconv_no_fpu))]
-        match &mut self.engine {
-            Engine::Direct(c) => return c.process_block(input, output),
-            Engine::Hybrid(c) => return c.process_block(input, output),
-            Engine::NonUniform(c) => return c.process_block(input, output),
-            #[cfg(rtconv_q31)]
-            _ => {}
-        }
-        #[cfg(rtconv_q31)]
+        #[cfg(rtconv_no_fpu)]
         {
             self.process_f32_on_q31(input, output)
+        }
+        #[cfg(not(rtconv_no_fpu))]
+        {
+            match &mut self.engine {
+                Engine::Direct(c) => c.process_block(input, output),
+                Engine::Hybrid(c) => c.process_block(input, output),
+                Engine::NonUniform(c) => c.process_block(input, output),
+                #[cfg(rtconv_q31)]
+                _ => self.process_f32_on_q31(input, output),
+            }
         }
     }
 
