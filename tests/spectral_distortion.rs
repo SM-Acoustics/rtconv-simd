@@ -211,7 +211,7 @@ fn f32_uniform_engine_spectrum() {
     }
 }
 
-#[cfg(feature = "fixed-q15")]
+#[cfg(feature = "fixed-fft")]
 #[test]
 fn q15_uniform_engine_spectrum() {
     use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
