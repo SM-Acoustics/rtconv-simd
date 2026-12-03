@@ -243,17 +243,17 @@ Two opt-in pairs of native backend crates live in the workspace so the `rtconv-s
 
 ### Efficiency at a glance
 
-One 64-sample callback at 48 kHz (a budget of 1.333 ms), the engine `AutoConvolver` runs for each length (told the callback length), on the three platforms measured for this crate. **Note:** the `AutoConvolver` rows below reflect the pre-PR #55/#61 calibration snapshot (to be recalibrated against the faster Stockham FFT and PR #61 kernels in a follow-up PR). Full tables, raw data, commands and limits: [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md) sections 10 and 11.
+One 64-sample callback at 48 kHz (a budget of 1.333 ms), post-PR #55/#61 recalibration, on the four platforms measured for this crate. Full tables (including AVX2+FMA and disjoint hold-out validation), raw data, commands and limits: [`docs/BENCHMARKS.md`](./docs/BENCHMARKS.md) sections 10 and 11.
 
-| Taps | Ryzen 3 PRO 2300U (`HOST_ONLY`, SSE2, WSL2, pinned): best measured candidate, mean (p99) | ESP32-C6, Q1.31, 160 MHz (`DEVICE_VERIFIED`, one board): mean (worst) cycles, share of the 213k-cycle budget | ESP32-P4 **rev v1.3**, `f32`, 360 MHz (`DEVICE_VERIFIED`, one chip): mean (worst) cycles, share of the 480k-cycle budget |
-| ---: | :--- | :--- | :--- |
-| 256 | 3.3 µs (4.6) = 0.25 % | 165k (167k) = 77 % (78 %) | 58.6k (63.1k) = 12 % (13 %) |
-| 1,024 | 3.8 µs (5.3) = 0.29 % | 249k (259k) = 117 % (121 %): **over budget** | 80.2k (90.7k) = 17 % (19 %) |
-| 2,048 | 4.5 µs (6.4) = 0.34 % | 350k (391k) = 164 % (183 %): **over budget** | 100.7k (113.6k) = 21 % (24 %) |
-| 4,096 | 5.1 µs (9.9) = 0.38 % | 488k (654k) = 229 %: **over budget** (the `hybrid_64` candidate; `auto` was run on the board up to 2,048 taps) | 123.9k (145.1k) = 26 % (30 %) |
-| 8,192 | 7.0 µs (19.2) = 0.53 % | not measured | 172.8k (240.1k) = 36 % (50 %) |
+| Taps | Ryzen 3 PRO 2300U (`HOST_ONLY`, SSE2, WSL2, pinned): best candidate, mean (p99) | Moto G53 5G (`DEVICE_VERIFIED`, AArch64 NEON, BIG `cpu7`): best candidate, mean (p99) | ESP32-C6, Q1.31, 160 MHz (`DEVICE_VERIFIED`, one board): mean (worst) cycles, share of 213k budget | ESP32-P4 **rev v1.3**, `f32`, 360 MHz (`DEVICE_VERIFIED`, one chip): mean (worst) cycles, share of 480k budget |
+| ---: | :--- | :--- | :--- | :--- |
+| 256 | 2.08 µs (2.25) = 0.16 % | 2.48 µs (2.97) = 0.19 % | 165k (167k) = 77 % (78 %) | 50.6k (75.0k) = 11 % (16 %) |
+| 1,024 | 2.77 µs (6.02) = 0.21 % | 2.84 µs (3.39) = 0.21 % | 249k (259k) = 117 % (121 %): **over budget** | 68.8k (70.7k) = 14 % (15 %) |
+| 2,048 | 3.14 µs (4.55) = 0.24 % | 3.28 µs (3.80) = 0.25 % | 350k (391k) = 164 % (183 %): **over budget** | 86.3k (89.1k) = 18 % (19 %) |
+| 4,096 | 3.54 µs (7.23) = 0.27 % | 4.11 µs (4.58) = 0.31 % | 488k (654k) = 229 %: **over budget** (`hybrid_64`; `auto` run up to 2,048) | 106.0k (126.0k) = 22 % (26 %) |
+| 8,192 | 4.19 µs (7.70) = 0.31 % | 5.76 µs (6.51) = 0.43 % | not measured | 150.6k (183.4k) = 31 % (38 %) |
 
-How to read it. The ESP32-C6 has no FPU and 160 MHz: with 64-sample callbacks its exact Q1.31 engines hold the 48 kHz budget up to about 600 taps and miss it from 1,024 (a callback of 128 samples or a lower sample rate moves the limit). The ESP32-P4 figures are for chip revision v1.3 with interrupts masked around each timed callback, so they exclude interrupt, RTOS-tick and second-core interference; a revision 3.0 chip (400 MHz) is another part and was not measured. The host `p99` comes from a shared virtual machine and can move by 2×. None of this is a WCET proof.
+How to read it. The ESP32-C6 has no FPU and 160 MHz: with 64-sample callbacks its exact Q1.31 engines hold the 48 kHz budget up to about 600 taps and miss it from 1,024 (a callback of 128 samples or a lower sample rate moves the limit). The ESP32-P4 figures are for chip revision v1.3 with interrupts masked around each timed callback (`run4`, post-PR #55/#61), so they exclude interrupt, RTOS-tick and second-core interference; a revision 3.0 chip (400 MHz) is another part and was not measured. The Moto G53 figures are for one Cortex-A76 BIG core (`cpu7`, `schedutil` untouched, `SelectionProfile::AARCH64_NEON`). The host `p99` comes from a shared virtual machine and can move by 2×. None of this is a WCET proof.
 
 **Post-PR #55 / #57 / #60 / #61 kernel highlights:**
 
