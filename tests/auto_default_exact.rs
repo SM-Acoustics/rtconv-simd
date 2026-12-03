@@ -4,7 +4,7 @@
 //! Without the `approx-q31-direct` feature nothing changes: a Type I filter that the cost model
 //! sends to the direct engine (up to about 230 taps on the ESP32-C6 profile) still runs the exact
 //! engine, bit for bit; past that length the hybrid takes over (`tests/auto_convolver.rs`).
-#![cfg(all(rtconv_q31, not(feature = "approx-q31-direct")))]
+#![cfg(all(feature = "auto", rtconv_q31, not(feature = "approx-q31-direct")))]
 
 use rtconv_simd::auto::{AutoConvolver, AutoEngine, engine_len_q31};
 use rtconv_simd::{FixedQ31DirectConfig, FixedQ31DirectConvolver};

@@ -87,6 +87,20 @@ fn former_fixed_fft_and_partitioned_names_still_resolve() {
     assert_eq!(MAX_FIXED_FFT, rtconv_simd::dsp::fixed::MAX_FIXED_FFT);
 }
 
+#[cfg(rtconv_fft_q31)]
+#[test]
+fn fixed_fft_q31_resolves_via_canonical_and_legacy_paths() {
+    use rtconv_simd::dsp::fixed::fft_q31::MAX_FFT_Q31_SIZE;
+    assert_eq!(
+        MAX_FFT_Q31_SIZE,
+        rtconv_simd::fixed::fft_q31::MAX_FFT_Q31_SIZE
+    );
+    assert_eq!(
+        rtconv_simd::dsp::fixed::fft_q31_rom_bytes(),
+        rtconv_simd::fixed::fft_q31_rom_bytes()
+    );
+}
+
 #[cfg(rtconv_q31)]
 #[test]
 fn former_q31_paths_and_names_still_resolve() {

@@ -116,13 +116,7 @@ pub(crate) fn round_sat_q31_sym(acc: i64, s: u32) -> (i32, bool) {
 /// Saturates a rounded value symmetrically to `±(2^31 − 1)`, reporting whether it clipped.
 #[inline(always)]
 pub(crate) fn sat_q31_sym(r: i64) -> (i32, bool) {
-    if r > i32::MAX as i64 {
-        (i32::MAX, true)
-    } else if r < -(i32::MAX as i64) {
-        (-i32::MAX, true)
-    } else {
-        (r as i32, false)
-    }
+    crate::dsp::fixed::fft_q31::sat_q31_sym(r)
 }
 
 /// Product pre-shift so that `Σ|x·h| >> g` fits `i64` for any Q1.31 input (taps supplied by

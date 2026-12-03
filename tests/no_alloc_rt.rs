@@ -438,9 +438,7 @@ fn verify_fixed_q15_nonuniform() {
 
 #[cfg(feature = "auto")]
 fn verify_auto() {
-    use rtconv_simd::auto::{
-        AutoConvolver, AutoStereoConvolver, NativeElem, workspace_len, workspace_len_q15,
-    };
+    use rtconv_simd::auto::{AutoStereoConvolver, NativeElem, workspace_len};
 
     // 2,000-tap stereo IEEE-float WAV (rePhase "32 bits IEEE stereo" layout), built before arming.
     let taps = 2000usize;
@@ -473,46 +471,111 @@ fn verify_auto() {
     wav.extend_from_slice(&data);
 
     // Native domain of the build: f32-domain stereo pair with an FPU, Q1.31 without one (and
-    // under `native-q31`), Q1.15 in the compact `native-q15` profile (FPU-less builds have no
-    // f32 auto engines).
+    // under `native-q31`).
     let mut wss = vec![NativeElem::default(); 2 * workspace_len(taps)];
-    let mut wsq = vec![0i16; workspace_len_q15(taps)];
     let in_f = [0.25f32; 37];
     let mut out_f = [0.0f32; 37];
     let mut out_r = [0.0f32; 37];
-    let in_q = [8192i16; 37];
-    let mut out_q = [0i16; 37];
     let mut inter = [4096i16; 64];
 
     let mut stereo = None;
-    assert_zero_alloc("auto::stereo_f32::from_bytes", || {
+    assert_zero_alloc("auto::stereo::from_bytes", || {
         stereo = Some(AutoStereoConvolver::from_bytes(&wav, &mut wss).unwrap());
     });
     let stereo = stereo.as_mut().unwrap();
-    assert_zero_alloc("auto::stereo_f32::process", || {
+    assert_zero_alloc("auto::stereo::process", || {
         for _ in 0..64 {
             stereo
                 .process_f32(&in_f, &in_f, &mut out_f, &mut out_r)
                 .unwrap();
             stereo.process_interleaved_i16(&mut inter).unwrap();
         }
+        black_box(stereo.left().info());
+        black_box(stereo.left().saturation_count());
     });
-    assert_zero_alloc("auto::stereo_f32::reset", || stereo.reset());
+    assert_zero_alloc("auto::stereo::reset", || stereo.reset());
+}
 
-    let mut q = None;
-    assert_zero_alloc("auto::q15::from_bytes", || {
-        q = Some(AutoConvolver::from_bytes(&wav, 1, &mut wsq).unwrap());
-    });
-    let q = q.as_mut().unwrap();
-    assert_zero_alloc("auto::q15::process", || {
-        for _ in 0..64 {
-            q.process_i16(&in_q, &mut out_q).unwrap();
-            q.process_f32(&in_f, &mut out_f).unwrap();
-        }
-        black_box(q.info());
-        black_box(q.saturation_count());
-    });
-    assert_zero_alloc("auto::q15::reset", || q.reset());
+#[cfg(rtconv_fft_q31)]
+fn verify_fixed_fft_q31() {
+    use rtconv_simd::FftSize;
+    use rtconv_simd::dsp::fixed::fft_q31::{
+        FixedQ31StagedFftState, fft_q31_staged_steps, irfft_q31_bfp_step_with_scratch,
+        irfft_q31_bfp_with_scratch, irfft_q31_scratch_len_i32, rfft_q31_bfp_step_with_scratch,
+        rfft_q31_bfp_with_scratch, rfft_q31_scratch_len_i32,
+    };
+
+    for &size in &[
+        FftSize::N64,
+        FftSize::N256,
+        FftSize::N512,
+        FftSize::N1024,
+        FftSize::N2048,
+    ] {
+        let n = size.len();
+        let bins = size.spectrum_bins();
+        let x = vec![1i32 << 28; n];
+        let mut re = vec![0i32; bins];
+        let mut im = vec![0i32; bins];
+        let mut out = vec![0i32; n];
+        let mut sc_fwd = vec![0i32; rfft_q31_scratch_len_i32(size)];
+        let mut sc_inv = vec![0i32; irfft_q31_scratch_len_i32(size)];
+
+        assert_zero_alloc("fixed_fft_q31::rfft_irfft", || {
+            let exp = rfft_q31_bfp_with_scratch(size, &x, &mut re, &mut im, &mut sc_fwd).unwrap();
+            let sats =
+                irfft_q31_bfp_with_scratch(size, &re, &im, exp, &mut out, &mut sc_inv).unwrap();
+            black_box((sats, &out));
+        });
+
+        assert_zero_alloc("fixed_fft_q31::staged_steps", || {
+            let steps = fft_q31_staged_steps(size);
+            let mut fstate = FixedQ31StagedFftState::new();
+            let mut exp = 0i32;
+            for step in 0..steps {
+                let t_in: &[i32] = if step == 0 { &x } else { &[] };
+                let (r_out, i_out): (&mut [i32], &mut [i32]) = if step + 1 == steps {
+                    (&mut re, &mut im)
+                } else {
+                    (&mut [], &mut [])
+                };
+                if let Some(e) = rfft_q31_bfp_step_with_scratch(
+                    size,
+                    step,
+                    t_in,
+                    r_out,
+                    i_out,
+                    &mut sc_fwd,
+                    &mut fstate,
+                )
+                .unwrap()
+                {
+                    exp = e;
+                }
+            }
+            let mut istate = FixedQ31StagedFftState::new();
+            let mut sats = 0u64;
+            for step in 0..steps {
+                let (sr, si): (&[i32], &[i32]) = if step == 0 { (&re, &im) } else { (&[], &[]) };
+                let t_out: &mut [i32] = if step + 1 == steps { &mut out } else { &mut [] };
+                if let Some(s) = irfft_q31_bfp_step_with_scratch(
+                    size,
+                    step,
+                    sr,
+                    si,
+                    exp,
+                    t_out,
+                    &mut sc_inv,
+                    &mut istate,
+                )
+                .unwrap()
+                {
+                    sats = s;
+                }
+            }
+            black_box((sats, &out));
+        });
+    }
 }
 
 #[cfg(rtconv_q31)]
@@ -1007,26 +1070,6 @@ fn verify_nupc_optimizer(backend: SimdBackend) {
         });
         assert_zero_alloc("auto::nonuniform_96k::reset", || aconv.reset());
     }
-
-    // Compact Q1.15 profile: `prepare_f32` quantizes from the IEEE bits (integer-only) and runs
-    // the integer Viterbi planner in the caller's i16 workspace -> FixedNonUniform, zero-alloc.
-    #[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
-    {
-        use rtconv_simd::auto::{AutoConvolver, AutoEngine, engine_len_q15};
-        let mut auto_ws = vec![0i16; engine_len_q15(ir_len)];
-        let mut aconv = None;
-        assert_zero_alloc("auto::q15_nonuniform_16k::prepare_f32", || {
-            aconv = Some(AutoConvolver::prepare_f32(&ir, &mut auto_ws).unwrap());
-        });
-        let aconv = aconv.as_mut().unwrap();
-        assert_eq!(aconv.info().engine, AutoEngine::FixedNonUniform);
-        assert_zero_alloc("auto::q15_nonuniform_16k::process_f32", || {
-            for _ in 0..32 {
-                aconv.process_f32(&inp, &mut out).unwrap();
-            }
-        });
-        assert_zero_alloc("auto::q15_nonuniform_16k::reset", || aconv.reset());
-    }
 }
 
 fn main() {
@@ -1053,6 +1096,8 @@ fn main() {
     verify_large_ffts_q15();
     #[cfg(feature = "fixed-nonuniform")]
     verify_fixed_q15_nonuniform();
+    #[cfg(rtconv_fft_q31)]
+    verify_fixed_fft_q31();
     #[cfg(feature = "auto")]
     verify_auto();
     #[cfg(rtconv_q31)]

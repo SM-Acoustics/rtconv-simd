@@ -10,9 +10,9 @@ publish = false
 description = "On-device verification of rtconv-simd on ESP32-C6 (esp-hal + embassy, pure Rust)"
 
 [dependencies]
-# Default features: `AutoConvolver` in its FPU-less native domain (Q1.31 on riscv32imac), with
-# the Q1.15 engines still reachable through an explicit `i16` workspace.
-rtconv-simd = { path = "../..", default-features = false, features = ["auto"] }
+# `auto` selects Q1.31 on riscv32imac; `fixed-nonuniform` adds the opt-in manual Q1.15 engines
+# used by the Q1.31 vs Q1.15 comparison scenarios.
+rtconv-simd = { path = "../..", default-features = false, features = ["auto", "fixed-nonuniform"] }
 esp-hal = { version = "1.2.3", features = ["esp32c6", "unstable"] }
 esp-rtos = { version = "0.4.0", features = ["esp32c6", "embassy"] }
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32c6"] }

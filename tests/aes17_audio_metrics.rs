@@ -53,7 +53,7 @@ fn sine_997hz_f64(len: usize, level_dbfs: f64) -> Vec<f64> {
 /// Builds a realistic causal decaying FIR whose L1 norm equals `target_l1 <= 1.0`
 /// (a sample-peak bound `|y| <= ||h||_1 |x|`; the true peak is then read with the Annex 2 meter)
 /// and whose gain at `997 Hz` is strongly non-zero (low-pass / resonant decay around 1 kHz).
-#[cfg(feature = "fixed-fft")]
+#[cfg(any(feature = "fixed-fft", rtconv_q31))]
 fn make_l1_bounded_ir_f64(len: usize, target_l1: f64) -> Vec<f64> {
     let mut raw = vec![0.0f64; len];
     let w0 = 2.0 * PI * 997.0 / FS_HZ;

@@ -3,17 +3,16 @@
 
 //! Standalone `#![no_std]` ESP32-C6 (`riscv32imac-unknown-none-elf`) synthetic DSP harness.
 //!
-//! Exercises `FixedQ15DirectConvolver`, `FixedQ15UniformConvolver`, and the
-//! zero-configuration `AutoConvolver` loading a raw `f32` `.bin` FIR artifact, using
-//! caller-supplied buffers with zero heap allocation and zero I2S dependency. On this FPU-less
-//! target `AutoConvolver` runs in its native Q1.31 domain (`FixedQ31HybridConvolver` at 300 taps,
-//! `process_i32`); the `compact-q15` feature selects the compact Q1.15 profile
-//! (`FixedQ15NonUniformConvolver`, `process_i16`) instead. Both builds link no soft-float
-//! routine (guarded in CI); the `soft-float-baseline` feature adds the deliberate `f32`
-//! `DirectConvolver` comparison workload.
-//!
-//! The `q31-bench` feature adds the `bench` module with the Q1.31 `mcycle` cases (255-tap
-//! Type I direct FIR; 1,024 / 2,048-tap Q1.31 vs Q1.15 non-uniform convolution).
+//! - **Default (`auto-q31`)**: exercises `FixedQ31DirectConvolver`, `FixedQ31UniformConvolver`,
+//!   and the zero-configuration `AutoConvolver` loading a raw `f32` `.bin` FIR artifact in its
+//!   native Q1.31 domain (`FixedQ31HybridConvolver` at 300 taps, `process_i32`), with zero Q1.15
+//!   and zero soft-float symbols linked (guarded in CI).
+//! - **`manual-q15`** (`--no-default-features --features manual-q15`): exercises the opt-in
+//!   manual Q1.15 engines (`FixedQ15DirectConvolver`, `FixedQ15UniformConvolver`,
+//!   `FixedQ15NonUniformConvolver`) directly, with zero Q1.31 engine and zero soft-float symbols
+//!   linked (guarded in CI).
+//! - **`soft-float-baseline`**: adds the deliberate `f32` `DirectConvolver` comparison workload.
+//! - **`q31-bench`**: adds `bench` with Q1.31 vs Q1.15 `mcycle` benchmarks.
 //!
 //! Flashing and physical cycle measurement (`DEVICE_VERIFIED`) require explicit owner
 //! authorization and a connected ESP32-C6 board; do not flash automatically.
@@ -25,45 +24,36 @@
 pub mod bench;
 
 use core::panic::PanicInfo;
+#[cfg(feature = "auto-q31")]
 use rtconv_simd::auto::{
-    AutoConvolver, AutoEngine, AutoWorkspace, NATIVE_DOMAIN, NumericDomain, workspace_len,
+    AutoConvolver, AutoEngine, AutoWorkspace, HAS_HARDWARE_FPU, NATIVE_DOMAIN, NumericDomain,
+    workspace_len,
 };
 #[cfg(feature = "soft-float-baseline")]
 use rtconv_simd::{DirectConfig, DirectConvolver, SimdBackend};
+#[cfg(feature = "manual-q15")]
 use rtconv_simd::{
-    FixedQ15DirectConfig, FixedQ15DirectConvolver, FixedQ15UniformConfig,
-    FixedQ15UniformConvolver, HAS_HARDWARE_FPU,
+    FixedQ15DirectConfig, FixedQ15DirectConvolver, FixedQ15NonUniformConvolver,
+    FixedQ15UniformConfig, FixedQ15UniformConvolver, preset_esp32_c6_q15,
+};
+#[cfg(feature = "auto-q31")]
+use rtconv_simd::{
+    FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31UniformConfig, FixedQ31UniformConvolver,
 };
 
-/// Taps of the embedded synthetic FIR artifact (past the direct engine in either domain: about
-/// 230 taps for Q1.31 by the cost model of the C6, `Q15_DIRECT_MAX_TAPS` for Q1.15).
+/// Taps of the embedded synthetic FIR artifact (past the direct engine in Q1.31: about 230
+/// taps by the cost model of the C6).
+#[cfg(any(feature = "auto-q31", feature = "manual-q15"))]
 const FIR_TAPS: usize = 300;
 
-// The default build must measure the Q1.31 auto path (the FPU-less default) and `compact-q15`
-// the Q1.15 one; a wrong domain fails the build instead of silently measuring the other path.
-#[cfg(not(feature = "compact-q15"))]
+// The default build must measure the Q1.31 auto path (the FPU-less default); a wrong domain
+// fails the build instead of silently measuring another path.
+#[cfg(feature = "auto-q31")]
 const _: () = assert!(matches!(NATIVE_DOMAIN, NumericDomain::FixedQ31));
-#[cfg(feature = "compact-q15")]
-const _: () = assert!(matches!(NATIVE_DOMAIN, NumericDomain::FixedQ15));
-
-/// Engine `AutoConvolver` must select for the embedded artifact in the native domain.
-#[cfg(not(feature = "compact-q15"))]
-const AUTO_ENGINE: AutoEngine = AutoEngine::FixedQ31Hybrid { block_size: 32 };
-#[cfg(feature = "compact-q15")]
-const AUTO_ENGINE: AutoEngine = AutoEngine::FixedNonUniform;
-
-/// Native-domain I/O sample of `AutoConvolver` and the values `+0.5`, `+0.25`, `-0.125`.
-#[cfg(not(feature = "compact-q15"))]
-type AutoSample = i32;
-#[cfg(not(feature = "compact-q15"))]
-const HALF_HALF_EIGHTH: [AutoSample; 3] = [1 << 30, 1 << 29, -(1 << 28)];
-#[cfg(feature = "compact-q15")]
-type AutoSample = i16;
-#[cfg(feature = "compact-q15")]
-const HALF_HALF_EIGHTH: [AutoSample; 3] = [1 << 14, 1 << 13, -(1 << 12)];
 
 /// Raw little-endian `f32` mono FIR (rePhase `.bin` layout) built at compile time:
 /// `h[0] = 0.5`, `h[200] = -0.25`, zeros elsewhere.
+#[cfg(feature = "auto-q31")]
 const FIR_BIN: [u8; FIR_TAPS * 4] = {
     let mut out = [0u8; FIR_TAPS * 4];
     let mut k = 0;
@@ -90,24 +80,134 @@ const FIR_BIN: [u8; FIR_TAPS * 4] = {
 pub struct HarnessReport {
     /// Non-zero if all synthetic impulse checks matched expected taps.
     pub impulse_ok: bool,
-    /// Saturation count observed in Q15 Direct FIR.
-    pub q15_direct_sats: u64,
-    /// Saturation count observed in Q15 Partitioned FDL.
-    pub q15_fdl_sats: u64,
+    /// Saturation count observed in Direct FIR.
+    pub direct_sats: u64,
+    /// Saturation count observed in Uniform FDL.
+    pub fdl_sats: u64,
     /// Total samples processed per engine.
     pub samples_processed: usize,
-    /// `true` if `AutoConvolver` chose the native-domain non-uniform engine (Q1.31 by default,
-    /// Q1.15 with `compact-q15`) and reproduced the embedded artifact's impulse response.
+    /// `true` if the long-FIR workload (`AutoConvolver` Q1.31 in default builds, or manual
+    /// `FixedQ15NonUniformConvolver` under `manual-q15`) reproduced the impulse response.
     pub auto_ok: bool,
 }
 
-/// Executes the synthetic DSP validation workload (Direct Q15, FDL Q15, Auto; Direct `f32`
-/// only with the `soft-float-baseline` feature)
-/// at 32-sample blocks (`48 kHz` nominal budget = `666.67 us` / ~`106,667` cycles @ 160 MHz).
+/// Executes the synthetic DSP validation workload at 32-sample blocks (`48 kHz` nominal budget =
+/// `666.67 us` / ~`106,667` cycles @ 160 MHz).
 pub fn run_synthetic_suite() -> HarnessReport {
-    let mut impulse_ok = true;
+    let mut report = HarnessReport {
+        impulse_ok: true,
+        direct_sats: 0,
+        fdl_sats: 0,
+        samples_processed: 32,
+        auto_ok: true,
+    };
 
-    // 1. Q15 Direct FIR (64 taps, 32-sample block)
+    #[cfg(feature = "auto-q31")]
+    run_auto_q31_suite(
+        &mut report.impulse_ok,
+        &mut report.direct_sats,
+        &mut report.fdl_sats,
+        &mut report.auto_ok,
+    );
+
+    #[cfg(feature = "manual-q15")]
+    run_manual_q15_suite(
+        &mut report.impulse_ok,
+        &mut report.direct_sats,
+        &mut report.fdl_sats,
+        &mut report.auto_ok,
+    );
+
+    #[cfg(feature = "soft-float-baseline")]
+    soft_float_baseline(&mut report.impulse_ok);
+
+    report
+}
+
+#[cfg(feature = "auto-q31")]
+fn run_auto_q31_suite(
+    impulse_ok: &mut bool,
+    direct_sats: &mut u64,
+    fdl_sats: &mut u64,
+    auto_ok: &mut bool,
+) {
+    // 1. Q1.31 Direct FIR (64 taps, 32-sample block)
+    let mut ir_q31 = [0i32; 64];
+    ir_q31[0] = 1 << 30; // +0.5
+    ir_q31[15] = -(1 << 29); // -0.25
+    let mut in_q31 = [0i32; 32];
+    in_q31[0] = 1 << 30; // +0.5
+    let mut out_q31 = [0i32; 32];
+
+    let qcfg = FixedQ31DirectConfig { max_ir_len: 64 };
+    let mut qws = [0i32; 192];
+    if let Ok(mut qconv) = FixedQ31DirectConvolver::prepare(&ir_q31, qcfg, &mut qws) {
+        if qconv.process_block(&in_q31, &mut out_q31).is_ok() {
+            if out_q31[0].abs_diff(1 << 29) > 1 || out_q31[15].abs_diff(-(1 << 28)) > 1 {
+                *impulse_ok = false;
+            }
+        } else {
+            *impulse_ok = false;
+        }
+        *direct_sats = qconv.saturation_count();
+    } else {
+        *impulse_ok = false;
+    }
+
+    // 2. Q1.31 BFP Partitioned FDL (B = 32 / N64, 64 taps = 2 partitions)
+    let pcfg = FixedQ31UniformConfig {
+        block_size: 32,
+        max_ir_len: 64,
+    };
+    let mut pws = [0i32; 600];
+    if let Ok(mut pconv) = FixedQ31UniformConvolver::prepare(&ir_q31, pcfg, &mut pws) {
+        if pconv.process_block(&in_q31, &mut out_q31).is_ok() {
+            if out_q31[0].abs_diff(1 << 29) > 4 || out_q31[15].abs_diff(-(1 << 28)) > 4 {
+                *impulse_ok = false;
+            }
+        } else {
+            *impulse_ok = false;
+        }
+        *fdl_sats = pconv.saturation_count();
+    } else {
+        *impulse_ok = false;
+    }
+
+    // 3. Zero-configuration AutoConvolver from the embedded raw f32 artifact, native Q1.31 domain.
+    *auto_ok &= !HAS_HARDWARE_FPU;
+    let mut ws = AutoWorkspace::<{ workspace_len(FIR_TAPS) }>::new();
+    match AutoConvolver::from_bytes(&FIR_BIN, 0, ws.as_mut_slice()) {
+        Ok(mut conv) => {
+            *auto_ok &= conv.info().engine == AutoEngine::FixedQ31Hybrid { block_size: 32 };
+            let mut x = [0i32; 32];
+            let mut y = [0i32; 32];
+            x[0] = 1 << 30;
+            for block in 0..8 {
+                if conv.process_i32(&x, &mut y).is_err() {
+                    *auto_ok = false;
+                }
+                x[0] = 0;
+                // Expected: y[0] = +0.25 and y[200] = -0.125 (within 1 LSB of Q1.31).
+                if block == 0 && y[0].abs_diff(1 << 29) > 1 {
+                    *auto_ok = false;
+                }
+                if block == 6 && y[200 - 192].abs_diff(-(1 << 28)) > 1 {
+                    *auto_ok = false;
+                }
+            }
+        }
+        Err(_) => *auto_ok = false,
+    }
+}
+
+#[cfg(feature = "manual-q15")]
+fn run_manual_q15_suite(
+    impulse_ok: &mut bool,
+    direct_sats: &mut u64,
+    fdl_sats: &mut u64,
+    auto_ok: &mut bool,
+) {
+    // 1. Q1.15 Direct FIR (64 taps, 32-sample block)
     let mut ir_q15 = [0i16; 64];
     ir_q15[0] = 16384; // +0.5
     ir_q15[15] = -8192; // -0.25
@@ -117,82 +217,65 @@ pub fn run_synthetic_suite() -> HarnessReport {
 
     let qcfg = FixedQ15DirectConfig { max_ir_len: 64 };
     let mut qws = [0i16; 128];
-    let mut q15_direct_sats = 0u64;
     if let Ok(mut qconv) = FixedQ15DirectConvolver::prepare(&ir_q15, qcfg, &mut qws) {
         if qconv.process_block(&in_q15, &mut out_q15).is_ok() {
-            // Expected: out[0] == +0.25 (8192), out[15] == -0.125 (-4096)
             if (out_q15[0] - 8192).abs() > 1 || (out_q15[15] + 4096).abs() > 1 {
-                impulse_ok = false;
+                *impulse_ok = false;
             }
         } else {
-            impulse_ok = false;
+            *impulse_ok = false;
         }
-        q15_direct_sats = qconv.saturation_count();
+        *direct_sats = qconv.saturation_count();
     } else {
-        impulse_ok = false;
+        *impulse_ok = false;
     }
 
-    // 2. Software f32 Direct FIR baseline (64 taps, 32-sample block): opt-in soft-float.
-    #[cfg(feature = "soft-float-baseline")]
-    soft_float_baseline(&mut impulse_ok);
-
-    // 3. Q15 BFP Partitioned FDL (B = 32 / N64, 64 taps = 2 partitions)
+    // 2. Q1.15 BFP Partitioned FDL (B = 32 / N64, 64 taps = 2 partitions)
     let pcfg = FixedQ15UniformConfig {
         block_size: 32,
         max_ir_len: 64,
     };
     let mut pws = [0i16; 1024];
-    let mut q15_fdl_sats = 0u64;
     if let Ok(mut pconv) = FixedQ15UniformConvolver::prepare(&ir_q15, pcfg, &mut pws) {
         if pconv.process_block(&in_q15, &mut out_q15).is_ok() {
             if (out_q15[0] - 8192).abs() > 8 || (out_q15[15] + 4096).abs() > 8 {
-                impulse_ok = false;
+                *impulse_ok = false;
             }
         } else {
-            impulse_ok = false;
+            *impulse_ok = false;
         }
-        q15_fdl_sats = pconv.saturation_count();
+        *fdl_sats = pconv.saturation_count();
     } else {
-        impulse_ok = false;
+        *impulse_ok = false;
     }
 
-    // 4. Zero-configuration AutoConvolver from the embedded raw f32 artifact, native domain.
-    let mut auto_ok = !HAS_HARDWARE_FPU;
-    let mut ws = AutoWorkspace::<{ workspace_len(FIR_TAPS) }>::new();
-    match AutoConvolver::from_bytes(&FIR_BIN, 0, ws.as_mut_slice()) {
-        Ok(mut conv) => {
-            auto_ok &= conv.info().engine == AUTO_ENGINE;
-            let [half, quarter, minus_eighth] = HALF_HALF_EIGHTH;
-            let mut x: [AutoSample; 32] = [0; 32];
-            let mut y: [AutoSample; 32] = [0; 32];
-            x[0] = half;
+    // 3. Manual Q1.15 Non-Uniform Partitioned Convolver (300 taps, 32-sample blocks)
+    let mut long_ir = [0i16; FIR_TAPS];
+    long_ir[0] = 16384;
+    long_ir[200] = -8192;
+    let mut nws = [0i16; 4096];
+    if let Ok(plan) = preset_esp32_c6_q15(FIR_TAPS, 32) {
+        if let Ok(mut nconv) = FixedQ15NonUniformConvolver::prepare(&long_ir, plan, &mut nws) {
+            let mut x = [0i16; 32];
+            let mut y = [0i16; 32];
+            x[0] = 16384;
             for block in 0..8 {
-                #[cfg(not(feature = "compact-q15"))]
-                let res = conv.process_i32(&x, &mut y);
-                #[cfg(feature = "compact-q15")]
-                let res = conv.process_i16(&x, &mut y);
-                if res.is_err() {
-                    auto_ok = false;
+                if nconv.process_block(&x, &mut y).is_err() {
+                    *auto_ok = false;
                 }
                 x[0] = 0;
-                // Expected: y[0] = +0.25 and y[200] = -0.125 (within 1 LSB of the domain).
-                if block == 0 && y[0].abs_diff(quarter) > 1 {
-                    auto_ok = false;
+                if block == 0 && (y[0] - 8192).abs() > 2 {
+                    *auto_ok = false;
                 }
-                if block == 6 && y[200 - 192].abs_diff(minus_eighth) > 1 {
-                    auto_ok = false;
+                if block == 6 && (y[200 - 192] + 4096).abs() > 2 {
+                    *auto_ok = false;
                 }
             }
+        } else {
+            *auto_ok = false;
         }
-        Err(_) => auto_ok = false,
-    }
-
-    HarnessReport {
-        impulse_ok,
-        q15_direct_sats,
-        q15_fdl_sats,
-        samples_processed: 32,
-        auto_ok,
+    } else {
+        *auto_ok = false;
     }
 }
 

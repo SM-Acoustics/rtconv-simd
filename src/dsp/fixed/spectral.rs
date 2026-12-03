@@ -15,14 +15,15 @@
 //! ([`crate::dsp::fixed::fft_q31::acc_i64_to_q31_spectrum_in_place`]) and inverse real FFT inside
 //! the same accumulator region. No intermediate 16-bit requantization of the result spectrum.
 
-use crate::dsp::fixed::block_float::{
-    TapSource, load_i64_from_i16, round_shift_even_i64, store_i64_to_i16,
-};
-use crate::dsp::fixed::fft_q31::{
-    Q31FftState, ZERO_SPECTRUM_EXP, q31_fft_steps, q31_rfft_step, q31_spectrum_to_q15,
-};
+#[cfg(feature = "fixed-fft")]
+use crate::dsp::fixed::block_float::{TapSource, load_i64_from_i16, store_i64_to_i16};
+#[cfg(feature = "fixed-fft")]
+use crate::dsp::fixed::fft_q31::q31_spectrum_to_q15;
+use crate::dsp::fixed::fft_q31::{Q31FftState, ZERO_SPECTRUM_EXP, q31_fft_steps, q31_rfft_step};
+use crate::dsp::fixed::round_shift_even_i64;
 
 /// `i16` words of the forward transform buffer for FFT length `n` (`2 · (N + 2)`).
+#[cfg(feature = "fixed-fft")]
 #[inline]
 pub(crate) const fn rfft_buf_i16(n: usize) -> usize {
     2 * crate::dsp::fixed::fft_q31::q31_rfft_words(n)
@@ -30,12 +31,14 @@ pub(crate) const fn rfft_buf_i16(n: usize) -> usize {
 
 /// `i16` words that the in-place inverse transform needs inside an accumulator region
 /// (`2 · (2N + 2) = 4N + 4 <= 8 · bins`).
+#[cfg(feature = "fixed-fft")]
 #[inline]
 pub(crate) const fn irfft_buf_i16(n: usize) -> usize {
     2 * crate::dsp::fixed::fft_q31::q31_irfft_words(n)
 }
 
 /// Stores an exponent in an `i16` workspace word (saturating; real exponents are tiny).
+#[cfg(feature = "fixed-fft")]
 #[inline(always)]
 pub(crate) fn exp_to_word(e: i32) -> i16 {
     e.clamp(i16::MIN as i32, i16::MAX as i32) as i16
@@ -45,6 +48,7 @@ pub(crate) fn exp_to_word(e: i32) -> i16 {
 /// product `|xr·hr − xi·hi| < 2^31` is scaled by up to `2^G`, so the sum stays below
 /// `partitions · 2^(31+G) <= 2^62` with `G = 31 − bitlen(partitions)`. Products whose exponent
 /// is within `G` of the block maximum are accumulated exactly.
+#[cfg(feature = "fixed-fft")]
 #[inline]
 pub(crate) const fn cmac_guard_bits(partitions: usize) -> u32 {
     let bits = usize::BITS - partitions.leading_zeros();
@@ -60,6 +64,7 @@ pub(crate) const fn cmac_guard_bits(partitions: usize) -> u32 {
 
 /// Forward-transforms taps `start..start + len` of `ir` (zero-padded to `n`) as Q1.31 and
 /// stores the spectrum as Q1.15 BFP in `re`/`im`, returning the stored exponent.
+#[cfg(feature = "fixed-fft")]
 pub(crate) fn prepare_partition<S: TapSource>(
     ir: &S,
     start: usize,
@@ -84,6 +89,7 @@ pub(crate) fn prepare_partition<S: TapSource>(
 /// (`acc_re` words `0..4·bins`, `acc_im` words `4·bins..8·bins`), scaled by `2^sh`
 /// (`sh = G − (max_exp − pe)`: exact left shift for `sh >= 0`, round-to-nearest-even right
 /// shift otherwise; products more than `62` bits below are dropped).
+#[cfg(feature = "fixed-fft")]
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub(crate) fn cmac_partition(

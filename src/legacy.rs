@@ -106,12 +106,17 @@ pub mod nonuniform {
     pub use crate::plan::*;
 }
 
-#[cfg(feature = "fixed-q15")]
+#[cfg(any(feature = "fixed-q15", rtconv_fft_q31, rtconv_q31))]
 #[doc(hidden)]
 pub mod fixed {
+    #[cfg(rtconv_fft_q31)]
+    pub use crate::dsp::fixed::fft_q31;
+    #[cfg(feature = "fixed-q15")]
+    pub use crate::dsp::fixed::q15;
+    pub use crate::dsp::fixed::*;
     #[cfg(feature = "fixed-fft")]
     pub use crate::dsp::fixed::{block_float, fft_q15};
-    pub use crate::dsp::fixed::{q15, *};
+    #[cfg(feature = "fixed-q15")]
     pub use crate::engine::direct::q15 as direct;
     #[cfg(feature = "fixed-nonuniform")]
     pub use crate::engine::nonuniform::q15 as nonuniform;
@@ -121,6 +126,7 @@ pub mod fixed {
         nonuniform::q31 as q31_nonuniform,
     };
 
+    #[cfg(feature = "fixed-q15")]
     pub use crate::engine::direct::q15::{
         FixedQ15DirectCapabilities, FixedQ15DirectConfig, FixedQ15DirectConvolver,
         FixedQ15DirectMemoryRequirements,
