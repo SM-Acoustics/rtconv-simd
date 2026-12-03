@@ -1,54 +1,76 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! 32-bit-mantissa block-floating-point (BFP) real FFT core for `N = 64 ..= 2048`
-//! (`fft_q31_bfp`), shared by the Q1.15 engines and usable by a Q1.31 engine family.
+//! 32-bit-mantissa Q1.31 block-floating-point (BFP-32) real FFT/IFFT for `N = 64 ..= 2048`
+//! (`fixed-fft-q31`).
 //!
-//! Zero heap allocation, `#![forbid(unsafe_code)]`, integer arithmetic only.
+//! Zero heap allocation, `#![no_std]`, `#![forbid(unsafe_code)]`, FPU-free integer arithmetic.
+//! Shared internally with the Q1.31 and opt-in Q1.15 convolution engines with a single
+//! quarter-wave twiddle ROM (`2,052 B`).
 //!
-//! ## Arithmetic
+//! ## Block-Floating-Point Contract & Scaling
+//! - **Time domain:** signed Q1.31 samples (`i32`) representing `x[n] = sample[n] / 2^31` in
+//!   `[-1.0, 1.0)`.
+//! - **Frequency domain (`rfft_q31_bfp_*`):** non-redundant split-complex bins `k = 0..=N/2`
+//!   (`spec_re`, `spec_im` of length `size.spectrum_bins()`, with `spec_im[0] == 0` and
+//!   `spec_im[N / 2] == 0`) paired with a shared block exponent `exp: i32`:
+//!
+//!   `X[k] = ((spec_re[k] + j * spec_im[k]) / 2^31) * 2^exp`
+//!
+//!   The forward transform is unnormalized (`X[k] = sum_{n=0}^{N-1} x[n] * exp(-j 2*pi*n*k / N)`).
+//!   An all-zero input produces all-zero bins and `exp = 0`.
+//! - **Inverse (`irfft_q31_bfp_*`):** applies the `1 / N` factor in the block exponent and
+//!   rounds each reconstructed sample once (round-to-nearest-even) back to Q1.31 with symmetric
+//!   saturation to `[-i32::MAX, +i32::MAX]` (`±(2^31 - 1)`), returning the saturation count.
+//! - **Monolithic vs staged:** [`rfft_q31_bfp_with_scratch`] and [`irfft_q31_bfp_with_scratch`]
+//!   execute the exact `log2(N)` steps of [`rfft_q31_bfp_step_with_scratch`] and
+//!   [`irfft_q31_bfp_step_with_scratch`] back to back, so burst and time-distributed execution
+//!   are bit-identical by construction.
+//!
+//! ## Arithmetic & Real-Input Packing
 //! - **Mantissas `i32`, twiddles Q1.31** from a single quarter-wave ROM
 //!   (`TWIDDLE_COS_Q31_2048`, `513 × 4 = 2,052 B`). Each real product is `i32 × i32 → i64`
-//!   (`mul` + `mulh` on RV32IM) and the complex product is rounded back to `i32` once, with
-//!   round-to-nearest-even (`>> 31`). The unit twiddles `W^0 = 1` and `W^{N/4} = ∓j` are exact
-//!   (`2^31` in `i64`; `W^0` skips the multiply).
-//! - **Block exponent with per-stage headroom detection.** The OR of the magnitudes written by
-//!   each pass is tracked; the next pass right-shifts its inputs (round-to-nearest-even, fused
-//!   into the loads) **only if** they could overflow: a radix-2 stage needs `|v| <= 2^29`
-//!   (`|a ± W·b| <= (1 + √2)·2^29 < 2^31`), the (un)tangling pass, whose outputs are kept
-//!   doubled to avoid a halving rounding, needs `|v| <= 2^28` (`(2 + 2√2)·2^28 < 2^31`). Every
-//!   shift is added to the block exponent. Inputs are normalized to `2^29` (forward) or `2^28`
-//!   (inverse) first, so quiet blocks keep ~29 significant bits (Kalliojärvi & Astola 1996).
-//!
-//! ## Real-input packing (Sorensen, Jones, Heideman & Burrus, IEEE Trans. ASSP 35(6), 1987, §II)
-//! The length-`N` real sequence is packed as `z(n) = x(2n) + j·x(2n+1)` (Eq. 6), transformed by
-//! a length-`M = N/2` complex FFT, separated with Eq. (8) and recombined with Eq. (9):
-//! `X(k) = E(k) + W_N^k·O(k)`, `E(k) = (Z(k) + Z*(M−k))/2`, `O(k) = (Z(k) − Z*(M−k))/(2j)`.
-//! Only `X(0..=M)` is produced (Hermitian symmetry, Eqs. 2, 10, 11). The inverse reverses the
-//! steps (`Z(k) = E(k) + j·O(k)`, `O(k) = (X(k) − X*(M−k))·W_N^{−k}/2`) and a length-`M` inverse
-//! complex FFT. This halves the butterfly count of the former length-`N` complex transform of
-//! real data (verified by the deterministic operation counter in the unit tests).
-//!
-//! Spectral layout and scale match `SimdFixedFftBackend`: forward is unnormalized
-//! `X(k) = Σ x(n)·e^{−j2πnk/N}` for `k = 0..=N/2`, the inverse includes `1/N`.
-//!
-//! ## Buffers and time distribution
-//! The transforms run in place inside a caller buffer of `i32` words, either a native `[i32]`
-//! or `[i16]` with two words per value ([`Words32`]); forward needs [`q31_rfft_words`]`(N)`
-//! words (`re[0..=M]` then `im[0..=M]`), inverse [`q31_irfft_words`]`(N)` (spectrum, then the
-//! packed time sequence). Both are split into [`q31_fft_steps`]`(N) = log2(N)` bounded steps
-//! for the non-uniform scheduler; running the steps back to back is the burst transform, so
-//! staged and burst execution are bit-identical by construction.
+//!   and each complex product is rounded back to `i32` once with round-to-nearest-even (`>> 31`).
+//!   Unit twiddles `W^0 = 1` and `W^{N/4} = ∓j` are exact.
+//! - **Per-stage headroom detection:** the OR of output magnitudes is tracked per pass; the next
+//!   pass right-shifts inputs (RNE, fused into loads) **only when** they could overflow
+//!   (`|v| <= 2^29` before radix-2 stages, `|v| <= 2^28` before doubled (un)tangling). Inputs are
+//!   normalized to full headroom on entry so quiet signals preserve ~29 significant bits
+//!   (Kalliojärvi & Astola, IEEE Trans. SP 44(4), 1996).
+//! - **Real-input packing** (Sorensen, Jones, Heideman & Burrus, IEEE Trans. ASSP 35(6), 1987,
+//!   §II, Eqs. 6–9): `N/2`-point complex FFT plus Hermitian untangling/tangling, halving the
+//!   butterfly count relative to an `N`-point complex transform of real data.
 
-use crate::dsp::fixed::block_float::{
-    load_i32_from_i16, round_shift_even_i32, round_shift_even_i64, store_i32_to_i16,
-};
+#[cfg(rtconv_fft_q31)]
+use crate::dsp::fft::FftSize;
+#[cfg(feature = "fixed-fft")]
+use crate::dsp::fixed::block_float::{load_i32_from_i16, store_i32_to_i16};
+#[cfg(rtconv_fft_q31)]
+use crate::dsp::fixed::fft_q31_tables::FFT_Q31_ROM_BYTES;
 use crate::dsp::fixed::fft_q31_tables::{MAX_Q31_FFT_SIZE, Q31_TW_QUARTER, TWIDDLE_COS_Q31_2048};
+use crate::dsp::fixed::{round_shift_even_i32, round_shift_even_i64};
+#[cfg(rtconv_fft_q31)]
+use crate::error::ConvError;
 
-/// Smallest supported real FFT length.
-pub(crate) const Q31_FFT_MIN: usize = 64;
-/// Largest supported real FFT length (ROM-limited).
-pub(crate) const Q31_FFT_MAX: usize = MAX_Q31_FFT_SIZE;
+/// Smallest supported real FFT length (`64` samples).
+pub const MIN_FFT_Q31_SIZE: usize = 64;
+/// Largest supported real FFT length (`2048` samples, ROM-limited).
+pub const MAX_FFT_Q31_SIZE: usize = MAX_Q31_FFT_SIZE;
+
+/// Fractional bit shift for Q1.31 (`31`).
+#[cfg(rtconv_fft_q31)]
+pub const Q31_SHIFT: u32 = 31;
+/// Scale factor `2^31` as `f32`.
+#[cfg(rtconv_fft_q31)]
+pub const Q31_SCALE_F32: f32 = 2_147_483_648.0;
+/// Scale factor `2^31` as `f64`.
+#[cfg(rtconv_fft_q31)]
+pub const Q31_SCALE_F64: f64 = 2_147_483_648.0;
+
+#[cfg(test)]
+pub(crate) const Q31_FFT_MIN: usize = MIN_FFT_Q31_SIZE;
+#[cfg(test)]
+pub(crate) const Q31_FFT_MAX: usize = MAX_FFT_Q31_SIZE;
 
 /// Input bound of a radix-2 stage (`|v| <= 2^29`).
 const STAGE_LIMIT_BITS: u32 = 29;
@@ -57,6 +79,44 @@ const PAIR_LIMIT_BITS: u32 = 28;
 
 /// Block exponent marking an all-zero spectrum (never the maximum of a product exponent set).
 pub(crate) const ZERO_SPECTRUM_EXP: i32 = i16::MIN as i32;
+
+/// Returns `true` if `size` is supported by the Q1.31 BFP-32 real FFT (`N64` through `N2048`).
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn fft_q31_supports_size(size: FftSize) -> bool {
+    let n = size.len();
+    n >= MIN_FFT_Q31_SIZE && n <= MAX_FFT_Q31_SIZE
+}
+
+/// Exact read-only quarter-wave twiddle table size in bytes for the Q1.31 FFT (`2,052 B`).
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn fft_q31_rom_bytes() -> usize {
+    FFT_Q31_ROM_BYTES
+}
+
+/// Number of bounded-cost steps for one staged forward or inverse Q1.31 real FFT (`log2(N)`).
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn fft_q31_staged_steps(size: FftSize) -> usize {
+    size.log2() as usize
+}
+
+/// Required `&mut [i32]` scratch length for forward Q1.31 real FFT (`N + 2` `i32` words).
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn rfft_q31_scratch_len_i32(size: FftSize) -> usize {
+    q31_rfft_words(size.len())
+}
+
+/// Required `&mut [i32]` scratch length for inverse Q1.31 real FFT (`2 * N + 2` `i32` words).
+///
+/// A single scratch buffer of this length also suffices for forward transforms of the same size.
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn irfft_q31_scratch_len_i32(size: FftSize) -> usize {
+    q31_irfft_words(size.len())
+}
 
 /// Storage of `i32` words: native `[i32]` or `[i16]` with two big-endian words per value.
 pub(crate) trait Words32 {
@@ -77,6 +137,7 @@ impl Words32 for [i32] {
     }
 }
 
+#[cfg(feature = "fixed-fft")]
 impl Words32 for [i16] {
     #[inline(always)]
     fn ld(&self, i: usize) -> i32 {
@@ -90,11 +151,13 @@ impl Words32 for [i16] {
 
 /// `i64` accumulators stored in the same buffer (`[i16]`: four big-endian words, `[i32]`: two
 /// big-endian words per value).
+#[cfg(any(rtconv_q31, feature = "fixed-fft"))]
 pub(crate) trait Words64: Words32 {
     /// Loads `i64` slot `i`.
     fn ld64(&self, i: usize) -> i64;
 }
 
+#[cfg(feature = "fixed-fft")]
 impl Words64 for [i16] {
     #[inline(always)]
     fn ld64(&self, i: usize) -> i64 {
@@ -102,6 +165,7 @@ impl Words64 for [i16] {
     }
 }
 
+#[cfg(rtconv_q31)]
 impl Words64 for [i32] {
     #[inline(always)]
     fn ld64(&self, i: usize) -> i64 {
@@ -112,7 +176,7 @@ impl Words64 for [i32] {
 /// `true` if `n` is a supported real FFT length (power of two in `64..=2048`).
 #[inline]
 pub(crate) const fn q31_fft_supports(n: usize) -> bool {
-    n.is_power_of_two() && n >= Q31_FFT_MIN && n <= Q31_FFT_MAX
+    n.is_power_of_two() && n >= MIN_FFT_Q31_SIZE && n <= MAX_FFT_Q31_SIZE
 }
 
 /// Number of bounded steps of one forward or inverse transform (`log2(N)`).
@@ -134,17 +198,19 @@ pub(crate) const fn q31_irfft_words(n: usize) -> usize {
     2 * n + 2
 }
 
-/// Per-transform state carried across steps.
+/// Compact per-transform state carried across calls to [`rfft_q31_bfp_step_with_scratch`] or
+/// [`irfft_q31_bfp_step_with_scratch`] (`#![no_std]`, zero heap, 12 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Q31FftState {
+pub struct FixedQ31StagedFftState {
     exp: i32,
     or_abs: u32,
     zero: bool,
 }
 
-impl Q31FftState {
-    /// Fresh state.
-    pub(crate) const fn new() -> Self {
+impl FixedQ31StagedFftState {
+    /// Creates a clean initial staged Q1.31 BFP transform state.
+    #[inline]
+    pub const fn new() -> Self {
         Self {
             exp: 0,
             or_abs: 0,
@@ -153,11 +219,15 @@ impl Q31FftState {
     }
 }
 
+/// Internal alias retained for existing engine call sites.
+pub(crate) type Q31FftState = FixedQ31StagedFftState;
+
 #[inline(always)]
 const fn bitlen(v: u32) -> u32 {
     32 - v.leading_zeros()
 }
 
+#[cfg(any(rtconv_q31, feature = "fixed-fft"))]
 #[inline(always)]
 const fn bitlen64(v: u64) -> u32 {
     64 - v.leading_zeros()
@@ -459,11 +529,11 @@ pub(crate) fn q31_irfft_step<B: Words32 + ?Sized>(
             st.zero = false;
             let sh = PAIR_LIMIT_BITS as i32 - bitlen(or_abs) as i32;
             st.or_abs = tangle(buf, m, sh);
-            st.exp = e_x - sh;
+            st.exp = e_x.saturating_sub(sh);
         }
     } else if !st.zero {
         let s = headroom_shift(st.or_abs, STAGE_LIMIT_BITS);
-        st.exp += s as i32;
+        st.exp = st.exp.saturating_add(s as i32);
         st.or_abs = cfft_stage(buf, zr0, zi0, m, 1 << (step - 1), true, s);
     }
 
@@ -474,7 +544,7 @@ pub(crate) fn q31_irfft_step<B: Words32 + ?Sized>(
             }
             Some(ZERO_SPECTRUM_EXP)
         } else {
-            Some(st.exp - n.trailing_zeros() as i32)
+            Some(st.exp.saturating_sub(n.trailing_zeros() as i32))
         }
     } else {
         None
@@ -550,6 +620,7 @@ pub(crate) fn q31_irfft_sample<B: Words32 + ?Sized>(buf: &B, n: usize, i: usize)
 /// storage with one round-to-nearest-even shift and saturation at `±32767`. Returns the stored
 /// exponent `s_exp` with `X(k) ≈ out·2^(s_exp − 15)` (the convention of the Q1.15 engines), or
 /// `ZERO_SPECTRUM_EXP` for an all-zero spectrum.
+#[cfg(feature = "fixed-fft")]
 #[inline(never)]
 pub(crate) fn q31_spectrum_to_q15<B: Words32 + ?Sized>(
     buf: &B,
@@ -592,6 +663,7 @@ pub(crate) fn q31_spectrum_to_q15<B: Words32 + ?Sized>(
 /// comes from, so no unread accumulator is overwritten. `acc` values are `acc·2^acc_exp`;
 /// returns the spectrum exponent, or `None` if all accumulators are zero (the region then reads
 /// as a zero spectrum).
+#[cfg(any(rtconv_q31, feature = "fixed-fft"))]
 pub(crate) fn acc_i64_to_q31_spectrum_in_place<B: Words64 + ?Sized>(
     ws: &mut B,
     bins: usize,
@@ -676,6 +748,494 @@ pub(crate) fn scale_rne_sat(v: i32, sh: i32, min: i64, max: i64) -> (i64, bool) 
     }
 }
 
+// ------------------------------------------------------------------------------------------
+// Public Q1.31 BFP-32 real FFT API (`fixed-fft-q31` / `rtconv_fft_q31`)
+// ------------------------------------------------------------------------------------------
+
+/// Saturates a signed `i64` symmetrically to `[-i32::MAX, +i32::MAX]` (`±(2^31 - 1)`),
+/// returning `(value, saturated)`.
+#[cfg(rtconv_fft_q31)]
+#[inline(always)]
+pub const fn sat_q31_sym(x: i64) -> (i32, bool) {
+    if x > i32::MAX as i64 {
+        (i32::MAX, true)
+    } else if x < -(i32::MAX as i64) {
+        (-i32::MAX, true)
+    } else {
+        (x as i32, false)
+    }
+}
+
+/// Scales a Q2.62 `i64` accumulator to Q1.31 (`>> 31`) with convergent rounding
+/// (round-to-nearest-even, zero DC bias) and symmetric saturation to `±i32::MAX`, returning
+/// `(result_q31, saturated)`.
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn round_even_sat_q31_from_i64(acc: i64) -> (i32, bool) {
+    sat_q31_sym(round_shift_even_i64(acc, Q31_SHIFT))
+}
+
+/// Integer-only `RNE((-1)^neg * mant * 2^(exp + 31))` symmetrically clamped to `±i32::MAX`.
+#[cfg(rtconv_fft_q31)]
+#[inline]
+const fn dyadic_rne_q31_sym(neg: bool, mant: u64, exp: i32) -> i32 {
+    let sat = if neg { -i32::MAX } else { i32::MAX };
+    let shift2 = exp.saturating_add(32);
+    let mag: u64 = if shift2 >= 32 {
+        return sat;
+    } else if shift2 >= 0 {
+        let f2 = (mant as u128) << (shift2 as u32);
+        if f2 >= (1u128 << 32) {
+            return sat;
+        }
+        let q = (f2 >> 1) as u64;
+        if (f2 & 1) == 1 && (q & 1) == 1 {
+            q + 1
+        } else {
+            q
+        }
+    } else {
+        let n = shift2.unsigned_abs();
+        if n >= 64 {
+            0
+        } else {
+            let f2 = mant >> n;
+            let inexact2 = (mant & ((1u64 << n) - 1)) != 0;
+            let q = f2 >> 1;
+            if (f2 & 1) == 1 && (inexact2 || (q & 1) == 1) {
+                q + 1
+            } else {
+                q
+            }
+        }
+    };
+    if mag >= i32::MAX as u64 {
+        sat
+    } else if neg {
+        -(mag as i32)
+    } else {
+        mag as i32
+    }
+}
+
+/// Converts a normalized `f32` in `[-1.0, 1.0)` to Q1.31 (`i32`) using IEEE 754 bit
+/// decomposition (FPU-free, `#![no_std]`), round-to-nearest-even, and symmetric saturation to
+/// `[-i32::MAX, +i32::MAX]`. `NaN` maps to `0`; `±inf` map to `±i32::MAX`.
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn f32_to_q31(x: f32) -> i32 {
+    let bits = x.to_bits();
+    let neg = (bits >> 31) != 0;
+    let e = ((bits >> 23) & 0xFF) as i32;
+    let f = (bits & 0x007F_FFFF) as u64;
+    if e == 0xFF {
+        if f != 0 {
+            0
+        } else if neg {
+            -i32::MAX
+        } else {
+            i32::MAX
+        }
+    } else if e == 0 {
+        if f == 0 {
+            0
+        } else {
+            dyadic_rne_q31_sym(neg, f, -149)
+        }
+    } else {
+        dyadic_rne_q31_sym(neg, f | (1 << 23), e - 150)
+    }
+}
+
+/// Converts a normalized `f64` in `[-1.0, 1.0)` to Q1.31 (`i32`) using IEEE 754 bit
+/// decomposition (FPU-free, `#![no_std]`), round-to-nearest-even, and symmetric saturation to
+/// `[-i32::MAX, +i32::MAX]`. `NaN` maps to `0`; `±inf` map to `±i32::MAX`.
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn f64_to_q31(x: f64) -> i32 {
+    let bits = x.to_bits();
+    let neg = (bits >> 63) != 0;
+    let e = ((bits >> 52) & 0x7FF) as i32;
+    let f = bits & 0x000F_FFFF_FFFF_FFFF;
+    if e == 0x7FF {
+        if f != 0 {
+            0
+        } else if neg {
+            -i32::MAX
+        } else {
+            i32::MAX
+        }
+    } else if e == 0 {
+        if f == 0 {
+            0
+        } else {
+            dyadic_rne_q31_sym(neg, f, -1074)
+        }
+    } else {
+        dyadic_rne_q31_sym(neg, f | (1 << 52), e - 1075)
+    }
+}
+
+/// Converts a Q1.31 `i32` sample (`x / 2^31`) to `f32` with exact IEEE 754 round-to-nearest-even
+/// via integer bit assembly (FPU-free, bit-identical to `x as f32 / 2^31`).
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn q31_to_f32(x: i32) -> f32 {
+    if x == 0 {
+        return f32::from_bits(0);
+    }
+    let sign = if x < 0 { 1u32 << 31 } else { 0 };
+    let m = (x as i64).unsigned_abs();
+    let p = 63 - m.leading_zeros();
+    let (mant, exp) = if p <= 23 {
+        (m << (23 - p), p as i32 - 31)
+    } else {
+        let sh = p - 23;
+        let q = m >> sh;
+        let r = m & ((1u64 << sh) - 1);
+        let half = 1u64 << (sh - 1);
+        let q = if r > half || (r == half && (q & 1) == 1) {
+            q + 1
+        } else {
+            q
+        };
+        if q == 1 << 24 {
+            (1 << 23, p as i32 - 30)
+        } else {
+            (q, p as i32 - 31)
+        }
+    };
+    let biased = (exp + 127) as u32;
+    f32::from_bits(sign | (biased << 23) | (mant as u32 & 0x007F_FFFF))
+}
+
+/// Converts a Q1.31 `i32` sample (`x / 2^31`) to `f64` via integer bit assembly (FPU-free,
+/// exact for every `i32` including `i32::MIN` = `-1.0`).
+#[cfg(rtconv_fft_q31)]
+#[inline]
+pub const fn q31_to_f64(x: i32) -> f64 {
+    if x == 0 {
+        return f64::from_bits(0);
+    }
+    let sign = if x < 0 { 1u64 << 63 } else { 0 };
+    let m = (x as i64).unsigned_abs();
+    let p = 63 - m.leading_zeros();
+    let biased = (p as i32 - 31 + 1023) as u64;
+    let frac = (m << (52 - p)) & 0x000F_FFFF_FFFF_FFFF;
+    f64::from_bits(sign | (biased << 52) | frac)
+}
+
+/// Executes one bounded-cost forward Q1.31 BFP-32 real FFT step
+/// (`step` in `0..fft_q31_staged_steps(size)`) inside caller-owned `scratch`
+/// (`scratch.len() >= rfft_q31_scratch_len_i32(size)`).
+///
+/// - `time_in` (`len == size.len()`) is read only at `step == 0` (may be `&[]` on later steps).
+/// - `spec_re` and `spec_im` (`len == size.spectrum_bins()`) are written only on the final step
+///   (`step + 1 == fft_q31_staged_steps(size)`).
+/// - Returns `Ok(Some(exp))` on the final step where
+///   `X[k] = ((spec_re[k] + j * spec_im[k]) / 2^31) * 2^exp` (`0` for an all-zero input), and
+///   `Ok(None)` on intermediate steps.
+/// - Produces bit-identical output and block exponent to [`rfft_q31_bfp_with_scratch`].
+///
+/// # Errors
+/// - [`ConvError::UnsupportedFftSize`] if `size` is outside `N64..=N2048`.
+/// - [`ConvError::InvalidStateTransition`] if `step >= fft_q31_staged_steps(size)`.
+/// - [`ConvError::WorkspaceTooSmall`] if `scratch.len() < rfft_q31_scratch_len_i32(size)`.
+/// - [`ConvError::MismatchedBufferLength`] if `time_in` (at `step == 0`) or `spec_re`/`spec_im`
+///   (on the final step) have the wrong length.
+#[cfg(rtconv_fft_q31)]
+pub fn rfft_q31_bfp_step_with_scratch(
+    size: FftSize,
+    step: usize,
+    time_in: &[i32],
+    spec_re: &mut [i32],
+    spec_im: &mut [i32],
+    scratch: &mut [i32],
+    state: &mut FixedQ31StagedFftState,
+) -> Result<Option<i32>, ConvError> {
+    let n = size.len();
+    if !fft_q31_supports_size(size) {
+        return Err(ConvError::UnsupportedFftSize { fft_size: n });
+    }
+    let total_steps = fft_q31_staged_steps(size);
+    if step >= total_steps {
+        return Err(ConvError::InvalidStateTransition);
+    }
+    let req_scratch = rfft_q31_scratch_len_i32(size);
+    if scratch.len() < req_scratch {
+        return Err(ConvError::WorkspaceTooSmall {
+            required: req_scratch,
+            provided: scratch.len(),
+        });
+    }
+    if step == 0 && time_in.len() != n {
+        return Err(ConvError::MismatchedBufferLength {
+            expected: n,
+            actual: time_in.len(),
+        });
+    }
+    let bins = size.spectrum_bins();
+    if step + 1 == total_steps {
+        if spec_re.len() != bins {
+            return Err(ConvError::MismatchedBufferLength {
+                expected: bins,
+                actual: spec_re.len(),
+            });
+        }
+        if spec_im.len() != bins {
+            return Err(ConvError::MismatchedBufferLength {
+                expected: bins,
+                actual: spec_im.len(),
+            });
+        }
+    }
+
+    let res = q31_rfft_step(
+        n,
+        step,
+        |i| time_in[i],
+        -31,
+        &mut scratch[..req_scratch],
+        state,
+    );
+    if let Some(e_internal) = res {
+        spec_re.copy_from_slice(&scratch[..bins]);
+        spec_im.copy_from_slice(&scratch[bins..2 * bins]);
+        if state.zero {
+            Ok(Some(0))
+        } else {
+            Ok(Some(e_internal.saturating_add(31)))
+        }
+    } else {
+        Ok(None)
+    }
+}
+
+/// Computes forward real-to-complex Q1.31 BFP-32 FFT (`N = 64 ..= 2048`) inside caller-owned
+/// `scratch` (`scratch.len() >= rfft_q31_scratch_len_i32(size)`).
+///
+/// Returns the block exponent `exp` such that
+/// `X[k] = ((spec_re[k] + j * spec_im[k]) / 2^31) * 2^exp` (`0` for an all-zero input),
+/// bit-identical to running [`rfft_q31_bfp_step_with_scratch`] over all steps.
+///
+/// # Errors
+/// - [`ConvError::UnsupportedFftSize`] if `size` is outside `N64..=N2048`.
+/// - [`ConvError::MismatchedBufferLength`] if `time_in.len() != N` or
+///   `spec_re.len() != N/2 + 1` or `spec_im.len() != N/2 + 1`.
+/// - [`ConvError::WorkspaceTooSmall`] if `scratch.len() < N + 2`.
+#[cfg(rtconv_fft_q31)]
+pub fn rfft_q31_bfp_with_scratch(
+    size: FftSize,
+    time_in: &[i32],
+    spec_re: &mut [i32],
+    spec_im: &mut [i32],
+    scratch: &mut [i32],
+) -> Result<i32, ConvError> {
+    let n = size.len();
+    if !fft_q31_supports_size(size) {
+        return Err(ConvError::UnsupportedFftSize { fft_size: n });
+    }
+    let bins = size.spectrum_bins();
+    if time_in.len() != n {
+        return Err(ConvError::MismatchedBufferLength {
+            expected: n,
+            actual: time_in.len(),
+        });
+    }
+    if spec_re.len() != bins {
+        return Err(ConvError::MismatchedBufferLength {
+            expected: bins,
+            actual: spec_re.len(),
+        });
+    }
+    if spec_im.len() != bins {
+        return Err(ConvError::MismatchedBufferLength {
+            expected: bins,
+            actual: spec_im.len(),
+        });
+    }
+    let req_scratch = rfft_q31_scratch_len_i32(size);
+    if scratch.len() < req_scratch {
+        return Err(ConvError::WorkspaceTooSmall {
+            required: req_scratch,
+            provided: scratch.len(),
+        });
+    }
+
+    let mut state = FixedQ31StagedFftState::new();
+    let mut exp = 0i32;
+    let steps = fft_q31_staged_steps(size);
+    for step in 0..steps {
+        if let Some(e) = rfft_q31_bfp_step_with_scratch(
+            size, step, time_in, spec_re, spec_im, scratch, &mut state,
+        )? {
+            exp = e;
+        }
+    }
+    Ok(exp)
+}
+
+/// Executes one bounded-cost normalized inverse Q1.31 BFP-32 real FFT step
+/// (`step` in `0..fft_q31_staged_steps(size)`) inside caller-owned `scratch`
+/// (`scratch.len() >= irfft_q31_scratch_len_i32(size)`).
+///
+/// - `spec_re`, `spec_im` (`len == size.spectrum_bins()`) and `exponent` are read only at
+///   `step == 0` (the slices may be `&[]` on later steps). DC and Nyquist imaginary components
+///   are treated as `0` to enforce Hermitian symmetry.
+/// - `time_out` (`len == size.len()`) is written only on the final step
+///   (`step + 1 == fft_q31_staged_steps(size)`), including `1 / N` normalization and symmetric
+///   saturation to `[-i32::MAX, +i32::MAX]`.
+/// - Returns `Ok(Some(sat_count))` on the final step and `Ok(None)` on intermediate steps,
+///   bit-identical to [`irfft_q31_bfp_with_scratch`].
+///
+/// # Errors
+/// - [`ConvError::UnsupportedFftSize`] if `size` is outside `N64..=N2048`.
+/// - [`ConvError::InvalidStateTransition`] if `step >= fft_q31_staged_steps(size)`.
+/// - [`ConvError::WorkspaceTooSmall`] if `scratch.len() < irfft_q31_scratch_len_i32(size)`.
+/// - [`ConvError::MismatchedBufferLength`] if `spec_re`/`spec_im` (at `step == 0`) or `time_out`
+///   (on the final step) have the wrong length.
+#[cfg(rtconv_fft_q31)]
+#[allow(clippy::too_many_arguments)]
+pub fn irfft_q31_bfp_step_with_scratch(
+    size: FftSize,
+    step: usize,
+    spec_re: &[i32],
+    spec_im: &[i32],
+    exponent: i32,
+    time_out: &mut [i32],
+    scratch: &mut [i32],
+    state: &mut FixedQ31StagedFftState,
+) -> Result<Option<u64>, ConvError> {
+    let n = size.len();
+    if !fft_q31_supports_size(size) {
+        return Err(ConvError::UnsupportedFftSize { fft_size: n });
+    }
+    let total_steps = fft_q31_staged_steps(size);
+    if step >= total_steps {
+        return Err(ConvError::InvalidStateTransition);
+    }
+    let req_scratch = irfft_q31_scratch_len_i32(size);
+    if scratch.len() < req_scratch {
+        return Err(ConvError::WorkspaceTooSmall {
+            required: req_scratch,
+            provided: scratch.len(),
+        });
+    }
+    let bins = size.spectrum_bins();
+    if step == 0 {
+        if spec_re.len() != bins {
+            return Err(ConvError::MismatchedBufferLength {
+                expected: bins,
+                actual: spec_re.len(),
+            });
+        }
+        if spec_im.len() != bins {
+            return Err(ConvError::MismatchedBufferLength {
+                expected: bins,
+                actual: spec_im.len(),
+            });
+        }
+        scratch[..bins].copy_from_slice(spec_re);
+        scratch[bins..2 * bins].copy_from_slice(spec_im);
+        // Enforce real DC and Nyquist bins so spurious imaginary values cannot distort headroom.
+        scratch[bins] = 0;
+        scratch[2 * bins - 1] = 0;
+    }
+    if step + 1 == total_steps && time_out.len() != n {
+        return Err(ConvError::MismatchedBufferLength {
+            expected: n,
+            actual: time_out.len(),
+        });
+    }
+
+    let e_x = exponent.saturating_sub(31);
+    let res = q31_irfft_step(n, step, e_x, &mut scratch[..req_scratch], state);
+    if let Some(e_t) = res {
+        if state.zero {
+            time_out.fill(0);
+            return Ok(Some(0));
+        }
+        let sh = e_t.saturating_add(31);
+        let mut sats = 0u64;
+        for (i, dst) in time_out.iter_mut().enumerate() {
+            let v = q31_irfft_sample(&scratch[..req_scratch], n, i);
+            let (q, sat) = scale_rne_sat(v, sh, -(i32::MAX as i64), i32::MAX as i64);
+            *dst = q as i32;
+            if sat {
+                sats = sats.saturating_add(1);
+            }
+        }
+        Ok(Some(sats))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Computes normalized inverse complex-to-real Q1.31 BFP-32 FFT (`N = 64 ..= 2048`) inside
+/// caller-owned `scratch` (`scratch.len() >= irfft_q31_scratch_len_i32(size)`).
+///
+/// Applies `1 / N` normalization in the block exponent, rounds once (RNE) to Q1.31 with
+/// symmetric saturation to `[-i32::MAX, +i32::MAX]`, and returns the number of saturated output
+/// samples. Bit-identical to running [`irfft_q31_bfp_step_with_scratch`] over all steps.
+///
+/// # Errors
+/// - [`ConvError::UnsupportedFftSize`] if `size` is outside `N64..=N2048`.
+/// - [`ConvError::MismatchedBufferLength`] if `spec_re.len() != N/2 + 1`,
+///   `spec_im.len() != N/2 + 1`, or `time_out.len() != N`.
+/// - [`ConvError::WorkspaceTooSmall`] if `scratch.len() < 2 * N + 2`.
+#[cfg(rtconv_fft_q31)]
+pub fn irfft_q31_bfp_with_scratch(
+    size: FftSize,
+    spec_re: &[i32],
+    spec_im: &[i32],
+    exponent: i32,
+    time_out: &mut [i32],
+    scratch: &mut [i32],
+) -> Result<u64, ConvError> {
+    let n = size.len();
+    if !fft_q31_supports_size(size) {
+        return Err(ConvError::UnsupportedFftSize { fft_size: n });
+    }
+    let bins = size.spectrum_bins();
+    if spec_re.len() != bins {
+        return Err(ConvError::MismatchedBufferLength {
+            expected: bins,
+            actual: spec_re.len(),
+        });
+    }
+    if spec_im.len() != bins {
+        return Err(ConvError::MismatchedBufferLength {
+            expected: bins,
+            actual: spec_im.len(),
+        });
+    }
+    if time_out.len() != n {
+        return Err(ConvError::MismatchedBufferLength {
+            expected: n,
+            actual: time_out.len(),
+        });
+    }
+    let req_scratch = irfft_q31_scratch_len_i32(size);
+    if scratch.len() < req_scratch {
+        return Err(ConvError::WorkspaceTooSmall {
+            required: req_scratch,
+            provided: scratch.len(),
+        });
+    }
+
+    let mut state = FixedQ31StagedFftState::new();
+    let mut sats = 0u64;
+    let steps = fft_q31_staged_steps(size);
+    for step in 0..steps {
+        if let Some(s) = irfft_q31_bfp_step_with_scratch(
+            size, step, spec_re, spec_im, exponent, time_out, scratch, &mut state,
+        )? {
+            sats = s;
+        }
+    }
+    Ok(sats)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,27 +1311,36 @@ mod tests {
                 let reference = dft(&xf);
 
                 let mut buf32 = vec![0i32; q31_irfft_words(n)];
-                let mut buf16 = vec![0i16; 2 * q31_irfft_words(n)];
                 let e32 = forward(&x, e_in, &mut buf32[..]);
+                #[cfg(feature = "fixed-fft")]
+                let mut buf16 = vec![0i16; 2 * q31_irfft_words(n)];
+                #[cfg(feature = "fixed-fft")]
                 let e16 = forward(&x, e_in, &mut buf16[..]);
+                #[cfg(feature = "fixed-fft")]
                 assert_eq!(e32, e16);
                 let (mut s, mut err) = (0.0, 0.0);
                 for (k, &(r, i)) in reference.iter().enumerate() {
                     let scale = (2.0f64).powi(e32);
                     let gr = buf32[k] as f64 * scale;
                     let gi = buf32[n / 2 + 1 + k] as f64 * scale;
-                    assert_eq!(buf32[k], buf16[..].ld(k));
-                    assert_eq!(buf32[n / 2 + 1 + k], buf16[..].ld(n / 2 + 1 + k));
+                    #[cfg(feature = "fixed-fft")]
+                    {
+                        assert_eq!(buf32[k], buf16[..].ld(k));
+                        assert_eq!(buf32[n / 2 + 1 + k], buf16[..].ld(n / 2 + 1 + k));
+                    }
                     s += r * r + i * i;
                     err += (r - gr).powi(2) + (i - gi).powi(2);
                 }
                 let fwd = snr_db(s, err);
                 let et = inverse(n, e32, &mut buf32[..]);
+                #[cfg(feature = "fixed-fft")]
                 let et16 = inverse(n, e16, &mut buf16[..]);
+                #[cfg(feature = "fixed-fft")]
                 assert_eq!(et, et16);
                 let (mut s, mut err) = (0.0, 0.0);
                 for (t, &v) in xf.iter().enumerate() {
                     let got = q31_irfft_sample(&buf32[..], n, t) as f64 * (2.0f64).powi(et);
+                    #[cfg(feature = "fixed-fft")]
                     assert_eq!(
                         q31_irfft_sample(&buf32[..], n, t),
                         q31_irfft_sample(&buf16[..], n, t)
@@ -884,6 +1453,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "fixed-fft")]
     #[test]
     fn q15_storage_and_accumulator_helpers() {
         let n = 128;
