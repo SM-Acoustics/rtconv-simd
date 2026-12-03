@@ -28,8 +28,8 @@
 //! `... > auto_bench.csv` keeps both the data and its provenance.
 
 /// The `f32` engines exist only where the native domain is `f32` (a hardware FPU, without
-/// `native-q15` or `native-q31`); elsewhere the bench has nothing to measure.
-#[cfg(not(any(rtconv_no_fpu, rtconv_native_q31)))]
+/// `native-q31`); elsewhere the bench has nothing to measure.
+#[cfg(not(rtconv_no_fpu))]
 mod bench {
     use rtconv_simd::auto::{AutoConvolver, engine_len_f32};
     use rtconv_simd::nonuniform::{ClearancePolicy, CostModel, OptimizerScratchCell};
@@ -386,12 +386,12 @@ mod bench {
     }
 }
 
-#[cfg(not(any(rtconv_no_fpu, rtconv_native_q31)))]
+#[cfg(not(rtconv_no_fpu))]
 fn main() {
     bench::main();
 }
 
-#[cfg(any(rtconv_no_fpu, rtconv_native_q31))]
+#[cfg(rtconv_no_fpu)]
 fn main() {
     println!(
         "auto_selection_bench measures the f32 engines; the native domain of this build is fixed point"

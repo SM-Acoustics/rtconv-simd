@@ -3,17 +3,18 @@
 
 //! Zero-configuration convolution: load a FIR artifact, get the right engine.
 //!
-//! [`AutoConvolver`] picks, at `prepare` time and without any user tuning:
+//! [`AutoConvolver`] operates exclusively in the two professional numeric domains (`f32` and
+//! `Q1.31` / BFP-32) and picks, at `prepare` time and without any user tuning:
 //!
 //! 1. **Numeric domain** from the workspace element type. [`NativeElem`] resolves at compile
 //!    time to `f32` on targets with a hardware FPU (x86/x86-64, AArch64, WASM, ARM `eabihf`,
 //!    RISC-V with the `F` extension such as ESP32-P4 `riscv32imafc`) and to `i32` (Q1.31 with
 //!    32-bit-mantissa block-floating-point FFTs) on FPU-less targets (RISC-V without `F` such
 //!    as ESP32-C6 `riscv32imac`, soft-float ARM such as Cortex-M0/M3, AVR, MSP430); see
-//!    [`HAS_HARDWARE_FPU`]. The `native-q15` feature selects the compact Q1.15 profile instead
-//!    (`i16`, about half the workspace bytes, 16-bit dynamic range: for extremely limited
-//!    targets, not for professional audio). Passing an explicit `&mut [f32]`, `&mut [i32]` or
-//!    `&mut [i16]` workspace overrides the choice where that domain is compiled.
+//!    [`HAS_HARDWARE_FPU`]. Passing an explicit `&mut [f32]` or `&mut [i32]` workspace overrides
+//!    the choice where that domain is compiled. Legacy Q1.15 engines (`FixedQ15*`) remain
+//!    available for explicit manual use behind the opt-in `fixed-q15` / `fixed-fft` /
+//!    `fixed-nonuniform` features and are never compiled or selected by `auto`.
 //! 2. **Engine and partition size** from the IR length and the environment, with an engine-level
 //!    cost model per target ([`SelectionProfile`], built on the kernel tables of
 //!    [`CostModel`](crate::plan::CostModel), Wefers 2015 / García 2002). Each candidate gets a predicted **mean** cost
@@ -30,12 +31,13 @@
 //!      [`ClearancePolicy::Strategy2`], running zero-alloc in the caller workspace). On the
 //!      measured host the hybrid wins up to tens of thousands of taps in the worst callback; the
 //!      non-uniform engine wins the mean earlier but concentrates its transforms.
-//!    - `Q1.15`: direct FIR up to [`Q15_DIRECT_MAX_TAPS`] taps, otherwise cost-optimized
-//!      [`FixedQ15NonUniformConvolver`] (`B <= 1024 / N2048`) planned with
-//!      [`CostModel::esp32_c6_q15_estimate`](crate::plan::CostModel::esp32_c6_q15_estimate) inside the caller workspace. The planner runs on
-//!      an exact integer image of that model, so it needs no floating point.
-//! 3. **Gain headroom** for Q1.15: filters whose peak tap exceeds `1.0` are scaled by `2^-s`
-//!    on load and the output is scaled back by `2^s` with saturation (telemetry in
+//!    - `Q1.31`: chooses among `FixedQ31DirectConvolver` (with FIR Type I folding where faster;
+//!      or opt-in `FixedQ31ApproxDirectConvolver` under `approx-q31-direct` for Type I filters up
+//!      to [`Q31_DIRECT_MAX_TAPS`] taps), zero-latency `FixedQ31HybridConvolver` (burst tail),
+//!      and cost-optimized `FixedQ31NonUniformConvolver` (`B <= 1024 / N2048`) planned with an
+//!      exact integer Viterbi DP inside the caller workspace.
+//! 3. **Gain headroom** for Q1.31: filters whose peak tap exceeds `1.0` are scaled by `2^-s`
+//!    on load and the output is scaled back by `2^s` with symmetric saturation (telemetry in
 //!    [`AutoConvolver::saturation_count`]).
 //!
 //! ## Q1.31 domain (native without an FPU; feature `fixed-q31` or `native-q31` elsewhere)
@@ -51,28 +53,18 @@
 //! `FixedQ31ApproxDirectConvolver` for the filters it accepts (odd length, exactly
 //! even-symmetric, sum of magnitudes below about 4.0); [`AutoConvolver::info`] then reports
 //! [`AutoEngine::FixedQ31ApproxDirect`]. Every other filter, and every build without the
-//! feature, keeps the exact engines. Same zero
-//! latency, gain headroom and single-workspace model; [`AutoConvolver::process_i32`] is the
-//! native I/O. A Q1.31 workspace needs about twice the bytes of a Q1.15 one
-//! ([`workspace_len_q31`]); targets that cannot afford it opt into the compact Q1.15 profile
-//! with `native-q15`, which then compiles no Q1.31 engine unless `fixed-q31` is enabled.
+//! feature, keeps the exact engines. Same zero latency, gain headroom and single-workspace model;
+//! [`AutoConvolver::process_i32`] is the native I/O, while [`AutoConvolver::process_i16`] and
+//! [`AutoConvolver::process_f32`] convert at the boundary with integer arithmetic.
 //!
-//! ## Compact Q1.15 profile (`native-q15`)
-//! `NativeElem = i16` with the Q1.15 engines: direct FIR up to [`Q15_DIRECT_MAX_TAPS`] taps,
-//! otherwise [`FixedQ15NonUniformConvolver`] with 16-bit block-floating-point spectra. The
-//! format bounds the dynamic range to about 98 dB (16-bit samples) and long IRs to the
-//! spectrum-storage limit (about 82 dB measured on a 4,096-tap rePhase correction), so it is
-//! meant for extremely RAM-limited targets, voice and monitoring paths, not for professional
-//! audio. An `i16` workspace selects it explicitly on any target.
-//!
-//! ## FPU-less builds (`cfg(rtconv_no_fpu)`, or the `native-q15` / `native-q31` features)
+//! ## FPU-less builds (`cfg(rtconv_no_fpu)`, or the `native-q31` feature)
 //! The `f32` engines are **not part of** [`AutoConvolver`] there: the engine enum only holds
-//! the fixed-point families, `f32` workspaces are not accepted ([`AutoElem`] is implemented for
-//! `i32` and `i16` only), and [`AutoConvolver::prepare_f32`] quantizes the taps to Q1.31 from
-//! their IEEE bit patterns (round to nearest even, exact headroom shift) and prepares the
-//! native fixed-point engines. `f32` I/O ([`AutoConvolver::process_f32`]) is converted with
-//! integer arithmetic. Nothing in the automatic layer then executes a floating-point operation, so no
-//! soft-float routine, `f32` FFT or twiddle ROM is linked. The explicit `f32` engines
+//! the Q1.31 family, `f32` workspaces are not accepted ([`AutoElem`] is implemented for `i32`
+//! only), and [`AutoConvolver::prepare_f32`] quantizes the taps to Q1.31 from their IEEE bit
+//! patterns (round to nearest even, exact headroom shift) and prepares the native Q1.31 engines.
+//! `f32` I/O ([`AutoConvolver::process_f32`]) is converted with integer arithmetic. Nothing in
+//! the automatic layer then executes a floating-point operation, so no soft-float routine, `f32`
+//! FFT or twiddle ROM is linked. The explicit `f32` engines
 //! ([`DirectConvolver`](crate::DirectConvolver), [`HybridConvolver`](crate::HybridConvolver),
 //! [`NonUniformConvolver`](crate::engine::nonuniform::NonUniformConvolver)) stay public for deliberate soft-float
 //! use.
@@ -99,30 +91,24 @@
 
 #[cfg(not(rtconv_no_fpu))]
 use crate::dsp::backend::SimdBackend;
-use crate::dsp::fixed::block_float::q31_to_q15;
 #[cfg(not(rtconv_no_fpu))]
 use crate::dsp::simd_fft::SimdFixedFftBackend;
 #[cfg(not(rtconv_no_fpu))]
 use crate::engine::direct::f32::{DirectConfig, DirectConvolver};
-use crate::engine::direct::q15::{FixedQ15DirectConfig, FixedQ15DirectConvolver};
 #[cfg(not(rtconv_no_fpu))]
 use crate::engine::hybrid::f32::{HybridConfig, HybridConvolver};
 #[cfg(not(rtconv_no_fpu))]
 use crate::engine::nonuniform::NonUniformConvolver;
-use crate::engine::nonuniform::q15::FixedQ15NonUniformConvolver;
 use crate::error::ConvError;
 use crate::formats::artifact::FirArtifact;
-#[cfg(any(not(rtconv_no_fpu), rtconv_q31))]
-use crate::formats::numconv::q31_to_f32_rne;
-use crate::formats::numconv::{
-    Ieee, f32_to_q15_rne_sat, f32_to_q31_rne, ieee_exceeds_q15_headroom, q15_to_f32_exact,
-};
+#[cfg(rtconv_q31)]
+use crate::formats::numconv::{Ieee, ieee_exceeds_q15_headroom};
+use crate::formats::numconv::{f32_to_q31_rne, q31_to_f32_rne};
 #[cfg(not(rtconv_no_fpu))]
 use crate::plan::optimizer::optimize_in_f32_scratch;
-use crate::plan::optimizer::{
-    ESP32_C6_Q15_INTEGER_MODEL, optimize_in_i16_scratch, optimizer_scratch_len_f32,
-    optimizer_scratch_len_i16,
-};
+#[cfg(rtconv_q31)]
+use crate::plan::optimizer::{ESP32_C6_Q15_INTEGER_MODEL, optimize_in_i32_scratch};
+use crate::plan::optimizer::{optimizer_scratch_len_f32, optimizer_scratch_len_i32};
 use crate::plan::{ClearancePolicy, OPTIMIZER_BLOCK_SIZES};
 
 mod select;
@@ -145,23 +131,18 @@ pub use crossover::crossover_from_artifact;
 /// a soft-float ABI and no VFP (Cortex-M0/M3, `thumbv7em-none-eabi`), Xtensa ESP32-S2, AVR,
 /// and MSP430; hardware FPU otherwise (x86/x86-64, AArch64, WASM, `eabihf` ARM such as
 /// Cortex-M4F/M7, RISC-V `imafc`/`gc` such as ESP32-P4). Stable Rust does not expose the RISC-V
-/// `F` extension as `cfg(target_feature)`, which is why a build script is used. The
-/// `native-q15` and `native-q31` features force the fixed-point domain on any target.
+/// `F` extension as `cfg(target_feature)`, which is why a build script is used. The `native-q31`
+/// feature forces the Q1.31 domain on any target.
 pub const HAS_HARDWARE_FPU: bool = !cfg!(rtconv_no_fpu);
 
 /// Workspace element of the native numeric domain: `f32` with a hardware FPU, `i32` (Q1.31)
-/// without one, `i16` (Q1.15) in the compact `native-q15` profile. See [`HAS_HARDWARE_FPU`].
+/// without one or under `native-q31`. See [`HAS_HARDWARE_FPU`].
 #[cfg(not(rtconv_no_fpu))]
 pub type NativeElem = f32;
 
-/// Workspace element of the native numeric domain: `i16` (Q1.15) in the compact `native-q15`
-/// profile (without `native-q31`), on any target. See [`HAS_HARDWARE_FPU`].
-#[cfg(all(rtconv_no_fpu, not(rtconv_native_q31)))]
-pub type NativeElem = i16;
-
-/// Workspace element of the native numeric domain: `i32` (Q1.31) on FPU-less targets (unless
-/// `native-q15` selects the compact profile) and with the `native-q31` feature on any target.
-#[cfg(rtconv_native_q31)]
+/// Workspace element of the native numeric domain: `i32` (Q1.31) on FPU-less targets and with
+/// the `native-q31` feature on any target. See [`HAS_HARDWARE_FPU`].
+#[cfg(rtconv_no_fpu)]
 pub type NativeElem = i32;
 
 /// Numeric domain an [`AutoConvolver`] runs in.
@@ -169,21 +150,16 @@ pub type NativeElem = i32;
 pub enum NumericDomain {
     /// IEEE `f32` engines (direct / hybrid / non-uniform, `fearless_simd` where available).
     Float32,
-    /// Q1.15 fixed-point engines with block-floating-point FFTs (no FPU required): the compact
-    /// profile, native with `native-q15`.
-    FixedQ15,
     /// Q1.31 fixed-point engines for 24/32-bit audio: native on FPU-less targets and with
     /// `native-q31`, available elsewhere with `fixed-q31`.
     FixedQ31,
 }
 
 /// Native numeric domain for the compilation target.
-pub const NATIVE_DOMAIN: NumericDomain = if cfg!(rtconv_native_q31) {
-    NumericDomain::FixedQ31
-} else if HAS_HARDWARE_FPU {
+pub const NATIVE_DOMAIN: NumericDomain = if HAS_HARDWARE_FPU {
     NumericDomain::Float32
 } else {
-    NumericDomain::FixedQ15
+    NumericDomain::FixedQ31
 };
 
 // ------------------------------------------------------------------------------------------
@@ -204,11 +180,6 @@ pub enum AutoEngine {
     /// `f32` zero-latency cost-optimized non-uniform convolver
     /// ([`NonUniformConvolver`](crate::engine::nonuniform::NonUniformConvolver)).
     NonUniform,
-    /// Q1.15 direct FIR ([`FixedQ15DirectConvolver`]).
-    FixedDirect,
-    /// Q1.15/BFP zero-latency cost-optimized non-uniform convolver
-    /// ([`FixedQ15NonUniformConvolver`]).
-    FixedNonUniform,
     /// Q1.31 direct FIR (`FixedQ31DirectConvolver`, FIR Type I folding when symmetric, except on
     /// `riscv32`).
     FixedQ31Direct,
@@ -227,16 +198,10 @@ pub enum AutoEngine {
     FixedQ31NonUniform,
 }
 
-/// Longest IR handled by the Q1.15 direct engine before switching to the non-uniform engine.
-///
-/// Heuristic from operation counts (the NUPC head alone costs 32–64 MACs plus a radix-2 FFT pair
-/// per partition block); not yet validated by on-device cycle measurements.
-pub const Q15_DIRECT_MAX_TAPS: usize = 128;
-
 const AUTO_F32_MAX_FDL_STAGES: usize = 4;
-const AUTO_Q15_MAX_FDL_STAGES: usize = 3;
+const AUTO_Q31_MAX_FDL_STAGES: usize = 3;
 const AUTO_F32_MAX_BLOCK: usize = 8192;
-const AUTO_Q15_MAX_BLOCK: usize = 1024;
+const AUTO_Q31_MAX_BLOCK: usize = 1024;
 
 const fn max(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
@@ -302,15 +267,6 @@ pub const fn select_f32_with(taps: usize, hints: &AutoHints) -> AutoEngine {
     SelectionProfile::for_target_f32().select_f32(clamp_taps(taps), hints)
 }
 
-/// Selects the Q1.15 engine for `taps` coefficients.
-pub const fn select_q15(taps: usize) -> AutoEngine {
-    if taps <= Q15_DIRECT_MAX_TAPS {
-        AutoEngine::FixedDirect
-    } else {
-        AutoEngine::FixedNonUniform
-    }
-}
-
 /// `const fn` upper bound on `f32` workspace elements required by both
 /// `optimize_in_f32_scratch` and `NonUniformConvolver::memory_requirements` for any causal
 /// Strategy-2 plan of `taps` samples with `<= AUTO_F32_MAX_FDL_STAGES` strictly increasing FDL
@@ -367,26 +323,12 @@ const fn nupc_upper_bound_f32(taps: usize, callback: usize) -> usize {
     max(engine_ub, opt_sc)
 }
 
-/// `const fn` upper bound (by construction, checked in the same way as the `f32` one) on `i16`
-/// workspace elements required by both
-/// `optimize_in_i16_scratch` and `FixedQ15NonUniformConvolver::memory_requirements` for any
-/// causal Strategy-2 plan of `taps` samples with `<= AUTO_Q15_MAX_FDL_STAGES` strictly increasing
-/// FDL stages (`B <= auto_max_block(taps, AUTO_Q15_MAX_BLOCK)`).
-const fn nupc_upper_bound_q15(taps: usize, callback: usize) -> usize {
-    if taps <= Q15_DIRECT_MAX_TAPS {
-        return 2 * taps;
-    }
-    nupc_upper_bound_fixed(taps, callback)
-}
-
-/// Words (`i16` for Q1.15, `i32` for Q1.31) of the fixed-point NUPC engine plus the in-place
-/// integer planner scratch for `taps > 32`. The Q1.31 engine needs no more words than the Q1.15
-/// one (its accumulators take `4 * bins` instead of `8 * bins` words, everything else counts
-/// alike), and the `i32` planner scratch no more than the `i16` one.
-const fn nupc_upper_bound_fixed(taps: usize, callback: usize) -> usize {
-    let b_max = auto_max_block(taps, AUTO_Q15_MAX_BLOCK, callback);
+/// `i32` words of the Q1.31 NUPC engine plus the in-place integer planner scratch for
+/// `taps > 32`.
+const fn nupc_upper_bound_q31(taps: usize, callback: usize) -> usize {
+    let b_max = auto_max_block(taps, AUTO_Q31_MAX_BLOCK, callback);
     if b_max == 0 {
-        return 2 * taps;
+        return 3 * taps;
     }
     let mut eligible_count = 0usize;
     let mut i = 0;
@@ -397,7 +339,7 @@ const fn nupc_upper_bound_fixed(taps: usize, callback: usize) -> usize {
         }
         i += 1;
     }
-    let s_eff = min(AUTO_Q15_MAX_FDL_STAGES, eligible_count);
+    let s_eff = min(AUTO_Q31_MAX_FDL_STAGES, eligible_count);
     let b_cap = OPTIMIZER_BLOCK_SIZES[eligible_count - 1];
     let mut sum_b = 0usize;
     let mut j = 0;
@@ -405,16 +347,17 @@ const fn nupc_upper_bound_fixed(taps: usize, callback: usize) -> usize {
         sum_b += OPTIMIZER_BLOCK_SIZES[eligible_count - 1 - j];
         j += 1;
     }
-    // state + spectral: 2*L_0 + shared_in + sum(4*P_s*(B_s+1) + 2*P_s + 8*(B_s+1))
+    // state + spectral: 3*L_0 + shared_in + sum(4*P_s*(B_s+1) + 2*P_s + 4*(B_s+1))
+    // bounded conservatively using the 4*taps + 8*sum_b envelope.
     let shared_in = max(2 * b_cap, taps);
     let state_spec =
         4 * taps + shared_in + 4 * (b_cap - 1) + 6 * (taps / 32 + s_eff) + 8 * sum_b + 8 * s_eff;
-    // Power-of-two Q1.23 output rings: 2 words/sample * sum(2 * B_s) = 4 * sum_B
+    // Power-of-two Q16.47 output rings: 2 i32 words/sample * sum(2 * B_s) = 4 * sum_B
     let delay = 4 * sum_b;
-    // Shared scratch: spec_re + spec_im (2*(b_cap+1)) + time_scratch (2 * b_cap)
+    // Shared overlap-save time scratch: max(N_s) = 2 * b_cap (bounded generously by 4 * b_cap + 2)
     let scratch = 4 * b_cap + 2;
     let engine_ub = state_spec + delay + scratch;
-    let opt_sc = optimizer_scratch_len_i16(taps, b_cap, AUTO_Q15_MAX_FDL_STAGES);
+    let opt_sc = optimizer_scratch_len_i32(taps, b_cap, AUTO_Q31_MAX_FDL_STAGES);
     max(engine_ub, opt_sc)
 }
 
@@ -453,26 +396,6 @@ pub const fn engine_len_f32_with(taps: usize, hints: &AutoHints) -> usize {
     }
 }
 
-/// Engine workspace (`i16` elements) required by [`select_q15`]`(taps)`.
-///
-/// Exact (`2 * taps`) for `FixedDirect` (`<= Q15_DIRECT_MAX_TAPS`); an upper bound by construction
-/// for cost-optimized `FixedNonUniform` (covering both in-place Viterbi DP scratch and
-/// `FixedQ15NonUniformConvolver::memory_requirements`), verified exhaustively in the tests.
-pub const fn engine_len_q15(taps: usize) -> usize {
-    engine_len_q15_with(taps, &AutoHints::DEFAULT)
-}
-
-/// [`engine_len_q15`] for planning against callbacks of `hints.callback_len` samples.
-pub const fn engine_len_q15_with(taps: usize, hints: &AutoHints) -> usize {
-    if taps > AUTO_MAX_TAPS {
-        usize::MAX
-    } else if taps <= Q15_DIRECT_MAX_TAPS {
-        2 * taps
-    } else {
-        nupc_upper_bound_q15(taps, hints.callback())
-    }
-}
-
 /// Largest `f32` engine workspace over the filter lengths `1..=max_taps`, in `O(1)`.
 ///
 /// Every engine the selection can pick for a length `t <= max_taps` is bounded by one of three
@@ -506,26 +429,6 @@ pub const fn workspace_len_f32_with(max_taps: usize, hints: &AutoHints) -> usize
         return usize::MAX;
     }
     worst_engine_len_f32(max_taps, hints) + max_taps
-}
-
-/// Total `i16` workspace for any IR of up to `max_taps` taps in the Q1.15 domain
-/// (engine memory for the worst engine choice + `2 * max_taps` words of Q1.31 IR decode
-/// scratch).
-pub const fn workspace_len_q15(max_taps: usize) -> usize {
-    workspace_len_q15_with(max_taps, &AutoHints::DEFAULT)
-}
-
-/// [`workspace_len_q15`] for callbacks of `hints.callback_len` samples.
-pub const fn workspace_len_q15_with(max_taps: usize, hints: &AutoHints) -> usize {
-    if max_taps > AUTO_MAX_TAPS {
-        return usize::MAX;
-    }
-    let direct = if max_taps < Q15_DIRECT_MAX_TAPS {
-        max_taps
-    } else {
-        Q15_DIRECT_MAX_TAPS
-    };
-    max(engine_len_q15_with(max_taps, hints), 2 * direct) + 2 * max_taps
 }
 
 /// Longest filter that the opt-in approximate Q1.31 direct engine accepts, and, with the
@@ -600,7 +503,7 @@ pub const fn engine_len_q31_with(taps: usize, hints: &AutoHints) -> usize {
     }
     match select_q31_with(taps, hints) {
         AutoEngine::FixedQ31Hybrid { block_size: b } => hybrid_len_q31(taps, b),
-        AutoEngine::FixedQ31NonUniform => nupc_upper_bound_fixed(taps, hints.callback()),
+        AutoEngine::FixedQ31NonUniform => nupc_upper_bound_q31(taps, hints.callback()),
         _ => direct_len_q31(taps),
     }
 }
@@ -615,15 +518,13 @@ const fn worst_engine_len_q31(max_taps: usize, hints: &AutoHints) -> usize {
         worst = max(worst, hybrid_len_q31(max_taps, cap));
     }
     if max_taps >= profile.nupc_gate(hints.objective) {
-        worst = max(worst, nupc_upper_bound_fixed(max_taps, hints.callback()));
+        worst = max(worst, nupc_upper_bound_q31(max_taps, hints.callback()));
     }
     worst
 }
 
 /// Total `i32` workspace for any IR of up to `max_taps` taps in the Q1.31 domain (worst engine
-/// choice + `max_taps` words of Q1.31 IR decode scratch). Memory criterion: a Q1.31 workspace
-/// has about as many words as the Q1.15 one but twice the bytes, so targets that cannot afford
-/// it select the compact Q1.15 profile with `native-q15` or an `i16` workspace.
+/// choice + `max_taps` words of Q1.31 IR decode scratch).
 pub const fn workspace_len_q31(max_taps: usize) -> usize {
     workspace_len_q31_with(max_taps, &AutoHints::DEFAULT)
 }
@@ -652,12 +553,10 @@ pub const fn workspace_len(max_taps: usize) -> usize {
 
 /// [`workspace_len`] for the engines selected under `hints`.
 pub const fn workspace_len_with(max_taps: usize, hints: &AutoHints) -> usize {
-    if cfg!(rtconv_native_q31) {
-        workspace_len_q31_with(max_taps, hints)
-    } else if HAS_HARDWARE_FPU {
+    if HAS_HARDWARE_FPU {
         workspace_len_f32_with(max_taps, hints)
     } else {
-        workspace_len_q15_with(max_taps, hints)
+        workspace_len_q31_with(max_taps, hints)
     }
 }
 
@@ -697,17 +596,14 @@ mod sealed {
     pub trait Sealed {}
     #[cfg(not(rtconv_no_fpu))]
     impl Sealed for f32 {}
-    impl Sealed for i16 {}
     #[cfg(rtconv_q31)]
     impl Sealed for i32 {}
 }
 
-/// Workspace element type selecting the numeric domain (`f32`, `i16` = Q1.15 or `i32` =
-/// Q1.31). Sealed.
+/// Workspace element type selecting the numeric domain (`f32` or `i32` = Q1.31). Sealed.
 ///
-/// Implemented for `f32` only on targets with a hardware FPU, and for `i32` wherever the Q1.31
-/// engines are compiled (FPU-less targets outside the compact profile, `fixed-q31`,
-/// `native-q31`); `i16` is always accepted (see the module documentation).
+/// Implemented for `f32` on targets with a hardware FPU, and for `i32` wherever the Q1.31
+/// engines are compiled (FPU-less targets, `fixed-q31`, or `native-q31`).
 pub trait AutoElem: sealed::Sealed + Copy + 'static {
     /// Domain selected by this element type.
     const DOMAIN: NumericDomain;
@@ -730,6 +626,7 @@ pub trait AutoElem: sealed::Sealed + Copy + 'static {
 
 /// Exact integer headroom shift for `f32` taps (smallest `s <= 31` with
 /// `max|h|·2^-s <= 32767/32768`), rejecting non-finite taps.
+#[cfg(rtconv_q31)]
 fn f32_taps_headroom(ir: &[f32]) -> Result<u32, ConvError> {
     let mut shift = 0u32;
     for (index, &h) in ir.iter().enumerate() {
@@ -775,54 +672,6 @@ impl AutoElem for f32 {
         hints: &AutoHints,
     ) -> Result<AutoConvolver<'a>, ConvError> {
         AutoConvolver::prepare_f32_engines(ir, workspace, hints)
-    }
-}
-
-impl AutoElem for i16 {
-    const DOMAIN: NumericDomain = NumericDomain::FixedQ15;
-
-    fn prepare<'a>(
-        artifact: &FirArtifact<'_>,
-        channel: usize,
-        workspace: &'a mut [i16],
-        hints: &AutoHints,
-    ) -> Result<AutoConvolver<'a>, ConvError> {
-        let taps = artifact.frames();
-        let engine_len = engine_len_q15_with(taps, hints);
-        let need = engine_len.saturating_add(taps.saturating_mul(2));
-        if workspace.len() < need {
-            return Err(ConvError::WorkspaceTooSmall {
-                required: need,
-                provided: workspace.len(),
-            });
-        }
-        let shift = artifact.q15_headroom_shift(channel)?;
-        let (engine_ws, scratch) = workspace.split_at_mut(engine_len);
-        // Q1.31 taps stored as (hi, lo) `i16` word pairs in the scratch tail, so the FFT
-        // partitions get per-partition BFP coefficients from 24/32-bit/float sources.
-        let pairs = &mut scratch[..2 * taps];
-        artifact.for_each_q31(channel, shift, |i, v| {
-            pairs[2 * i] = (v >> 16) as i16;
-            pairs[2 * i + 1] = v as i16;
-        })?;
-        let pairs = &*pairs;
-        let tap = |i: usize| ((pairs[2 * i] as i32) << 16) | (pairs[2 * i + 1] as u16 as i32);
-        AutoConvolver::prepare_q31_with_hints(taps, tap, shift, engine_ws, hints)
-            .map(|c| c.with_rate(artifact.sample_rate()))
-    }
-
-    fn prepare_f32_taps<'a>(
-        ir: &[f32],
-        workspace: &'a mut [i16],
-        hints: &AutoHints,
-    ) -> Result<AutoConvolver<'a>, ConvError> {
-        if ir.is_empty() {
-            return Err(ConvError::EmptyIr);
-        }
-        let shift = f32_taps_headroom(ir)?;
-        // Finite taps always convert (`None` is NaN only, rejected above).
-        let tap = |i: usize| f32_to_q31_rne(ir[i], shift).map_or(0, |(v, _)| v);
-        AutoConvolver::prepare_q31_with_hints(ir.len(), tap, shift, workspace, hints)
     }
 }
 
@@ -890,9 +739,11 @@ pub struct AutoInfo {
     pub sample_rate: Option<u32>,
 }
 
-/// Engines reachable from the automatic layer. On FPU-less builds only the fixed-point
-/// families exist, so the `f32` engines, the `f32` FFT and its twiddle ROM are never linked.
-#[allow(clippy::large_enum_variant)]
+/// Engines reachable from the automatic layer. On FPU-less builds only the Q1.31 family exists,
+/// so the `f32` engines, the `f32` FFT and its twiddle ROM are never linked; legacy Q1.15
+/// engines are never part of the automatic layer.
+// Under rtconv_no_fpu only Q31* variants exist, so all variants share the Q31 prefix.
+#[allow(clippy::large_enum_variant, clippy::enum_variant_names)]
 enum Engine<'a> {
     #[cfg(not(rtconv_no_fpu))]
     Direct(DirectConvolver<'a>),
@@ -900,8 +751,6 @@ enum Engine<'a> {
     Hybrid(HybridConvolver<'a, SimdFixedFftBackend>),
     #[cfg(not(rtconv_no_fpu))]
     NonUniform(NonUniformConvolver<'a, SimdFixedFftBackend>),
-    FixedDirect(FixedQ15DirectConvolver<'a>),
-    FixedNonUniform(FixedQ15NonUniformConvolver<'a>),
     #[cfg(rtconv_q31)]
     Q31Direct(crate::engine::direct::q31::FixedQ31DirectConvolver<'a>),
     #[cfg(feature = "approx-q31-direct")]
@@ -914,7 +763,7 @@ enum Engine<'a> {
 
 /// Zero-latency, zero-allocation convolver that configures itself from the FIR it is given.
 ///
-/// All signal buffers, FDL spectra, and Q1.15 accumulators live inside the caller-supplied
+/// All signal buffers, FDL spectra, and Q1.31 accumulators live inside the caller-supplied
 /// workspace; the `AutoConvolver` value itself holds only compact engine metadata and scheduler
 /// state.
 pub struct AutoConvolver<'a> {
@@ -933,8 +782,8 @@ fn check_hints(hints: &AutoHints) -> Result<(), ConvError> {
     }
 }
 
-/// Conversion chunk of the Q1.15 I/O paths (and the interleaved stereo ones): two stack buffers
-/// of this many samples. Not the callback length: engines take any block length.
+/// Conversion chunk of `i16` I/O on `f32` engines and interleaved `i16` stereo: two stack
+/// buffers of this many samples. Not the callback length: engines take any block length.
 const IO_CHUNK: usize = 64;
 /// Conversion chunk for non-native I/O on the Q1.31 engines and for interleaved Q1.31 stereo
 /// (two 32-byte stack buffers): small enough that the converting wrapper plus the deepest
@@ -970,8 +819,8 @@ impl<'a> AutoConvolver<'a> {
 
     /// Prepares `channel` of `artifact` in the numeric domain of `E` (use [`NativeElem`] /
     /// [`AutoWorkspace`] for the target's natural domain). The workspace must hold at least
-    /// [`workspace_len_f32`] / [`workspace_len_q31`] / [`workspace_len_q15`] of the IR length;
-    /// its tail is used as IR decode scratch during preparation.
+    /// [`workspace_len_f32`] / [`workspace_len_q31`] of the IR length; its tail is used as IR
+    /// decode scratch during preparation.
     pub fn from_artifact<E: AutoElem>(
         artifact: &FirArtifact<'_>,
         channel: usize,
@@ -983,8 +832,7 @@ impl<'a> AutoConvolver<'a> {
     /// [`Self::from_artifact`] with environment hints ([`AutoHints`]): the callback length the
     /// engine is planned for, the objective it minimizes, and the stream sample rate checked
     /// against the artifact's. The workspace must hold [`workspace_len_f32_with`] /
-    /// [`workspace_len_q31_with`] / [`workspace_len_q15_with`] of the IR length and the same
-    /// hints.
+    /// [`workspace_len_q31_with`] of the IR length and the same hints.
     ///
     /// # Errors
     /// [`ConvError::InvalidBlockSize`] if `hints.callback_len` is `0` or above
@@ -1013,22 +861,19 @@ impl<'a> AutoConvolver<'a> {
     /// - Hardware FPU: the `f32` engines (`workspace.len() >= engine_len_f32(ir.len())`).
     /// - FPU-less build or `native-q31` (`i32`): the **Q1.31** engines
     ///   (`>= engine_len_q31(ir.len())` words).
-    /// - Compact profile `native-q15` (`i16`): the **Q1.15** engines
-    ///   (`>= engine_len_q15(ir.len())` words).
     ///
-    /// In the fixed-point domains no floating-point operation is executed: each tap is
-    /// decomposed from [`f32::to_bits`] (sign, exponent, significand per IEEE Std 754-1985
-    /// §3.2.1), the headroom shift `s` is the smallest with `max|h| * 2^-s <= 32767/32768`
-    /// (exact integer comparison, as [`FirArtifact::q15_headroom_shift`]), and the taps are
-    /// converted to Q1.31 as `RNE(h * 2^(31 - s))` (round to nearest, ties to even, §4.1). The
-    /// result is identical to [`Self::from_artifact`] on a raw `f32` artifact holding the same
-    /// taps.
+    /// In the Q1.31 domain no floating-point operation is executed: each tap is decomposed from
+    /// [`f32::to_bits`] (sign, exponent, significand per IEEE Std 754-1985 §3.2.1), the headroom
+    /// shift `s` is the smallest with `max|h| * 2^-s <= 32767/32768` (exact integer comparison,
+    /// as [`FirArtifact::q15_headroom_shift`]), and the taps are converted to Q1.31 as
+    /// `RNE(h * 2^(31 - s))` (round to nearest, ties to even, §4.1). The result is identical to
+    /// [`Self::from_artifact`] on a raw `f32` artifact holding the same taps.
     pub fn prepare_f32(ir: &[f32], workspace: &'a mut [NativeElem]) -> Result<Self, ConvError> {
         Self::prepare_f32_with(ir, workspace, &AutoHints::DEFAULT)
     }
 
     /// [`Self::prepare_f32`] with environment hints ([`AutoHints`]); the workspace must hold
-    /// [`engine_len_f32_with`] / [`engine_len_q31_with`] / [`engine_len_q15_with`] words.
+    /// [`engine_len_f32_with`] / [`engine_len_q31_with`] words.
     ///
     /// # Errors
     /// [`ConvError::InvalidBlockSize`] if `hints.callback_len` is `0` or above
@@ -1104,125 +949,12 @@ impl<'a> AutoConvolver<'a> {
         })
     }
 
-    /// Prepares the Q1.15 domain from Q1.15 taps already scaled by `2^-gain_shift`; the output
-    /// is multiplied back by `2^gain_shift` with saturation
-    /// (`workspace.len() >= engine_len_q15(ir.len())`).
-    pub fn prepare_q15(
-        ir: &[i16],
-        gain_shift: u32,
-        workspace: &'a mut [i16],
-    ) -> Result<Self, ConvError> {
-        Self::prepare_q15_with_hints(ir, gain_shift, workspace, &AutoHints::DEFAULT)
-    }
-
-    /// [`Self::prepare_q15`] planned for callbacks of `hints.callback_len` samples.
-    pub fn prepare_q15_with_hints(
-        ir: &[i16],
-        gain_shift: u32,
-        workspace: &'a mut [i16],
-        hints: &AutoHints,
-    ) -> Result<Self, ConvError> {
-        check_hints(hints)?;
-        if ir.is_empty() {
-            return Err(ConvError::EmptyIr);
-        }
-        let taps = ir.len();
-        let engine_kind = select_q15(taps);
-        let engine = match engine_kind {
-            AutoEngine::FixedDirect => Engine::FixedDirect(FixedQ15DirectConvolver::prepare(
-                ir,
-                FixedQ15DirectConfig { max_ir_len: taps },
-                workspace,
-            )?),
-            _ => {
-                let plan = optimize_in_i16_scratch(
-                    taps,
-                    hints.callback(),
-                    auto_max_block(taps, AUTO_Q15_MAX_BLOCK, hints.callback()),
-                    AUTO_Q15_MAX_FDL_STAGES,
-                    &ESP32_C6_Q15_INTEGER_MODEL,
-                    ClearancePolicy::Strategy2,
-                    workspace,
-                )?;
-                Engine::FixedNonUniform(FixedQ15NonUniformConvolver::prepare(ir, plan, workspace)?)
-            }
-        };
-        Ok(Self::fixed(
-            engine,
-            engine_kind,
-            taps,
-            gain_shift,
-            NumericDomain::FixedQ15,
-        ))
-    }
-
-    /// Prepares the Q1.15 domain from Q1.31 taps (`tap(i) / 2^31`, already scaled by
-    /// `2^-gain_shift`). FFT partitions keep per-partition block-floating-point coefficients;
-    /// the direct paths round to Q1.15 (`workspace.len() >= engine_len_q15(taps)`).
-    pub fn prepare_q31_with<F: Fn(usize) -> i32>(
-        taps: usize,
-        tap: F,
-        gain_shift: u32,
-        workspace: &'a mut [i16],
-    ) -> Result<Self, ConvError> {
-        Self::prepare_q31_with_hints(taps, tap, gain_shift, workspace, &AutoHints::DEFAULT)
-    }
-
-    /// [`Self::prepare_q31_with`] planned for callbacks of `hints.callback_len` samples.
-    pub fn prepare_q31_with_hints<F: Fn(usize) -> i32>(
-        taps: usize,
-        tap: F,
-        gain_shift: u32,
-        workspace: &'a mut [i16],
-        hints: &AutoHints,
-    ) -> Result<Self, ConvError> {
-        check_hints(hints)?;
-        if taps == 0 {
-            return Err(ConvError::EmptyIr);
-        }
-        let engine_kind = select_q15(taps);
-        let engine = match engine_kind {
-            AutoEngine::FixedDirect => {
-                let mut ir = [0i16; Q15_DIRECT_MAX_TAPS];
-                for (i, d) in ir[..taps].iter_mut().enumerate() {
-                    *d = q31_to_q15(tap(i));
-                }
-                Engine::FixedDirect(FixedQ15DirectConvolver::prepare(
-                    &ir[..taps],
-                    FixedQ15DirectConfig { max_ir_len: taps },
-                    workspace,
-                )?)
-            }
-            _ => {
-                let plan = optimize_in_i16_scratch(
-                    taps,
-                    hints.callback(),
-                    auto_max_block(taps, AUTO_Q15_MAX_BLOCK, hints.callback()),
-                    AUTO_Q15_MAX_FDL_STAGES,
-                    &ESP32_C6_Q15_INTEGER_MODEL,
-                    ClearancePolicy::Strategy2,
-                    workspace,
-                )?;
-                Engine::FixedNonUniform(FixedQ15NonUniformConvolver::prepare_q31_with(
-                    taps, tap, plan, None, workspace,
-                )?)
-            }
-        };
-        Ok(Self::fixed(
-            engine,
-            engine_kind,
-            taps,
-            gain_shift,
-            NumericDomain::FixedQ15,
-        ))
-    }
-
     /// Prepares the **Q1.31** domain from `taps` Q1.31 taps (`tap(i) / 2^31`, already scaled
     /// by `2^-gain_shift`; the output is multiplied back by `2^gain_shift` with saturation).
     /// Direct FIR (with FIR Type I folding when symmetric, except on `riscv32`; the approximate
     /// engine instead, for the filters it accepts, with the `approx-q31-direct` feature) up to
     /// [`Q31_DIRECT_MAX_TAPS`],
-    /// otherwise the integer-planned `FixedQ31NonUniformConvolver`
+    /// otherwise the hybrid or integer-planned `FixedQ31NonUniformConvolver`
     /// (`workspace.len() >= engine_len_q31(taps)`).
     #[cfg(rtconv_q31)]
     pub fn prepare_q31_domain<F: Fn(usize) -> i32>(
@@ -1295,11 +1027,11 @@ impl<'a> AutoConvolver<'a> {
                 )?)
             }
             _ => {
-                let plan = optimize_in_i16_scratch(
+                let plan = optimize_in_i32_scratch(
                     taps,
                     hints.callback(),
-                    auto_max_block(taps, AUTO_Q15_MAX_BLOCK, hints.callback()),
-                    AUTO_Q15_MAX_FDL_STAGES,
+                    auto_max_block(taps, AUTO_Q31_MAX_BLOCK, hints.callback()),
+                    AUTO_Q31_MAX_FDL_STAGES,
                     &ESP32_C6_Q15_INTEGER_MODEL,
                     ClearancePolicy::Strategy2,
                     workspace,
@@ -1309,34 +1041,24 @@ impl<'a> AutoConvolver<'a> {
                 )?)
             }
         };
-        Ok(Self::fixed(
-            engine,
-            engine_kind,
-            taps,
-            gain_shift,
-            NumericDomain::FixedQ31,
-        ))
+        Ok(Self::fixed_q31(engine, engine_kind, taps, gain_shift))
     }
 
-    fn fixed(
+    #[cfg(rtconv_q31)]
+    fn fixed_q31(
         engine: Engine<'a>,
         engine_kind: AutoEngine,
         taps: usize,
         gain_shift: u32,
-        domain: NumericDomain,
     ) -> Self {
         Self {
             engine,
             info: AutoInfo {
-                domain,
+                domain: NumericDomain::FixedQ31,
                 engine: engine_kind,
                 taps,
                 latency_samples: 0,
-                gain_shift: gain_shift.min(if domain == NumericDomain::FixedQ31 {
-                    31
-                } else {
-                    15
-                }),
+                gain_shift: gain_shift.min(31),
                 sample_rate: None,
             },
             conversion_saturations: 0,
@@ -1357,9 +1079,7 @@ impl<'a> AutoConvolver<'a> {
     /// Output samples clipped by fixed-point saturation or I/O format conversion since
     /// preparation or [`Self::reset`].
     pub fn saturation_count(&self) -> u64 {
-        let engine = match &self.engine {
-            Engine::FixedDirect(c) => c.saturation_count(),
-            Engine::FixedNonUniform(c) => c.saturation_count(),
+        let engine: u64 = match &self.engine {
             #[cfg(rtconv_q31)]
             Engine::Q31Direct(c) => c.saturation_count(),
             #[cfg(feature = "approx-q31-direct")]
@@ -1369,7 +1089,7 @@ impl<'a> AutoConvolver<'a> {
             #[cfg(rtconv_q31)]
             Engine::Q31NonUniform(c) => c.saturation_count(),
             #[cfg(not(rtconv_no_fpu))]
-            _ => 0,
+            Engine::Direct(_) | Engine::Hybrid(_) | Engine::NonUniform(_) => 0,
         };
         engine.saturating_add(self.conversion_saturations)
     }
@@ -1383,8 +1103,6 @@ impl<'a> AutoConvolver<'a> {
             Engine::Hybrid(c) => c.reset(),
             #[cfg(not(rtconv_no_fpu))]
             Engine::NonUniform(c) => c.reset(),
-            Engine::FixedDirect(c) => c.reset(),
-            Engine::FixedNonUniform(c) => c.reset(),
             #[cfg(rtconv_q31)]
             Engine::Q31Direct(c) => c.reset(),
             #[cfg(feature = "approx-q31-direct")]
@@ -1414,24 +1132,8 @@ impl<'a> AutoConvolver<'a> {
         }
     }
 
-    #[inline]
-    fn apply_gain_q15(&mut self, block: &mut [i16]) {
-        let s = self.info.gain_shift;
-        if s == 0 {
-            return;
-        }
-        for y in block.iter_mut() {
-            let v = (*y as i32) << s;
-            let c = v.clamp(i16::MIN as i32, i16::MAX as i32);
-            if c != v {
-                self.conversion_saturations = self.conversion_saturations.saturating_add(1);
-            }
-            *y = c as i16;
-        }
-    }
-
     /// `true` when the prepared engine is a Q1.31 engine.
-    #[cfg(rtconv_q31)]
+    #[cfg(all(not(rtconv_no_fpu), rtconv_q31))]
     #[inline]
     fn is_q31(&self) -> bool {
         #[cfg(feature = "approx-q31-direct")]
@@ -1446,10 +1148,9 @@ impl<'a> AutoConvolver<'a> {
 
     /// Processes `f32` samples (full scale `±1.0`), any block length.
     ///
-    /// In the fixed-point domains samples are converted in short chunks on the stack with
-    /// integer arithmetic only (bit-identical on every target): input `RNE(x * 2^15)` or
-    /// `RNE(x * 2^31)` with saturation (NaN → `0`, clips counted in
-    /// [`Self::saturation_count`]), output exactly `q / 2^15` or `RNE(q / 2^31)` to `f32`.
+    /// In the Q1.31 domain samples are converted in short chunks on the stack with integer
+    /// arithmetic only (bit-identical on every target): input `RNE(x * 2^31)` with saturation
+    /// (NaN → `0`, clips counted in [`Self::saturation_count`]), output `RNE(q / 2^31)` to `f32`.
     pub fn process_f32(&mut self, input: &[f32], output: &mut [f32]) -> Result<(), ConvError> {
         Self::check_len(input.len(), output.len())?;
         #[cfg(not(rtconv_no_fpu))]
@@ -1457,13 +1158,13 @@ impl<'a> AutoConvolver<'a> {
             Engine::Direct(c) => return c.process_block(input, output),
             Engine::Hybrid(c) => return c.process_block(input, output),
             Engine::NonUniform(c) => return c.process_block(input, output),
+            #[cfg(rtconv_q31)]
             _ => {}
         }
         #[cfg(rtconv_q31)]
-        if self.is_q31() {
-            return self.process_f32_on_q31(input, output);
+        {
+            self.process_f32_on_q31(input, output)
         }
-        self.process_f32_on_q15(input, output)
     }
 
     /// `f32` I/O on the Q1.31 engines. Out of line so that the native paths do not carry its
@@ -1491,26 +1192,6 @@ impl<'a> AutoConvolver<'a> {
         Ok(())
     }
 
-    /// `f32` I/O on the Q1.15 engines (out of line, see [`Self::process_f32_on_q31`]).
-    #[inline(never)]
-    fn process_f32_on_q15(&mut self, input: &[f32], output: &mut [f32]) -> Result<(), ConvError> {
-        let mut qi = [0i16; IO_CHUNK];
-        let mut qo = [0i16; IO_CHUNK];
-        for (xi, yo) in input.chunks(IO_CHUNK).zip(output.chunks_mut(IO_CHUNK)) {
-            let n = xi.len();
-            for (d, &s) in qi[..n].iter_mut().zip(xi) {
-                let (q, sat) = f32_to_q15_rne_sat(s);
-                self.count_conversion(sat);
-                *d = q;
-            }
-            self.process_q15_engine(&qi[..n], &mut qo[..n])?;
-            for (d, &q) in yo.iter_mut().zip(&qo[..n]) {
-                *d = q15_to_f32_exact(q);
-            }
-        }
-        Ok(())
-    }
-
     /// Processes Q1.15 / 16-bit PCM samples (e.g. straight from I2S), any block length.
     ///
     /// In the `f32` domain samples are converted in chunks of 64 on the stack and the output is
@@ -1518,17 +1199,17 @@ impl<'a> AutoConvolver<'a> {
     /// (`x << 16`) and the output rounded to nearest even with saturation.
     pub fn process_i16(&mut self, input: &[i16], output: &mut [i16]) -> Result<(), ConvError> {
         Self::check_len(input.len(), output.len())?;
-        #[cfg(rtconv_q31)]
-        if self.is_q31() {
-            return self.process_i16_on_q31(input, output);
-        }
         #[cfg(rtconv_no_fpu)]
         {
-            self.process_q15_engine(input, output)
+            self.process_i16_on_q31(input, output)
         }
         #[cfg(not(rtconv_no_fpu))]
         {
-            self.process_i16_any(input, output)
+            #[cfg(rtconv_q31)]
+            if self.is_q31() {
+                return self.process_i16_on_q31(input, output);
+            }
+            self.process_i16_on_f32(input, output)
         }
     }
 
@@ -1559,90 +1240,41 @@ impl<'a> AutoConvolver<'a> {
     /// Processes Q1.31 / 24- or 32-bit PCM samples (e.g. a 24-bit ADC MSB-aligned in a 32-bit
     /// I2S slot), any block length.
     ///
-    /// Native for the Q1.31 engines. In the Q1.15 domain the input is rounded to nearest even
-    /// with saturation and the output widened exactly; in the `f32` domain the conversions are
-    /// the integer ones of [`Self::process_f32`].
+    /// Native for the Q1.31 engines; in the `f32` domain the conversions are the integer ones of
+    /// [`Self::process_f32`].
     pub fn process_i32(&mut self, input: &[i32], output: &mut [i32]) -> Result<(), ConvError> {
         Self::check_len(input.len(), output.len())?;
-        #[cfg(rtconv_q31)]
-        if self.is_q31() {
-            return self.process_q31_engine(input, output);
+        #[cfg(rtconv_no_fpu)]
+        {
+            self.process_q31_engine(input, output)
         }
-        self.process_i32_converted(input, output)
-    }
-
-    /// `i32` I/O on the `f32` or Q1.15 engines (out of line, see
-    /// [`Self::process_f32_on_q31`]).
-    #[inline(never)]
-    fn process_i32_converted(
-        &mut self,
-        input: &[i32],
-        output: &mut [i32],
-    ) -> Result<(), ConvError> {
         #[cfg(not(rtconv_no_fpu))]
-        if !matches!(
-            self.engine,
-            Engine::FixedDirect(_) | Engine::FixedNonUniform(_)
-        ) {
-            let mut fi = [0.0f32; IO_CHUNK_F32];
-            let mut fo = [0.0f32; IO_CHUNK_F32];
-            for (xi, yo) in input
-                .chunks(IO_CHUNK_F32)
-                .zip(output.chunks_mut(IO_CHUNK_F32))
-            {
-                let n = xi.len();
-                for (d, &x) in fi[..n].iter_mut().zip(xi) {
-                    *d = q31_to_f32_rne(x);
-                }
-                self.process_f32(&fi[..n], &mut fo[..n])?;
-                for (d, &y) in yo.iter_mut().zip(&fo[..n]) {
-                    let (q, sat) = f32_to_q31_rne(y, 0).unwrap_or((0, false));
-                    self.count_conversion(sat);
-                    *d = q;
-                }
+        {
+            #[cfg(rtconv_q31)]
+            if self.is_q31() {
+                return self.process_q31_engine(input, output);
             }
-            return Ok(());
+            self.process_i32_on_f32(input, output)
         }
-        let mut qi = [0i16; IO_CHUNK];
-        let mut qo = [0i16; IO_CHUNK];
-        for (xi, yo) in input.chunks(IO_CHUNK).zip(output.chunks_mut(IO_CHUNK)) {
-            let n = xi.len();
-            for (d, &x) in qi[..n].iter_mut().zip(xi) {
-                let (v, sat) = q31_to_q15_rne_sat(x);
-                self.count_conversion(sat);
-                *d = v;
-            }
-            self.process_q15_engine(&qi[..n], &mut qo[..n])?;
-            for (d, &q) in yo.iter_mut().zip(&qo[..n]) {
-                *d = (q as i32) << 16;
-            }
-        }
-        Ok(())
     }
 
+    /// `i32` I/O on the `f32` engines (out of line).
     #[cfg(not(rtconv_no_fpu))]
-    fn process_i16_any(&mut self, input: &[i16], output: &mut [i16]) -> Result<(), ConvError> {
-        if matches!(
-            self.engine,
-            Engine::FixedDirect(_) | Engine::FixedNonUniform(_)
-        ) {
-            return self.process_q15_engine(input, output);
-        }
-        let mut fi = [0.0f32; IO_CHUNK];
-        let mut fo = [0.0f32; IO_CHUNK];
-        for (xi, yo) in input.chunks(IO_CHUNK).zip(output.chunks_mut(IO_CHUNK)) {
+    #[inline(never)]
+    fn process_i32_on_f32(&mut self, input: &[i32], output: &mut [i32]) -> Result<(), ConvError> {
+        let mut fi = [0.0f32; IO_CHUNK_F32];
+        let mut fo = [0.0f32; IO_CHUNK_F32];
+        for (xi, yo) in input
+            .chunks(IO_CHUNK_F32)
+            .zip(output.chunks_mut(IO_CHUNK_F32))
+        {
             let n = xi.len();
-            for (d, &s) in fi[..n].iter_mut().zip(xi) {
-                *d = crate::dsp::fixed::q15::q15_to_f32(s);
+            for (d, &x) in fi[..n].iter_mut().zip(xi) {
+                *d = q31_to_f32_rne(x);
             }
-            match &mut self.engine {
-                Engine::Direct(c) => c.process_block(&fi[..n], &mut fo[..n])?,
-                Engine::Hybrid(c) => c.process_block(&fi[..n], &mut fo[..n])?,
-                Engine::NonUniform(c) => c.process_block(&fi[..n], &mut fo[..n])?,
-                _ => unreachable_engine()?,
-            }
+            self.process_f32(&fi[..n], &mut fo[..n])?;
             for (d, &y) in yo.iter_mut().zip(&fo[..n]) {
-                let (q, sat) = f32_to_q15_sat(y);
+                let (q, sat) = f32_to_q31_rne(y, 0).unwrap_or((0, false));
                 self.count_conversion(sat);
                 *d = q;
             }
@@ -1650,14 +1282,28 @@ impl<'a> AutoConvolver<'a> {
         Ok(())
     }
 
-    fn process_q15_engine(&mut self, input: &[i16], output: &mut [i16]) -> Result<(), ConvError> {
-        match &mut self.engine {
-            Engine::FixedDirect(c) => c.process_block(input, output)?,
-            Engine::FixedNonUniform(c) => c.process_block(input, output)?,
-            #[cfg(any(not(rtconv_no_fpu), rtconv_q31))]
-            _ => return Err(ConvError::InvalidStateTransition),
+    #[cfg(not(rtconv_no_fpu))]
+    fn process_i16_on_f32(&mut self, input: &[i16], output: &mut [i16]) -> Result<(), ConvError> {
+        let mut fi = [0.0f32; IO_CHUNK];
+        let mut fo = [0.0f32; IO_CHUNK];
+        for (xi, yo) in input.chunks(IO_CHUNK).zip(output.chunks_mut(IO_CHUNK)) {
+            let n = xi.len();
+            for (d, &s) in fi[..n].iter_mut().zip(xi) {
+                *d = (s as f32) / 32768.0;
+            }
+            match &mut self.engine {
+                Engine::Direct(c) => c.process_block(&fi[..n], &mut fo[..n])?,
+                Engine::Hybrid(c) => c.process_block(&fi[..n], &mut fo[..n])?,
+                Engine::NonUniform(c) => c.process_block(&fi[..n], &mut fo[..n])?,
+                #[cfg(rtconv_q31)]
+                _ => return Err(ConvError::InvalidStateTransition),
+            }
+            for (d, &y) in yo.iter_mut().zip(&fo[..n]) {
+                let (q, sat) = f32_to_q15_sat(y);
+                self.count_conversion(sat);
+                *d = q;
+            }
         }
-        self.apply_gain_q15(output);
         Ok(())
     }
 
@@ -1669,6 +1315,7 @@ impl<'a> AutoConvolver<'a> {
             Engine::Q31ApproxDirect(c) => c.process_block(input, output)?,
             Engine::Q31Hybrid(c) => c.process_block(input, output)?,
             Engine::Q31NonUniform(c) => c.process_block(input, output)?,
+            #[cfg(not(rtconv_no_fpu))]
             _ => return Err(ConvError::InvalidStateTransition),
         }
         let s = self.info.gain_shift;
@@ -1685,9 +1332,10 @@ impl<'a> AutoConvolver<'a> {
 }
 
 /// `RNE(q / 2^16)` saturated to `i16` (Q1.31 → Q1.15).
+#[cfg(rtconv_q31)]
 #[inline]
 fn q31_to_q15_rne_sat(q: i32) -> (i16, bool) {
-    let r = crate::dsp::fixed::block_float::round_shift_even_i64(q as i64, 16);
+    let r = crate::dsp::fixed::round_shift_even_i64(q as i64, 16);
     if r > i16::MAX as i64 {
         (i16::MAX, true)
     } else if r < i16::MIN as i64 {
@@ -1695,13 +1343,6 @@ fn q31_to_q15_rne_sat(q: i32) -> (i16, bool) {
     } else {
         (r as i16, false)
     }
-}
-
-/// Typed refusal for a domain/engine mismatch (cannot occur through the public API).
-#[cfg(not(rtconv_no_fpu))]
-#[inline]
-fn unreachable_engine() -> Result<(), ConvError> {
-    Err(ConvError::InvalidStateTransition)
 }
 
 /// Rounds `x * 32768` to nearest with saturation, reporting whether it clipped (NaN → 0).

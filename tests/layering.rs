@@ -5,7 +5,7 @@
 //! fixed-point kernels and the artifact parsers do not know which platform they run on. What a
 //! platform changes (which engine is cheapest, whether a SIMD level exists, which numeric domain
 //! is native) reaches them as a value (`SimdBackend`, `SelectionProfile`, a config field) or as a
-//! *capability* cfg set by `build.rs` (`rtconv_no_fpu`, `rtconv_q31`, `rtconv_native_q31`), never
+//! *capability* cfg set by `build.rs` (`rtconv_no_fpu`, `rtconv_q31`, `rtconv_fft_q31`), never
 //! as the name of a CPU family, an operating system or a board.
 //!
 //! One exception exists and is listed: `FOLD_BY_DEFAULT` in `engine/direct/q31.rs` picks the
