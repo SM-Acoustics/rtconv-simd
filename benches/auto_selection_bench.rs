@@ -31,7 +31,7 @@
 /// `native-q31`); elsewhere the bench has nothing to measure.
 #[cfg(not(rtconv_no_fpu))]
 mod bench {
-    use rtconv_simd::auto::{AutoConvolver, engine_len_f32};
+    use rtconv_simd::auto::{AutoConvolver, AutoHints, engine_len_f32_with};
     use rtconv_simd::nonuniform::{ClearancePolicy, CostModel, OptimizerScratchCell};
     use rtconv_simd::{
         DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, NonUniformConvolver,
@@ -179,10 +179,11 @@ mod bench {
             });
         };
 
-        // auto
+        // auto (told the callback length of the row)
         {
-            let mut ws = vec![0.0f32; engine_len_f32(taps)];
-            match AutoConvolver::prepare_f32(&ir, &mut ws) {
+            let hints = AutoHints::DEFAULT.with_callback_len(cb);
+            let mut ws = vec![0.0f32; engine_len_f32_with(taps, &hints)];
+            match AutoConvolver::prepare_f32_with(&ir, &mut ws, &hints) {
                 Ok(mut a) => {
                     let eng = format!("{:?}", a.info().engine).replace(' ', "");
                     if a.process_f32(&input, &mut out).is_ok() {

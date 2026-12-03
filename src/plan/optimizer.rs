@@ -202,51 +202,81 @@ impl CostModel {
         }
     }
 
-    /// Host-calibrated `x86-64` SSE2 cost model in **nanoseconds** (`HOST_ONLY`, kernel-calibrated: engine-level predictions can be off by up to 1.9x, issue #30).
+    /// Host-calibrated `x86-64` SSE2 cost model in **nanoseconds** (`HOST_ONLY`, post-PR #55/#61).
     ///
-    /// Calibrated directly from `benches/fft_backends_bench.rs` on Intel Xeon 2.30 GHz
-    /// (`SimdFixedFftBackend(SSE2)`, `rustc 1.100.0`, `opt-level = 3`, `lto = "thin"`).
+    /// Calibrated from `benches/fft_backends_bench.rs` and `docs/measurements/auto_selection_ryzen2300u_sse2_v2.csv`
+    /// on AMD Ryzen 3 PRO 2300U (WSL2, pinned `cpu3`, `SimdFixedFftBackend(SSE2)` Stockham Radix-4/8,
+    /// `rustc 1.99.1`, `opt-level = 3`, `lto = "thin"`).
     /// Because `rtconv-simd` zeroes the spectral accumulator and runs `cmac_simd` for all `P`
     /// partitions, `t_cmul == t_cmac`.
     pub const fn x86_sse2_calibrated() -> Self {
         let t_cmac = [
-            24.9, 41.9, 76.0, 144.2, 291.5, 564.1, 1_129.4, 2_261.8, 4_481.5,
+            25.0, 30.7, 54.3, 101.4, 205.5, 394.5, 819.1, 1_618.1, 4_209.0,
         ];
         Self {
             t_fft: [
-                318.1, 670.2, 1_410.8, 2_938.0, 6_091.2, 12_637.5, 26_285.5, 56_260.5, 161_735.5,
+                129.0, 185.7, 321.8, 677.2, 1_278.6, 2_820.4, 8_976.5, 27_240.5, 42_760.0,
             ],
             t_ifft: [
-                291.6, 601.7, 1_245.9, 2_594.8, 5_385.1, 11_213.5, 23_355.0, 50_251.5, 157_673.5,
+                91.8, 270.8, 319.7, 668.7, 1_274.9, 2_880.2, 5_931.0, 17_953.5, 53_885.5,
             ],
             t_cmul: t_cmac,
             t_cmac,
-            t_add: [8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1_024.0, 2_048.0],
-            t_direct_mac: 0.240,
+            t_add: [
+                274.8, 318.5, 364.9, 734.0, 1_118.0, 862.0, 1_374.0, 2_398.0, 4_446.0,
+            ],
+            t_direct_mac: 0.1449,
         }
     }
 
-    /// Host-calibrated `x86-64` AVX2+FMA cost model in **nanoseconds** (`HOST_ONLY`, kernel-calibrated: engine-level predictions can be off by up to 1.9x, issue #30).
+    /// Host-calibrated `x86-64` AVX2+FMA cost model in **nanoseconds** (`HOST_ONLY`, post-PR #55/#61).
     ///
-    /// Calibrated directly from `benches/fft_backends_bench.rs` on Intel Xeon 2.30 GHz
-    /// (`SimdFixedFftBackend(AVX2)`, `rustc 1.100.0`). Captures the L1 cache boundary step in
-    /// `cmac_simd` between `bins = 1025` (`0.305 ns/bin`) and `bins = 2049` (`0.473 ns/bin`),
-    /// mirroring Wefers Table 7.2.
+    /// Calibrated from `benches/fft_backends_bench.rs` and `docs/measurements/auto_selection_ryzen2300u_avx2.csv`
+    /// on AMD Ryzen 3 PRO 2300U (WSL2, pinned `cpu3`, `SimdFixedFftBackend(AVX2)` Stockham Radix-4/8,
+    /// `rustc 1.99.1`).
     pub const fn x86_avx2_calibrated() -> Self {
         let t_cmac = [
-            24.4, 32.2, 45.6, 77.6, 144.2, 313.1, 968.9, 1_990.8, 3_960.9,
+            27.8, 31.7, 50.8, 88.8, 169.1, 325.6, 896.0, 1_730.2, 2_857.2,
         ];
         Self {
             t_fft: [
-                319.5, 624.4, 1_270.9, 2_600.1, 5_263.4, 10_778.4, 21_953.0, 46_307.5, 121_515.0,
+                84.2, 174.1, 356.8, 614.3, 1_122.0, 2_518.9, 5_542.5, 18_278.5, 37_784.5,
             ],
             t_ifft: [
-                315.5, 609.6, 1_221.1, 2_501.8, 5_169.1, 10_676.5, 21_866.5, 46_231.5, 127_369.0,
+                107.1, 165.6, 314.2, 604.2, 1_178.8, 2_599.8, 7_607.5, 13_720.5, 39_460.5,
             ],
             t_cmul: t_cmac,
             t_cmac,
-            t_add: [6.4, 12.8, 25.6, 51.2, 102.4, 204.8, 409.6, 819.2, 1_638.4],
-            t_direct_mac: 0.234,
+            t_add: [
+                274.1, 446.0, 391.4, 270.7, 1_118.0, 862.0, 1_374.0, 2_398.0, 4_446.0,
+            ],
+            t_direct_mac: 0.1150,
+        }
+    }
+
+    /// Silicon-calibrated `AArch64` NEON cost model in **nanoseconds** (`DEVICE_VERIFIED`, post-PR #55/#61).
+    ///
+    /// Calibrated from `benches/fft_backends_bench.rs` and `docs/measurements/auto_selection_moto_g53_neon.csv`
+    /// on Motorola Moto G53 5G (`SM4350-AC`, Cortex-A76 BIG `cpu7`, `schedutil` untouched,
+    /// `SimdFixedFftBackend(NEON)` Stockham Radix-4/8 + FMLS CMAC, `rustc 1.99.1`). Captures the
+    /// L1/L2 working-set step in `cmac_simd` between `bins = 2049` and `bins = 4097`.
+    pub const fn aarch64_neon_calibrated() -> Self {
+        let t_cmac = [
+            23.6, 37.4, 64.3, 118.0, 227.9, 442.8, 944.0, 4_056.0, 9_010.4,
+        ];
+        Self {
+            t_fft: [
+                144.9, 286.5, 529.0, 1_142.6, 2_291.6, 5_097.6, 10_521.0, 24_140.5, 54_974.0,
+            ],
+            t_ifft: [
+                126.9, 268.5, 491.6, 1_124.7, 2_207.0, 5_026.1, 10_416.5, 23_828.0, 51_041.5,
+            ],
+            t_cmul: t_cmac,
+            t_cmac,
+            t_add: [
+                196.0, 221.4, 72.7, 16.0, 574.4, 862.0, 1_374.0, 2_398.0, 4_446.0,
+            ],
+            t_direct_mac: 0.1591,
         }
     }
 
@@ -392,8 +422,9 @@ impl CostModel {
     /// Default compile-time `f32` cost model for the current compilation target.
     ///
     /// Uses the host-calibrated x86-64 AVX2 model when compiled with `avx2`, the host-calibrated
-    /// x86-64 SSE2 model on baseline x86/x86-64, the ESP32-P4 scalar estimate on RISC-V/ARM
-    /// targets, and [`Self::theoretical`] elsewhere.
+    /// x86-64 SSE2 model on baseline x86/x86-64, the silicon-calibrated AArch64 NEON model on
+    /// `aarch64`, the ESP32-P4 scalar estimate on RISC-V/ARM targets, and [`Self::theoretical`]
+    /// elsewhere.
     pub const fn for_target_f32() -> Self {
         #[cfg(all(
             any(target_arch = "x86", target_arch = "x86_64"),
@@ -409,6 +440,10 @@ impl CostModel {
         {
             Self::x86_sse2_calibrated()
         }
+        #[cfg(target_arch = "aarch64")]
+        {
+            Self::aarch64_neon_calibrated()
+        }
         #[cfg(any(target_arch = "riscv32", target_arch = "riscv64", target_arch = "arm"))]
         {
             Self::esp32_p4_f32_estimate()
@@ -416,6 +451,7 @@ impl CostModel {
         #[cfg(not(any(
             target_arch = "x86",
             target_arch = "x86_64",
+            target_arch = "aarch64",
             target_arch = "riscv32",
             target_arch = "riscv64",
             target_arch = "arm"

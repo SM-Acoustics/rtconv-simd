@@ -9,9 +9,10 @@
 
 use rtconv_simd::auto::{AutoHints, AutoObjective, COST_SCALE, SelectionProfile};
 
-const PROFILES: [SelectionProfile; 5] = [
+const PROFILES: [SelectionProfile; 6] = [
     SelectionProfile::X86_SSE2,
     SelectionProfile::X86_AVX2,
+    SelectionProfile::AARCH64_NEON,
     SelectionProfile::GENERIC_F32,
     SelectionProfile::ESP32_C6_Q31,
     SelectionProfile::ESP32_P4_F32,
