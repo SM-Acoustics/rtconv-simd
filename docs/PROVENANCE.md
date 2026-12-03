@@ -5,10 +5,12 @@ SPDX-License-Identifier: MPL-2.0
 
 # Provenance of third-party code
 
-The only third-party source in this repository is the vendored subset of **pffft**, under
-`crates/rtconv-kernels-native-sys/vendor/pffft/`. It is compiled only by the optional native
-backend (`rtconv-kernels-native`, feature `native-kernels`); the `rtconv-simd` crate itself contains
-no C and no third-party code. Notices to ship with a binary: [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md).
+The third-party sources in this repository are two opt-in vendored subsets under `crates/*`:
+**pffft v1.3.2** (`crates/rtconv-kernels-native-sys/vendor/pffft/`, compiled only with
+`rtconv-kernels-native/native-kernels`) and **espressif/esp-dsp v1.8.2**
+(`crates/rtconv-kernels-esp-dsp-sys/vendor/esp-dsp/`, compiled only with `esp-dsp-ansi` or
+`esp-dsp-pie`). The `rtconv-simd` crate itself contains no C, no assembly, and no third-party code.
+Notices to ship with a binary: [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md).
 
 ## Upstream and pin
 
@@ -66,6 +68,65 @@ license text (see below). The table is machine-read by `scripts/verify-vendored.
 <!-- vendored-files:end -->
 
 Total: 153,843 bytes, 14 files.
+
+## espressif/esp-dsp v1.8.2 (`rtconv-kernels-esp-dsp-sys`)
+
+| | |
+| :--- | :--- |
+| Project | ESP-DSP (Espressif Digital Signal Processing library) |
+| Repository | <https://github.com/espressif/esp-dsp> |
+| Pin | tag `v1.8.2` = commit `a53a0756833c045311ea1d79a2badf495cdfde4c` |
+| Retrieved | 2026-12-02, `git clone`, then `git cat-file blob v1.8.2:<path>` per file: raw blobs, no filter applied |
+| Local patches | **none**: every file is byte-identical to the upstream blob (table below, checked by `scripts/verify-vendored.py`) |
+| License | `Apache-2.0` (`2018-2024 Espressif Systems (Shanghai) PTE LTD`; verbatim text in [`LICENSES/Apache-2.0.txt`](../LICENSES/Apache-2.0.txt)) |
+
+### Vendored `esp-dsp` files
+
+<!-- vendored-esp-dsp-files:begin -->
+| File | Git blob id | SHA-256 | Bytes | License text |
+| :--- | :--- | :--- | ---: | :--- |
+| `LICENSE` | `d645695673349e3947e8e5ae42332d0ac3164cd7` | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` | 11358 | `Apache-2.0` |
+| `modules/common/include/dsp_common.h` | `41270923f123b7be7c57c7949488252b8e4e9975` | `c37997972d8b0cb206dc23bdd2e51d3b68a19b1ec490445d30c5207bc42b303e` | 2321 | `Apache-2.0` |
+| `modules/common/include/dsp_err.h` | `4268eaaeefb582e3db8cfd8dea17e8ecfd264aa3` | `a3f4d7382e0214db6b84881181913d5e8f78f874895adda836bb1fd38ee29256` | 752 | `Apache-2.0` |
+| `modules/common/include/dsp_err_codes.h` | `b86e2914e0e9c0e5860d5553a23fdf9e88298c7c` | `949c15c39cad0e26ed510c0e45c05e77524f343c98a11eb6d779ef579423e90a` | 1228 | `Apache-2.0` |
+| `modules/common/include/dsp_types.h` | `bd03e2c4ce82f769f7cd81d03d17cd9c3bb5aebc` | `8f499d079ed12a68725adf98a4681eee3c23da5a615b3ea7bdf903a54843dac9` | 938 | none upstream (covered by `LICENSE`, `Apache-2.0`) |
+| `modules/common/misc/dsps_pwroftwo.cpp` | `540f0281519fbe6ebe86c77902b27d6410c21821` | `dd9a641a850218a47410fd4083032258e688bec03f6a2cfdf99e71fccc092a29` | 890 | `Apache-2.0` |
+| `modules/dotprod/float/dsps_dotprod_f32_ansi.c` | `ec260e6e25a83d52117aa24ede579168b88197a4` | `f45f47ddaa5f651dbb76c05d06c2cb77274bc967443453047ba007a59294d7c7` | 875 | `Apache-2.0` |
+| `modules/dotprod/float/dsps_dotprod_f32_arp4.S` | `f4ea85206fd2b0d95eea65c47debe9b8d7b1cf42` | `8b570a4dedf1371c495ffe77bc7a56bdded0ff0c6fe961f3400f4cc2855b61fa` | 1926 | `Apache-2.0` |
+| `modules/dotprod/include/dsps_dotprod.h` | `6dd9b225574603e59ba6edf7f65519b260a3f645` | `7adef76091b540aaee57d774991a0cb1d5a6d1e8ea8d6d7a7ed20ebb79910b95` | 6023 | `Apache-2.0` |
+| `modules/dotprod/include/dsps_dotprod_platform.h` | `cc88728365f5a11b56b3b4e085d2293310d11856` | `17fa1e20b62913329ba44e888f5a54b26c87bef0983c8f57b7e93bfed6abf455` | 906 | none upstream (covered by `LICENSE`, `Apache-2.0`) |
+| `modules/fft/float/dsps_fft2r_bitrev_tables_fc32.c` | `527ce4a59c80838d74b5358f6387929b733392a2` | `5aeffab252b3d597e33c51eee072fac51ac1d1e83187c6a4ae1c89f2cedd7386` | 55509 | `Apache-2.0` |
+| `modules/fft/float/dsps_fft2r_fc32_ansi.c` | `e91d2ba67a8ba297c7f3798961d6964a5073e1fa` | `10e9d9916c691a8bc61df0d6cf91c9c4d7ee98240e64dbf059991dac340d3d8c` | 10335 | `Apache-2.0` |
+| `modules/fft/float/dsps_fft2r_fc32_arp4.S` | `554b0422160a956c406de2f54d604d0f9f8385e2` | `a5ecc890827802c0ffaf30f61c15d952d5b519b9be6bc083f87e4b104fd710a6` | 3118 | `Apache-2.0` |
+| `modules/fft/float/dsps_fft4r_bitrev_tables_fc32.c` | `d91d65aed942dfed3f63e40a0643d46c52b61495` | `b46bc5b5d3d0532fb586734bca2e56c58cc3a4d65169fa8085d1891d93406a63` | 38087 | `Apache-2.0` |
+| `modules/fft/float/dsps_fft4r_fc32_ansi.c` | `08bc50170825b8e0f7d1547e26f18c84d305005e` | `bebc2d5729de5a64055d7eceb8ab4105d729435366ad9f18798613c7b1a22c50` | 10216 | `Apache-2.0` |
+| `modules/fft/float/dsps_fft4r_fc32_arp4.S` | `6accb1b4f78a9fde0d71e0f15b00f91e82632fe8` | `865a80f593de49d4d9a7bfa185762656c024e52635f6c7e79945394a6ec4c2d9` | 6414 | `Apache-2.0` |
+| `modules/fft/include/dsps_fft2r.h` | `e2e650de6cbc8518a7bfdb83ff0266e0a0776516` | `c4a1a7111859fb503fa1068bfa8d985d0cbec3710329424c4d52087b2dde6dbe` | 9572 | `Apache-2.0` |
+| `modules/fft/include/dsps_fft2r_platform.h` | `2eca03fcf4fa8bdf58d6d3fa3d6428f1e1820b59` | `a3a99a51ed44dd3b0bf3ec00feb17a407998448e9aa9af217c38c4df72d2b32b` | 947 | none upstream (covered by `LICENSE`, `Apache-2.0`) |
+| `modules/fft/include/dsps_fft4r.h` | `dbc1e771b953a6c9a4a9e4a18847a33369823e38` | `a04de9542c50811376fad35ff0f801e04c62a8d7b64e787985539cfe91b7e300` | 7462 | `Apache-2.0` |
+| `modules/fft/include/dsps_fft4r_platform.h` | `ac9e8f40ca54de860b65c317289788e5add7bb5f` | `1484d6c58aa244d6e3e3f77fb17835c7206aba2eec12f4c6a6c73a8ad401e037` | 1191 | none upstream (covered by `LICENSE`, `Apache-2.0`) |
+| `modules/fft/include/dsps_fft_tables.h` | `22d3ee643ae7047af4f2525316e1378018975b9b` | `6aef7ca9d1f674770c9f646b725b752c4bb246c5d5ea8880dbd4821208f37a76` | 2909 | `Apache-2.0` |
+<!-- vendored-esp-dsp-files:end -->
+
+Total: 172,977 bytes, 21 files.
+
+### Audit findings for `esp-dsp v1.8.2` (`f32` kernels)
+
+- **ESP32-P4 PIE (`xespv`) is integer-only; `f32` `*_arp4.S` uses `xesploop` (`esp.lp.setup`) + RV32F scheduling:**
+  every `f32` `*_arp4.S` file in `v1.8.2` emits `0` `esp.v*` 128-bit vector instructions and accelerates via
+  hardware zero-overhead loops (`esp.lp.setup`) plus hand-scheduled RV32F (`flw`/`fmadd.s`/`fnmsub.s`/`fsw`).
+- **Stateless assembly entry points on ESP32-P4 (`esp-dsp-pie`):** `dsps_fft2r_fc32_arp4_`, `dsps_fft4r_fc32_arp4_`
+  and `dsps_dotprod_f32_arp4` touch zero global state, perform zero allocations, and clobber only RV32 `ilp32f`
+  caller-saved registers; ESP-IDF v6.1 FreeRTOS (`portasm.S`) saves/restores both `SOC_CPU_HAS_HWLOOP`
+  (including the P4 rev v1.3 errata workaround) and `SOC_CPU_HAS_PIE`.
+- **Two upstream hazards mitigated in safe Rust without patching `vendor/esp-dsp/`:**
+  1. `dsps_fft4r_fc32_arp4_` requires `N_complex` to be a power of 4 (`16, 64, 256, 1024, 4096`); odd powers of 2
+     underflow `a1` into `esp.lp.setup 0, 0`. `EspDspFft` routes `N_real ∈ {128, 512, 2048, 8192}` to Radix-4 and
+     `N_real ∈ {64, 256, 1024, 4096, 16384}` to Radix-2.
+  2. `dsps_dotprod_f32_arp4.S` (lines 44–57) pre-loads element 0 and executes `len` loop iterations loading the
+     next element, over-reading 1 `f32` (+4 B) past the end of `src1` and `src2` (and looping on `len <= 0`).
+     `dotprod_f32` handles `len < 4` in Rust and passes `len - 1` to FFI, then adds `a[len - 1] * b[len - 1]`
+     in safe Rust so every load stays strictly inside both slices.
 
 ### Left out, and why
 
@@ -219,6 +280,20 @@ for real-device execution under `/data/local/tmp/rtconv-neon/` (removed after ru
 | `rtconv-kernels-native` debug `negative` (`C_ASSERTS_ENABLED=true`) | `DEVICE_VERIFIED` | 11/12 pass on Moto G53, including `raw_misaligned_call_dies_on_the_c_assert` (`SIGABRT` on NEON `& 0x3` `VALIGNED` via +1 byte offset); `library_source_never_passes_a_null_pointer` reads host source tree (passes on host / ARM64 CI) |
 | `rtconv-kernels-native` `no_c_alloc` (dynamic glibc `aarch64-unknown-linux-gnu`) | `QEMU_VERIFIED` | `no_c_alloc: PASS` under `qemu-aarch64` (0 allocations and 0 frees across `Scalar`, `RustSimd`, `Native` and raw calls; sensitivity probe saw 2 C allocs/2 frees in `pffft_new_setup`/`destroy`); also runs natively on `ubuntu-24.04-arm` in CI |
 | Benchmarks (`native_bench` 5 BIG + 1 LITTLE; `fft_backends_bench --features std` BIG + LITTLE) | `DEVICE_VERIFIED` | Recorded in [`native-kernels-bench-aarch64-moto-g53-2026-12-02.txt`](native-kernels-bench-aarch64-moto-g53-2026-12-02.txt) and summarized in [`NATIVE_KERNELS.md`](NATIVE_KERNELS.md#aarch64--neon-real-silicon-moto-g53-5g-post-pr-55) |
+
+### `espressif/esp-dsp v1.8.2` verification record (2026-12-03)
+
+| Check | Evidence level | Result |
+| :--- | :--- | :--- |
+| `python3 scripts/verify-vendored.py` | `HOST_TESTED` | 35 files (`14` `pffft` + `21` `esp-dsp`) byte-identical to `docs/PROVENANCE.md` and `LICENSES/` |
+| `scripts/regen-esp-dsp-bindings.sh --check` (`bindgen-cli 0.73.2`, `clang 18.1.3`) | `HOST_TESTED` | `crates/rtconv-kernels-esp-dsp-sys/src/bindings.rs` up to date |
+| `CC=/nonexistent cargo test -p rtconv-kernels-esp-dsp-sys` & `cargo check -p rtconv-kernels-esp-dsp` | `HOST_TESTED` | 3/3 `build_flags` tests pass with no C compiler; `esp-dsp-pie` cleanly refused on `x86_64` |
+| `rtconv-kernels-esp-dsp` (`esp-dsp-ansi`): `differential` (`N64..=N16384`), negative/alignment (4/8/12 B offsets), 5 end-to-end engines, `dotprod_f32` exact heap boundaries | `HOST_TESTED` | 5/5 pass (forward SNR `136.9–143.1 dB`, round-trip `133.8–138.6 dB` against `f64` oracle); wired into CI `native` job |
+| UBSan trap mode (`gcc` `-fsanitize-undefined-trap-on-error` & `clang` `-fsanitize-trap=undefined`) | `HOST_TESTED` | 5/5 pass with 0 traps (caught and fixed 8-byte `fc32_t` union alignment via 16-byte aligned tables + `scratch_len_f32 = N + 3`) |
+| AddressSanitizer + LeakSanitizer (`nightly` `-Zsanitizer=address` + `clang` `-fsanitize=address`) | `HOST_TESTED` | 5/5 pass with 0 leaks/OOB reads (`47` `__asan_` symbols in `libesp_dsp_rtconv_ansi.a`, proving zero over-read in `dotprod_f32` and `EspDspFft`) |
+| MSRV 1.89.0 (`rtconv-kernels-esp-dsp-sys` C-free + `rtconv-kernels-esp-dsp --features esp-dsp-ansi`) | `HOST_TESTED` | 3/3 + 5/5 pass |
+| `#![no_std]` (`thumbv6m`, `riscv32imac`, `riscv32imafc`, `aarch64-unknown-none`) + ESP32-C6 Flash guard (`hardware/esp32c6`) | `CROSS_COMPILE_ONLY` | `#![no_std]` clean; ESP32-C6 `.text + .rodata = 81,118 B` (budget `81,196 B`, zero FPU/soft-float) |
+| ESP32-P4 rev v1.3 ELF & on-device run (`hardware/esp32p4-idf`, `esp-dsp-pie`, ESP-IDF v6.1, `riscv32-esp-elf-gcc 15.2.0`, MAC `e8:f6:0a:e4:1d:bf`, `359,951 kHz`, ELF SHA-256 `21bc330d...`) | `DEVICE_VERIFIED` | Clean link (`Tag_RISCV_arch` `...xesploop1p0_xespv2p2`); `objdump -d` confirms `esp.lp.setup` + RV32F FMA (`0` `esp.v*`). On-device run (`RTCONV\|SUMMARY\|run=1 errors=0 RESULT=PASS`, [`measurements/2026-12-03-run3-esp-dsp-arp4/`](../hardware/esp32p4-idf/measurements/2026-12-03-run3-esp-dsp-arp4/README.md)): all 8 sizes (`N = 64..=8192`, both R2 and R4 ASM) `spec_rel_ppm = 0`, `spec_snr = 135.2–142.7 dB`, `rt_snr = 134.8–138.6 dB`; `Hybrid(64)` `0 ppm`; `dotprod_f32` `nan_guard=PASS` (`12/12`, `max_diff_e9 = 59`) and **`1.64×–1.82×` faster** than Rust scalar (`6.06` vs `11.03 cycles/MAC` at `len = 1024`); PR #55 `SimdFixedFftBackend` remains `1.07×–1.92×` faster than `EspDspFft` on `f32` FFT |
 
 **Not verified (`NOT_VERIFIED`)**: any target other than `x86_64` (Windows MSVC, Linux) and `aarch64` Linux/NEON
 (**RVV 1.0**, ARMv7, Helium, WASM, AltiVec, i686, macOS: the vendored headers support them, this repository has

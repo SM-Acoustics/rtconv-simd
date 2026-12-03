@@ -428,9 +428,83 @@ allocator) and `benches/native_bench.rs` (one raw call, to measure the boundary)
   reproduced 193 to 196 FMA instructions through a response file and through `-Xclang`.
 - Targets without an operating system (`target_os = "none"`) are refused: pffft needs `malloc` and `libm`.
 
-## Plugging in another native backend (for example `esp-dsp` or `CMSIS-DSP`)
+## Embedded `#![no_std]` ESP32-P4 backend (`rtconv-kernels-esp-dsp`)
 
-Neither is integrated or tested. The pattern to repeat, keeping the isolation:
+For microcontrollers without `std` or `malloc`, a separate `#![no_std]` / zero-allocation pair of
+workspace crates wraps a pinned subset of **`espressif/esp-dsp` v1.8.2** (Apache-2.0,
+[`PROVENANCE.md`](PROVENANCE.md#espressifesp-dsp-v182-rtconv-kernels-esp-dsp-sys)):
+
+| Crate | Contents | `unsafe` | Compiles C / ASM |
+| :--- | :--- | :--- | :--- |
+| `crates/rtconv-kernels-esp-dsp` | `#![no_std]` safe wrapper (`EspDspFft`, `dotprod_f32`), `.rodata` twiddles | forbidden without features | never itself |
+| `crates/rtconv-kernels-esp-dsp-sys` | `build.rs`, vendored `esp-dsp`, committed `bindings.rs` | FFI declarations | only with `esp-dsp-ansi` or `esp-dsp-pie` |
+
+- **Honest ISA scope on ESP32-P4:** ESP32-P4's 128-bit PIE SIMD extension (`xespv`) is **integer-only**
+  (`s8`/`u8`/`s16`/`u16`/`sc16`). Every `f32` `*_arp4.S` kernel in `esp-dsp v1.8.2` emits `0` `esp.v*`
+  instructions and accelerates via hardware zero-overhead loops (`xesploop`: `esp.lp.setup`) plus
+  hand-scheduled RV32F (`flw`/`fmadd.s`/`fnmsub.s`/`fsw`). Consequently `EspDspFft::is_simd_accelerated()`
+  returns `false`. Q1.15/`sc16` PIE is deliberately excluded because 16-bit audio does not meet this
+  repository's precision targets.
+- **Zero global state & zero `malloc` on ESP32-P4 (`esp-dsp-pie`):** calls `dsps_fft2r_fc32_arp4_`,
+  `dsps_fft4r_fc32_arp4_` and `dsps_dotprod_f32_arp4` directly with 16-byte-aligned `.rodata` twiddle
+  tables (`32 KiB` bit-reversed radix-2 + `24 KiB` linear radix-4 + `16 KiB` quarter-wave real untangle),
+  `scratch_len_f32(size) == size.len() + 3` (guarantees internal 16-byte alignment for any 4-byte-aligned
+  caller slice, satisfying C `fc32_t`'s 8-byte union alignment under UBSan), and `0 B` per instance
+  (`Send + Sync + Copy`). `esp-dsp-pie` is refused on any target whose `target_arch != "riscv32"` and
+  uses `-march=rv32imafc_zicsr_zifencei_xespv_xesploop -mabi=ilp32f -ffp-contract=off`.
+- **Host / CI reference (`esp-dsp-ansi`):** compiles the unpatched `*_ansi.c` reference kernels on host
+  platforms (`x86_64` / `aarch64`) for differential `f64` oracle testing (136.9–143.1 dB SNR across
+  `N = 64..=16384`), negative/alignment tests, end-to-end engine tests, and ASan/UBSan.
+
+### Safety invariants of `rtconv-kernels-esp-dsp`
+
+All `unsafe` is restricted to `crates/rtconv-kernels-esp-dsp/src/{fft,dotprod}.rs` (`clippy::undocumented_unsafe_blocks`
+denied) and generated declarations in `crates/rtconv-kernels-esp-dsp-sys/src/bindings.rs`.
+
+| Site | C / ASM symbol | Invariant required | Established by |
+| :--- | :--- | :--- | :--- |
+| `fft::complex_fft_in_place` (R4) | `dsps_fft4r_fc32_{arp4,ansi}_` | `m` is an even power of 2 in `16..=4096` (odd powers underflow `a1` into `esp.lp.setup 0, 0`); `buf` holds `2 * m` valid `f32`s aligned to ≥ 8 B (`fc32_t` union); `table` holds ≥ 3072 complex pairs aligned to ≥ 8 B and read-only; 4th arg is `wind_step = 4096 / m` for `arp4` vs `table_size = 4096` for `ansi` | `uses_radix4(m)`, `aligned_scratch_mut` (16 B), `#[repr(C, align(16))]` `.rodata` `TW_R4_LINEAR` |
+| `fft::complex_fft_in_place` (R2) | `dsps_fft2r_fc32_{arp4,ansi}_` | `m` is a power of 2 in `16..=8192`; `buf` holds `2 * m` valid `f32`s; `w` holds ≥ `m / 2` bit-reversed complex pairs (read-only) | `m.is_power_of_two()` + range check, `aligned_scratch_mut`, `TW_R2_BITREV` (4096 pairs, prefix-invariant) |
+| `fft::complex_fft_in_place` (host ANSI only) | `rtconv_esp_dsp_ansi_mark_initialized` | idempotent write of constant `1` to `dsps_fft{2,4}r_initialized` so unpatched `*_ansi_` accepts `.rodata` tables without `malloc` | compiled only under `esp-dsp-ansi` (never on ESP32-P4) |
+| `dotprod::dotprod_f32` | `dsps_dotprod_f32_{arp4,ansi}` | `dsps_dotprod_f32_arp4.S` (v1.8.2 L44–57) speculatively loads 1 `f32` (+4 B) past `len` and loops on `len <= 0`; `src1`/`src2` must hold at least `safe_n + 1` readable `f32`s | `len < 4` runs pure Rust; `len >= 4` passes `safe_n = len - 1` and adds `a[len - 1] * b[len - 1]` in safe Rust |
+
+### ESP32-P4 rev v1.3 real-silicon measurements (`DEVICE_VERIFIED`, 2026-12-03)
+
+Measured on the project's ESP32-P4 rev v1.3 board (`359,951 kHz`, ESP-IDF v6.1, `riscv32-esp-elf-gcc 15.2.0`,
+interrupt-masked `cycle` CSR windows; raw logs in
+[`hardware/esp32p4-idf/measurements/2026-12-03-run3-esp-dsp-arp4/`](../hardware/esp32p4-idf/measurements/2026-12-03-run3-esp-dsp-arp4/README.md),
+`RTCONV|SUMMARY|run=1 errors=0 RESULT=PASS`):
+
+- **Numerical agreement on silicon:** all 8 sizes (`N = 64..=8192`, covering both `dsps_fft2r_fc32_arp4_` and
+  `dsps_fft4r_fc32_arp4_`) matched `MicroFftBackend` to `0 ppm` (`spec_snr = 135.2–142.7 dB`,
+  `rt_snr = 134.8–138.6 dB`); `HybridConvolver(64)` + `EspDspFft` (`2048` taps) matched `DirectConvolver` to
+  `0 ppm`; `dotprod_f32` passed the `f32::NAN` sentinel guard placed immediately at `buf[len]` across all 12
+  boundary lengths (`0..=1024`, `max_diff_e9 = 59`).
+- **`dotprod_f32` (`dsps_dotprod_f32_arp4`):** **`1.64×–1.82×` faster** than Rust scalar
+  (`448` vs `735` cycles at `len = 64`; `1,600` vs `2,847` at `len = 256`; `6,208` vs `11,295` at `len = 1024`,
+  `6.06` vs `11.03 cycles/MAC`).
+- **Real FFT + IFFT (`N = 64..=8192`) and convolution (`2048` taps):** `EspDspFft` beats `MicroFftBackend` on
+  all four Radix-4 sizes (`1.05×–1.24×`), while **pure safe Rust `SimdFixedFftBackend` (PR #55 Stockham
+  Radix-4/8) outperforms `EspDspFft` (`*_arp4.S`) at every size (`1.07×–1.92×` faster median)** and on mean
+  convolution cost (`Uniform(B=64)` `59,433` vs `64,309` cycles; `Uniform(B=128)` `78,422` vs `94,418`;
+  `Hybrid(B=64)` `92,609` vs `96,937`), because ESP32-P4 PIE (`xespv`) has no `f32` SIMD and Stockham avoids
+  separate bit-reversal and Sorensen passes. `SimdFixedFftBackend` therefore remains the recommended default
+  `f32` FFT on ESP32-P4.
+
+| `N` | `esp-dsp` kernel | `MicroFft` med | `SimdFixedFft` (PR #55) med | `EspDspFft` (`*_arp4.S`) med | `SimdFixedFft` vs `EspDsp` |
+| ---: | :--- | ---: | ---: | ---: | ---: |
+| 64 | `fft2r_arp4` | 7,600 | **4,897** | 9,426 | **1.92× faster** |
+| 128 | `fft4r_arp4` | 17,556 | **11,881** | 16,753 | **1.41× faster** |
+| 256 | `fft2r_arp4` | 38,297 | **25,681** | 42,961 | **1.67× faster** |
+| 512 | `fft4r_arp4` | 83,477 | **58,410** | 73,962 | **1.27× faster** |
+| 1024 | `fft2r_arp4` | 180,923 | **122,119** | 196,891 | **1.61× faster** |
+| 2048 | `fft4r_arp4` | 389,589 | **287,533** | 331,697 | **1.15× faster** |
+| 4096 | `fft2r_arp4` | 848,436 | **605,560** | 896,554 | **1.48× faster** |
+| 8192 | `fft4r_arp4` | 1,814,082 | **1,372,868** | 1,465,772 | **1.07× faster** |
+
+## Plugging in another native backend (for example `CMSIS-DSP`)
+
+The pattern to repeat, keeping the isolation:
 
 1. **License and provenance first.** Permissive only (both are published as Apache-2.0: confirm at the commit
    you pin). Vendor only the files needed, at an explicit commit SHA, headers untouched; add `LICENSES/`,

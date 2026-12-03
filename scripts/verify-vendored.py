@@ -21,21 +21,41 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VENDOR = ROOT / "crates" / "rtconv-kernels-native-sys" / "vendor" / "pffft"
 DOC = ROOT / "docs" / "PROVENANCE.md"
 ROW = re.compile(r"^\| `([^`]+)` \| `([0-9a-f]{40})` \| `([0-9a-f]{64})` \| (\d+) \|")
+
+COMPONENTS = [
+    (
+        "pffft",
+        ROOT / "crates" / "rtconv-kernels-native-sys" / "vendor" / "pffft",
+        "<!-- vendored-files:begin -->",
+        "<!-- vendored-files:end -->",
+        "LICENSE.txt",
+        ROOT / "LICENSES" / "LicenseRef-pffft-FFTPACK-UCAR.txt",
+        "crates/rtconv-kernels-native-sys/vendor/** -text",
+    ),
+    (
+        "esp-dsp",
+        ROOT / "crates" / "rtconv-kernels-esp-dsp-sys" / "vendor" / "esp-dsp",
+        "<!-- vendored-esp-dsp-files:begin -->",
+        "<!-- vendored-esp-dsp-files:end -->",
+        "LICENSE",
+        ROOT / "LICENSES" / "Apache-2.0.txt",
+        "crates/rtconv-kernels-esp-dsp-sys/vendor/** -text",
+    ),
+]
 
 
 def blob_id(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def recorded_files() -> dict:
+def recorded_files(begin_marker: str, end_marker: str) -> dict:
     rows, inside = {}, False
     for line in DOC.read_text(encoding="utf-8").splitlines():
-        if "<!-- vendored-files:begin -->" in line:
+        if begin_marker in line:
             inside = True
-        elif "<!-- vendored-files:end -->" in line:
+        elif end_marker in line:
             inside = False
         elif inside and (m := ROW.match(line)):
             rows[m[1]] = (m[2], m[3], int(m[4]))
@@ -44,37 +64,41 @@ def recorded_files() -> dict:
 
 def main() -> int:
     problems = []
-    rows = recorded_files()
-    if not rows:
-        problems.append(f"{DOC}: no vendored-files table found")
-    present = {p.relative_to(VENDOR).as_posix() for p in VENDOR.rglob("*") if p.is_file()}
-    for extra in sorted(present - set(rows)):
-        problems.append(f"not recorded in PROVENANCE.md: {extra}")
-    for missing in sorted(set(rows) - present):
-        problems.append(f"recorded but missing: {missing}")
-    for path, (blob, sha256, size) in sorted(rows.items()):
-        if path not in present:
-            continue
-        data = (VENDOR / path).read_bytes()
-        if len(data) != size:
-            problems.append(f"{path}: {len(data)} bytes, recorded {size}")
-        if blob_id(data) != blob:
-            problems.append(f"{path}: git blob id {blob_id(data)}, recorded {blob}")
-        if hashlib.sha256(data).hexdigest() != sha256:
-            problems.append(f"{path}: SHA-256 differs from the recorded one")
-
-    licence = ROOT / "LICENSES" / "LicenseRef-pffft-FFTPACK-UCAR.txt"
-    if licence.read_bytes() != (VENDOR / "LICENSE.txt").read_bytes():
-        problems.append(f"{licence.name} is not identical to the vendored LICENSE.txt")
-
     attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
-    if "crates/rtconv-kernels-native-sys/vendor/** -text" not in attributes:
-        problems.append(".gitattributes does not freeze the vendor directory (-text)")
+    total_files = 0
+
+    for name, vendor, begin_m, end_m, lic_rel, lic_copy, attr_rule in COMPONENTS:
+        rows = recorded_files(begin_m, end_m)
+        if not rows:
+            problems.append(f"{DOC}: no {name} table found ({begin_m})")
+            continue
+        present = {p.relative_to(vendor).as_posix() for p in vendor.rglob("*") if p.is_file()}
+        for extra in sorted(present - set(rows)):
+            problems.append(f"[{name}] not recorded in PROVENANCE.md: {extra}")
+        for missing in sorted(set(rows) - present):
+            problems.append(f"[{name}] recorded but missing: {missing}")
+        for path, (blob, sha256, size) in sorted(rows.items()):
+            if path not in present:
+                continue
+            data = (vendor / path).read_bytes()
+            if len(data) != size:
+                problems.append(f"[{name}] {path}: {len(data)} bytes, recorded {size}")
+            if blob_id(data) != blob:
+                problems.append(f"[{name}] {path}: git blob id {blob_id(data)}, recorded {blob}")
+            if hashlib.sha256(data).hexdigest() != sha256:
+                problems.append(f"[{name}] {path}: SHA-256 differs from the recorded one")
+
+        if lic_copy.read_bytes() != (vendor / lic_rel).read_bytes():
+            problems.append(f"[{name}] {lic_copy.name} is not identical to vendored {lic_rel}")
+
+        if attr_rule not in attributes:
+            problems.append(f"[{name}] .gitattributes does not freeze the vendor directory ({attr_rule})")
+        total_files += len(rows)
 
     for problem in problems:
         print("FAIL:", problem)
     if not problems:
-        print(f"ok: {len(rows)} vendored files match docs/PROVENANCE.md")
+        print(f"ok: {total_files} vendored files match docs/PROVENANCE.md (pffft + esp-dsp)")
     return 1 if problems else 0
 
 

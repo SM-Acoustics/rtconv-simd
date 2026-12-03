@@ -98,23 +98,31 @@ jobs:
           toolchain: stable
           components: clippy
       - run: rustc -vV
-      - name: Vendored pffft is byte-identical to docs/PROVENANCE.md
+      - name: Vendored pffft and esp-dsp are byte-identical to docs/PROVENANCE.md
         run: python scripts/verify-vendored.py
-      - name: A workspace build without native-kernels compiles no C
+      - name: A workspace build without native or esp-dsp features compiles no C
         env:
           CC: no-c-compiler-here
         run: cargo check --workspace --all-targets
-      - name: Clippy and docs of the native crates
+      - name: Clippy and docs of the native and esp-dsp crates
         if: runner.os == 'Linux'
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: |
           cargo clippy --workspace --all-targets --features native-kernels -- -D warnings
+          cargo clippy -p rtconv-kernels-esp-dsp-sys -p rtconv-kernels-esp-dsp --all-targets --features esp-dsp-ansi -- -D warnings
           cargo doc --no-deps -p rtconv-kernels-native --features native-kernels
+          cargo doc --no-deps -p rtconv-kernels-esp-dsp-sys -p rtconv-kernels-esp-dsp --features esp-dsp-ansi
       - name: Rule that refuses C compiler flags (no C compiler needed)
-        run: cargo test -p rtconv-kernels-native-sys
+        run: |
+          cargo test -p rtconv-kernels-native-sys
+          cargo test -p rtconv-kernels-esp-dsp-sys
       - run: cargo test -p rtconv-kernels-native --features native-kernels
       - run: cargo test --release -p rtconv-kernels-native --features native-kernels
+      - name: ESP-DSP host ANSI tests (no ESP toolchain required)
+        run: |
+          cargo test -p rtconv-kernels-esp-dsp --features esp-dsp-ansi
+          cargo test --release -p rtconv-kernels-esp-dsp --features esp-dsp-ansi
       # The test passes with NOT_TESTED where it cannot interpose the allocator: require PASS here.
       - name: Zero C and Rust allocations while processing
         if: runner.os == 'Linux'
