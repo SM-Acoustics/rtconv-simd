@@ -117,3 +117,11 @@ path = "crates/rtconv-kernels-native-sys/vendor/pffft/src/simd/pf_fma_x86.h"
 precedence = "override"
 SPDX-FileCopyrightText = ["2013 Julien Pommier", "2024 hayguen@web.de"]
 SPDX-License-Identifier = "LicenseRef-pffft-simd-fma-x86"
+
+# Vendored espressif/esp-dsp v1.8.2 (docs/PROVENANCE.md): pure Apache-2.0 upstream. Four small
+# platform/type headers carry no upstream header and are covered by vendor/esp-dsp/LICENSE.
+[[annotations]]
+path = "crates/rtconv-kernels-esp-dsp-sys/vendor/esp-dsp/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2018-2024 Espressif Systems (Shanghai) PTE LTD"
+SPDX-License-Identifier = "Apache-2.0"
