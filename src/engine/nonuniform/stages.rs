@@ -367,31 +367,47 @@ pub(crate) fn fdl_stage_run_cmac(
     let p_total = st.num_partitions;
     let p_end = part_end.min(st.active_partitions);
 
-    if part_start >= p_end {
+    if part_start >= p_end || p_total == 0 {
         return;
     }
+
+    let total = p_total * bins;
+    let ring_start = if st.fdl_head >= part_start {
+        st.fdl_head - part_start
+    } else {
+        st.fdl_head + p_total - part_start
+    };
 
     // Disjoint slices: ir_re < ir_im < fdl_re < fdl_im < acc_re < acc_im.
     let (s_before_acc, s_from_acc) = ws.split_at_mut(st.acc_re_off);
     let (acc_re_region, acc_im_region) = s_from_acc.split_at_mut(st.acc_im_off - st.acc_re_off);
     let acc_re = &mut acc_re_region[..bins];
     let acc_im = &mut acc_im_region[..bins];
+    let fdl_re = &s_before_acc[st.fdl_re_off..st.fdl_re_off + total];
+    let fdl_im = &s_before_acc[st.fdl_im_off..st.fdl_im_off + total];
+    let ir_re = &s_before_acc[st.ir_re_off..st.ir_re_off + total];
+    let ir_im = &s_before_acc[st.ir_im_off..st.ir_im_off + total];
 
-    for p in part_start..p_end {
-        let slot = if st.fdl_head >= p {
-            st.fdl_head - p
-        } else {
-            st.fdl_head + p_total - p
-        };
-        let x_re = &s_before_acc[st.fdl_re_off + slot * bins..st.fdl_re_off + (slot + 1) * bins];
-        let x_im = &s_before_acc[st.fdl_im_off + slot * bins..st.fdl_im_off + (slot + 1) * bins];
-        let h_re = &s_before_acc[st.ir_re_off + p * bins..st.ir_re_off + (p + 1) * bins];
-        let h_im = &s_before_acc[st.ir_im_off + p * bins..st.ir_im_off + (p + 1) * bins];
-        if backend.is_scalar() {
-            simd_kernels::cmac_scalar(acc_re, acc_im, x_re, x_im, h_re, h_im);
-        } else {
-            simd_kernels::cmac_simd(backend.level(), acc_re, acc_im, x_re, x_im, h_re, h_im);
-        }
+    if backend.is_scalar() {
+        simd_kernels::cmac_fdl_range_scalar(
+            acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im, p_total, bins, ring_start, part_start,
+            p_end,
+        );
+    } else {
+        simd_kernels::cmac_fdl_range_simd(
+            backend.level(),
+            acc_re,
+            acc_im,
+            fdl_re,
+            fdl_im,
+            ir_re,
+            ir_im,
+            p_total,
+            bins,
+            ring_start,
+            part_start,
+            p_end,
+        );
     }
 }
 
