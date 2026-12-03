@@ -35,6 +35,8 @@ exclude = [
 members = [
     "crates/rtconv-kernels-native-sys",
     "crates/rtconv-kernels-native",
+    "crates/rtconv-kernels-esp-dsp-sys",
+    "crates/rtconv-kernels-esp-dsp",
 ]
 exclude = [
     "hardware/esp32c6",

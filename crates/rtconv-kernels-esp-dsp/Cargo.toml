@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "rtconv-kernels-esp-dsp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/SM-Acoustics/rtconv-simd"
+description = "Safe, no_std, zero-allocation wrapper around espressif/esp-dsp v1.8.2 f32 FFT and dot-product kernels for ESP32-P4 (RV32F + xesploop) and ANSI C host verification."
+publish = false
+build = "build.rs"
+
+[features]
+default = []
+# Host/CI reference mode using vendored ANSI C kernels (`*_ansi.c`).
+esp-dsp-ansi = ["rtconv-kernels-esp-dsp-sys/esp-dsp-ansi"]
+# ESP32-P4 mode using vendored RV32F + `xesploop` assembly kernels (`*_arp4.S`).
+# Refused on non-`riscv32` targets.
+esp-dsp-pie = ["rtconv-kernels-esp-dsp-sys/esp-dsp-pie"]
+
+[dependencies]
+rtconv-simd = { path = "../..", default-features = false }
+rtconv-kernels-esp-dsp-sys = { path = "../rtconv-kernels-esp-dsp-sys", default-features = false }
+
+[dev-dependencies]
+rtconv-simd = { path = "../..", default-features = false, features = ["auto", "nonuniform"] }
