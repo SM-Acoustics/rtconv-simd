@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (pre-1.0 breaking API & feature rename)
+- **Clean unambiguous pre-1.0 naming (zero `Fixed` in public types/features; `Native` reserved for FFI crates):**
+  - FFT backends & staged state: `SimdFixedFftBackend` → `SimdFft`, `MicroFftBackend` → `MicroFft`, `FixedQ31StagedFftState` → `Q31StagedFftState`, `FixedStagedFftState` → `Q15StagedFftState`.
+  - Fixed-point engines (plus `*Config`, `*Capabilities`, `*MemoryRequirements`): `FixedQ31*` → `Q31*` (`FixedQ31Symmetry` → `Q31Symmetry`), `FixedQ15*` → `Q15*`.
+  - Automatic layer & planner: `NumericDomain::FixedQ31` → `NumericDomain::Q31`, `AutoEngine::FixedQ31*` → `AutoEngine::Q31*`, `preset_esp32_c6_q15` → `preset_esp32_c6_q31`, `CostModel::esp32_c6_q15_estimate` → `CostModel::esp32_c6_q31_estimate`.
+  - Cargo features: `fixed-fft-q31` → `q31-fft`, `fixed-q31` → `q31`, `native-q31` → `auto-q31`, `approx-q31-direct` → `q31-approx-direct`, `fixed-q15` → `q15`, `fixed-fft` → `q15-fft`, `fixed-nonuniform` → `q15-nonuniform`.
+  - Updated FPU-less binary symbol guards (`scripts/check-no-fpu-binary.sh`, `.github/workflows/embedded.yml`) to track the renamed symbols (`SimdFft`, `Q15Direct`/`Q15Uniform`/`Q15NonUniform`/`fft_q15`, `Q31Direct`/`Q31Uniform`/`Q31Hybrid`/`Q31NonUniform`/`q31_nonuniform`/`q31_direct`).
+- **Modernized `examples/` catalog (11 examples compiled & smoke-run in CI):** added `deadline_admission`, `filter_exchange_crossfade`, and `q31_no_fpu_pipeline`; updated `auto_from_artifact`, `direct_fir`, `hybrid_convolution`, `nonuniform_convolution` (Viterbi DP), `mimo_crossover`, `no_std_static`, `backend_selection`; renamed `fixed_q15_direct` → `q15_legacy_manual`; removed redundant `all_engines` and `multiple_instances`.
+
+### Removed (pre-1.0 breaking change)
+- **Removed legacy compatibility layer:** deleted `src/legacy.rs`, `tests/legacy_paths.rs`, and the deprecated `EngineKind::Partitioned` alias; all workspace crates, tests, benches, examples, and hardware harnesses now import exclusively through canonical crate-root or layer paths (`formats::artifact`, `dsp::*`, `engine::*`, `plan::*`, `auto::*`).
+
 ### Added
 - **`fixed-fft-q31` feature and public BFP-32 real FFT API (`dsp::fixed::fft_q31`)**: promoted the `#![no_std]`, `#![forbid(unsafe_code)]`, zero-allocation Q1.31 block-floating-point real FFT (`N = 64..=2048`, `2,052 B` quarter-wave ROM) to a standalone public API with zero Q1.15 dependency. Exposes burst (`rfft_q31_bfp_with_scratch`, `irfft_q31_bfp_with_scratch`) and bit-identical staged (`rfft_q31_bfp_step_with_scratch`, `irfft_q31_bfp_step_with_scratch`, `FixedQ31StagedFftState`) paths, capability/scratch/ROM queries (`fft_q31_supports_size`, `fft_q31_rom_bytes`, `fft_q31_staged_steps`, `rfft_q31_scratch_len_i32`, `irfft_q31_scratch_len_i32`), `const fn` FPU-free Q1.31 conversion/rounding helpers (`sat_q31_sym`, `round_even_sat_q31_from_i64`, `f32_to_q31`, `f64_to_q31`, `q31_to_f32`, `q31_to_f64`), typed `ConvError` validation, and saturating block-exponent updates in `q31_irfft_step` for extreme exponents (`i32::MIN` / `i32::MAX`).
 
