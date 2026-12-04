@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use rtconv_simd::{
-    BudgetVerdict, ConvError, MicroFftBackend, NonUniformBudget, NonUniformConfig,
-    NonUniformConvolver, NonUniformPlan, NonUniformStageConfig, SimdBackend, SimdFixedFftBackend,
+    BudgetVerdict, ConvError, MicroFft, NonUniformBudget, NonUniformConfig, NonUniformConvolver,
+    NonUniformPlan, NonUniformStageConfig, SimdBackend, SimdFft,
 };
 use std::f32::consts::PI;
 
@@ -59,7 +59,7 @@ fn test_nupc_impulses_on_every_stage_boundary() {
     let max_ir = 2048;
     let plan = NonUniformPlan::default_profile(max_ir, 32).unwrap();
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
 
@@ -106,8 +106,8 @@ fn test_nupc_random_phase_and_non_multiple_irs_against_f64() {
         let expected = ref_convolve_f64(&ir, &input);
         let plan = NonUniformPlan::default_profile(ir_len, 32).unwrap();
 
-        // MicroFftBackend
-        let mfft = MicroFftBackend::new();
+        // MicroFft
+        let mfft = MicroFft::new();
         let req_m = NonUniformConvolver::memory_requirements(&plan, &mfft).unwrap();
         let mut ws_m = vec![0.0f32; req_m.total_f32];
         let mut cm = NonUniformConvolver::prepare(&ir, plan, &mut ws_m, backend, mfft).unwrap();
@@ -127,8 +127,8 @@ fn test_nupc_random_phase_and_non_multiple_irs_against_f64() {
         );
         assert_eq!(cm.deadline_misses(), 0);
 
-        // SimdFixedFftBackend
-        let sfft = SimdFixedFftBackend::new(backend);
+        // SimdFft
+        let sfft = SimdFft::new(backend);
         let req_s = NonUniformConvolver::memory_requirements(&plan, &sfft).unwrap();
         let mut ws_s = vec![0.0f32; req_s.total_f32];
         let mut cs = NonUniformConvolver::prepare(&ir, plan, &mut ws_s, backend, sfft).unwrap();
@@ -163,7 +163,7 @@ fn test_nupc_multitone_silence_drain_and_reset_reproducibility() {
 
     let plan = NonUniformPlan::default_profile(ir.len(), 32).unwrap();
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
 
@@ -206,7 +206,7 @@ fn test_nupc_rejects_non_causal_and_budget_exceeded_configs() {
     // Budget rejection (memory limit too tight)
     let plan = NonUniformPlan::default_profile(2048, 32).unwrap();
     let backend = SimdBackend::detect_or_baseline();
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let ir = vec![0.1f32; 2048];

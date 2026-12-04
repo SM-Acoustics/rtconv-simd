@@ -18,7 +18,7 @@
 mod stages;
 
 pub mod f32;
-#[cfg(feature = "fixed-nonuniform")]
+#[cfg(feature = "q15-nonuniform")]
 pub mod q15;
 #[cfg(rtconv_q31)]
 pub mod q31;

@@ -33,13 +33,6 @@ pub enum EngineKind {
     NonUniform,
 }
 
-impl EngineKind {
-    /// Former name of [`EngineKind::Uniform`].
-    #[deprecated(since = "0.1.0", note = "renamed to `EngineKind::Uniform`")]
-    #[allow(non_upper_case_globals)]
-    pub const Partitioned: EngineKind = EngineKind::Uniform;
-}
-
 /// Runtime metadata describing the active engine configuration and backends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {

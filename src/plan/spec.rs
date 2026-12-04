@@ -225,7 +225,7 @@ pub(crate) fn fdl_stage_worst_ops_for_steps(
 }
 
 /// Conservative time-distributed upper bound across both native staged engines:
-/// `f32` (`SimdFixedFftBackend`: `log2(B)` steps) and `Q1.15` (`fft_q15`: `log2(2*B)` steps).
+/// `f32` (`SimdFft`: `log2(B)` steps) and `Q1.15` (`fft_q15`: `log2(2*B)` steps).
 fn fdl_stage_worst_ops(
     block_size: usize,
     num_partitions: usize,
@@ -459,7 +459,7 @@ impl NonUniformPlan {
     /// Conservative upper-bound estimate of real multiply-accumulate-equivalent operations
     /// (direct MACs, time-distributed FFT/IFFT stage operations and 4 MACs per complex MAC)
     /// that a single host callback of up to `host_block_max` samples can execute on the native
-    /// staged engines ([`crate::dsp::simd_fft::SimdFixedFftBackend`] and `FixedQ15NonUniformConvolver`).
+    /// staged engines ([`crate::dsp::simd_fft::SimdFft`] and `Q15NonUniformConvolver`).
     /// This is an operation count, not a cycle count or a WCET proof.
     #[inline]
     pub const fn estimated_worst_ops_per_callback(&self) -> usize {
@@ -469,7 +469,7 @@ impl NonUniformPlan {
     /// Exact alignment-independent worst-case per-callback operation bound for a specific
     /// [`FftBackend`] (reflecting its actual [`FftBackend::staged_forward_steps`] and
     /// [`FftBackend::staged_inverse_steps`], including `1` for monolithic backends such as
-    /// [`crate::dsp::fft::MicroFftBackend`]).
+    /// [`crate::dsp::fft::MicroFft`]).
     pub fn estimated_worst_ops_for_backend<F: FftBackend>(
         &self,
         fft: &F,

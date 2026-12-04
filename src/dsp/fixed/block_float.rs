@@ -145,7 +145,7 @@ pub fn bfp_normalize_acc_i64_to_q15(
 }
 
 /// Rounds a Q1.31 tap to Q1.15 (nearest-even) with saturation.
-#[cfg(feature = "fixed-nonuniform")]
+#[cfg(feature = "q15-nonuniform")]
 #[inline]
 pub(crate) fn q31_to_q15(v: i32) -> i16 {
     let q = round_shift_even_i64(v as i64, 16);
@@ -157,7 +157,7 @@ pub(crate) trait TapSource {
     /// Number of taps.
     fn len(&self) -> usize;
     /// Tap `i` rounded to absolute Q1.15 (direct-form stages).
-    #[cfg(feature = "fixed-nonuniform")]
+    #[cfg(feature = "q15-nonuniform")]
     fn q15(&self, i: usize) -> i16;
     /// Tap `i` as exact Q1.31 (`value = tap / 2^31`), the input of the partition transforms.
     fn tap_q31(&self, i: usize) -> i32;
@@ -169,7 +169,7 @@ impl TapSource for &[i16] {
     fn len(&self) -> usize {
         <[i16]>::len(self)
     }
-    #[cfg(feature = "fixed-nonuniform")]
+    #[cfg(feature = "q15-nonuniform")]
     #[inline]
     fn q15(&self, i: usize) -> i16 {
         self[i]
@@ -192,7 +192,7 @@ impl<F: Fn(usize) -> i32> TapSource for Q31Taps<F> {
     fn len(&self) -> usize {
         self.len
     }
-    #[cfg(feature = "fixed-nonuniform")]
+    #[cfg(feature = "q15-nonuniform")]
     #[inline]
     fn q15(&self, i: usize) -> i16 {
         q31_to_q15((self.tap)(i))

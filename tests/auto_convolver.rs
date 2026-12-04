@@ -14,7 +14,7 @@ use rtconv_simd::auto::{
 };
 use rtconv_simd::{
     ClearancePolicy, CostModel, DirectConfig, DirectConvolver, HybridConfig, HybridConvolver,
-    NonUniformConvolver, NonUniformPlan, OptimizerScratchCell, SimdBackend, SimdFixedFftBackend,
+    NonUniformConvolver, NonUniformPlan, OptimizerScratchCell, SimdBackend, SimdFft,
     optimizer_scratch_len,
 };
 
@@ -32,7 +32,7 @@ fn auto_max_block_test(taps: usize, ceiling: usize) -> usize {
 fn actual_engine_len_f32(taps: usize) -> usize {
     match select_f32(taps) {
         AutoEngine::Hybrid { block_size } => {
-            let fft = SimdFixedFftBackend::new(SimdBackend::scalar());
+            let fft = SimdFft::new(SimdBackend::scalar());
             HybridConvolver::memory_requirements(
                 HybridConfig {
                     head_len: block_size,
@@ -45,7 +45,7 @@ fn actual_engine_len_f32(taps: usize) -> usize {
             .total_f32
         }
         AutoEngine::NonUniform => {
-            let fft = SimdFixedFftBackend::new(SimdBackend::scalar());
+            let fft = SimdFft::new(SimdBackend::scalar());
             let max_b = auto_max_block_test(taps, 8192);
             let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(taps, max_b)];
             let (plan, _) = NonUniformPlan::optimize_with_max_block_size(
@@ -107,7 +107,7 @@ fn const_sizing_matches_engine_requirements_exactly() {
             let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
             assert_eq!(conv_f.info().engine, select_f32(taps));
         }
-        // FPU-less default and `native-q31`: the Q1.31 engines in exactly `engine_len_q31` i32
+        // FPU-less default and `auto-q31`: the Q1.31 engines in exactly `engine_len_q31` i32
         // words.
         #[cfg(rtconv_no_fpu)]
         {
@@ -115,17 +115,17 @@ fn const_sizing_matches_engine_requirements_exactly() {
             let mut ws_f = vec![0i32; engine_len_q31(taps)];
             let conv_f = AutoConvolver::prepare_f32(&ir_f, &mut ws_f).unwrap();
             let want = select_q31(taps);
-            // A constant IR is even-symmetric: with the opt-in `approx-q31-direct` feature the odd
+            // A constant IR is even-symmetric: with the opt-in `q31-approx-direct` feature the odd
             // lengths up to the direct limit run the approximate engine (`select_q31` answers by
             // length only); without it the engine is exactly `select_q31(taps)`.
-            #[cfg(feature = "approx-q31-direct")]
-            let want = if want == AutoEngine::FixedQ31Direct && taps % 2 == 1 {
-                AutoEngine::FixedQ31ApproxDirect
+            #[cfg(feature = "q31-approx-direct")]
+            let want = if want == AutoEngine::Q31Direct && taps % 2 == 1 {
+                AutoEngine::Q31ApproxDirect
             } else {
                 want
             };
             assert_eq!(conv_f.info().engine, want, "taps={taps}");
-            assert_eq!(conv_f.info().domain, NumericDomain::FixedQ31);
+            assert_eq!(conv_f.info().domain, NumericDomain::Q31);
         }
     }
 }
@@ -273,7 +273,7 @@ fn fir(len: usize, seed: u64, peak: f64) -> Vec<f64> {
         .collect()
 }
 
-/// `f32` auto engines exist only with a hardware FPU (not under `native-q31`).
+/// `f32` auto engines exist only with a hardware FPU (not under `auto-q31`).
 #[cfg(not(rtconv_no_fpu))]
 #[test]
 fn f32_domain_stereo_wav_end_to_end_with_fragmented_blocks() {
@@ -339,7 +339,7 @@ fn i16_io_on_f32_engine_and_interleaved_stereo() {
 
 #[test]
 fn mono_artifact_feeds_both_stereo_channels_and_errors_are_typed() {
-    // Native domain of the build: f32 with an FPU, Q1.31 without one or under `native-q31`
+    // Native domain of the build: f32 with an FPU, Q1.31 without one or under `auto-q31`
     // (0.5 / 0.25 and their products are exact in both).
     use rtconv_simd::auto::{NativeElem, workspace_len};
     let text = b"0.5\n0.25\n";
@@ -357,7 +357,7 @@ fn mono_artifact_feeds_both_stereo_channels_and_errors_are_typed() {
         Err(rtconv_simd::ConvError::WorkspaceTooSmall { .. })
     ));
     // Ample workspace (64 words, or the minimum for the build when it is larger: the opt-in
-    // `approx-q31-direct` feature needs 69 words even for a 2-tap IR): the only error left is
+    // `q31-approx-direct` feature needs 69 words even for a 2-tap IR): the only error left is
     // the missing channel.
     let mut ws = vec![NativeElem::default(); 64.max(workspace_len(2))];
     assert!(matches!(
@@ -420,14 +420,14 @@ fn f32_auto_selects_optimized_nonuniform_on_long_ir_oracle_snr() {
 }
 
 // ------------------------------------------------------------------------------------------
-// Q1.31 domain (native on FPU-less targets and with `native-q31`; `fixed-q31` elsewhere)
+// Q1.31 domain (native on FPU-less targets and with `auto-q31`; `q31` elsewhere)
 // ------------------------------------------------------------------------------------------
 
 #[cfg(rtconv_q31)]
 mod q31_domain {
     use super::*;
     use rtconv_simd::auto::{engine_len_q31, select_q31, select_q31_with, workspace_len_q31};
-    use rtconv_simd::{FixedQ31NonUniformConvolver, NonUniformPlan};
+    use rtconv_simd::{NonUniformPlan, Q31NonUniformConvolver};
 
     /// Stereo 48 kHz 32-bit PCM WAV with different pseudo-random IRs per channel.
     fn stereo_pcm32_wav(taps: usize) -> Vec<u8> {
@@ -471,7 +471,7 @@ mod q31_domain {
             let mut ws_b = vec![0i32; 2 * workspace_len_q31(taps)];
             let mut inter = AutoStereoConvolver::from_bytes(&wav, &mut ws_a).unwrap();
             let mut planar = AutoStereoConvolver::from_bytes(&wav, &mut ws_b).unwrap();
-            assert_eq!(inter.left().info().domain, NumericDomain::FixedQ31);
+            assert_eq!(inter.left().info().domain, NumericDomain::Q31);
             let mut seed = 0x2545_f491u32;
             for frames in [37usize, 1, 64, 9, 200] {
                 let mut l = vec![0i32; frames];
@@ -514,10 +514,7 @@ mod q31_domain {
         let mut conv = AutoConvolver::from_bytes(&bin, 0, &mut ws).unwrap();
         // 300 taps at 64-sample callbacks: past the direct engine (about 230 taps on the C6),
         // well inside the hybrid's range.
-        assert!(matches!(
-            conv.info().engine,
-            AutoEngine::FixedQ31Hybrid { .. }
-        ));
+        assert!(matches!(conv.info().engine, AutoEngine::Q31Hybrid { .. }));
         let mut x = [0i32; 32];
         let mut y = [0i32; 32];
         x[0] = 1 << 30;
@@ -542,23 +539,21 @@ mod q31_domain {
         for taps in (1..=700).chain([1024, 2048, 4096, 9000, 16384]) {
             let len = engine_len_q31(taps);
             match select_q31(taps) {
-                AutoEngine::FixedQ31Direct => {
-                    #[cfg(not(feature = "approx-q31-direct"))]
+                AutoEngine::Q31Direct => {
+                    #[cfg(not(feature = "q31-approx-direct"))]
                     assert_eq!(len, 3 * taps, "taps={taps}");
                     // The opt-in approximate engine keeps its own history: exactly the larger of
                     // the two needs, never less than the exact engine's `3 * taps`.
-                    #[cfg(feature = "approx-q31-direct")]
+                    #[cfg(feature = "q31-approx-direct")]
                     assert_eq!(
                         len,
-                        (3 * taps).max(rtconv_simd::FixedQ31ApproxDirectConvolver::workspace_len(
-                            taps
-                        )),
+                        (3 * taps).max(rtconv_simd::Q31ApproxDirectConvolver::workspace_len(taps)),
                         "taps={taps}"
                     );
                 }
-                AutoEngine::FixedQ31Hybrid { block_size } => {
-                    let exact = rtconv_simd::FixedQ31HybridConvolver::memory_requirements(
-                        rtconv_simd::FixedQ31HybridConfig {
+                AutoEngine::Q31Hybrid { block_size } => {
+                    let exact = rtconv_simd::Q31HybridConvolver::memory_requirements(
+                        rtconv_simd::Q31HybridConfig {
                             head_len: block_size,
                             tail_block_size: block_size,
                             max_ir_len: taps,
@@ -576,12 +571,12 @@ mod q31_domain {
                         taps,
                         64,
                         max_b,
-                        &CostModel::esp32_c6_q15_estimate(),
+                        &CostModel::esp32_c6_q31_estimate(),
                         ClearancePolicy::Strategy2,
                         &mut sc,
                     )
                     .unwrap();
-                    let actual = FixedQ31NonUniformConvolver::memory_requirements(&plan)
+                    let actual = Q31NonUniformConvolver::memory_requirements(&plan)
                         .unwrap()
                         .total_i32;
                     assert!(len >= actual, "taps={taps}: bound {len} < actual {actual}");
@@ -596,21 +591,18 @@ mod q31_domain {
         }
         // Direct up to about 230 taps (the ESP32-C6 measurement), then the hybrid; with the
         // opt-in approximate engine the direct family keeps its 256 taps.
-        assert_eq!(select_q31(224), AutoEngine::FixedQ31Direct);
-        #[cfg(not(feature = "approx-q31-direct"))]
-        assert!(matches!(select_q31(256), AutoEngine::FixedQ31Hybrid { .. }));
-        #[cfg(feature = "approx-q31-direct")]
+        assert_eq!(select_q31(224), AutoEngine::Q31Direct);
+        #[cfg(not(feature = "q31-approx-direct"))]
+        assert!(matches!(select_q31(256), AutoEngine::Q31Hybrid { .. }));
+        #[cfg(feature = "q31-approx-direct")]
         {
-            assert_eq!(select_q31(256), AutoEngine::FixedQ31Direct);
-            assert!(matches!(select_q31(257), AutoEngine::FixedQ31Hybrid { .. }));
+            assert_eq!(select_q31(256), AutoEngine::Q31Direct);
+            assert!(matches!(select_q31(257), AutoEngine::Q31Hybrid { .. }));
         }
-        assert!(matches!(
-            select_q31(1024),
-            AutoEngine::FixedQ31Hybrid { .. }
-        ));
+        assert!(matches!(select_q31(1024), AutoEngine::Q31Hybrid { .. }));
         assert_eq!(
             select_q31_with(8192, &AutoHints::DEFAULT),
-            AutoEngine::FixedQ31NonUniform
+            AutoEngine::Q31NonUniform
         );
     }
 
@@ -624,7 +616,7 @@ mod q31_domain {
             let mut ws = vec![0i32; workspace_len_q31(taps)];
             let mut conv = AutoConvolver::from_bytes(&bytes, 1, &mut ws).unwrap();
             let info = conv.info();
-            assert_eq!(info.domain, NumericDomain::FixedQ31);
+            assert_eq!(info.domain, NumericDomain::Q31);
             assert_eq!(info.engine, select_q31(taps));
             assert_eq!((info.gain_shift, info.latency_samples), (1, 0));
             let l1: f64 = h.iter().map(|v| v.abs()).sum();
@@ -665,14 +657,14 @@ mod q31_domain {
         }
     }
 
-    /// FPU-less default (`native-q31` on the host): `prepare_f32` (taps from their IEEE bits,
+    /// FPU-less default (`auto-q31` on the host): `prepare_f32` (taps from their IEEE bits,
     /// integer-only) prepares the same Q1.31 engine as a raw `f32` artifact and both are
     /// bit-identical.
     #[cfg(rtconv_no_fpu)]
     #[test]
     fn native_q31_prepare_f32_matches_from_artifact_bit_exactly() {
         use rtconv_simd::auto::{NATIVE_DOMAIN, workspace_len};
-        assert_eq!(NATIVE_DOMAIN, NumericDomain::FixedQ31);
+        assert_eq!(NATIVE_DOMAIN, NumericDomain::Q31);
         for (taps, peak) in [(3usize, 0.5), (255, 0.9), (256, 2.2), (1500, 0.8)] {
             let h = fir(taps, 9 + taps as u64, peak);
             let hf: Vec<f32> = h.iter().map(|&v| v as f32).collect();

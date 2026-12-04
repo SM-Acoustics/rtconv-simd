@@ -1,9 +1,9 @@
-#![cfg(feature = "fixed-fft")]
+#![cfg(feature = "q15-fft")]
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
-use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
+use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
+use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
 
 fn ref_convolve_q15_f64(ir: &[i16], input: &[i16]) -> Vec<f64> {
     let mut out = vec![0.0f64; input.len()];
@@ -35,13 +35,13 @@ fn test_fixed_q15_partitioned_fdl_matches_f64_reference_for_32_64_128() {
     let expected = ref_convolve_q15_f64(&ir, &input);
 
     for &block_size in &[32usize, 64, 128] {
-        let cfg = FixedQ15UniformConfig {
+        let cfg = Q15UniformConfig {
             block_size,
             max_ir_len: 512,
         };
-        let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
+        let req = Q15UniformConvolver::memory_requirements(cfg).unwrap();
         let mut ws = vec![0i16; req.total_i16];
-        let mut conv = FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+        let mut conv = Q15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
 
         let mut out1 = vec![0i16; input.len()];
         for (ib, ob) in input
@@ -100,13 +100,13 @@ fn test_fixed_q15_partitioned_fdl_large_blocks_256_512_1024_and_cap() {
     let expected = ref_convolve_q15_f64(&ir, &input);
 
     for &block_size in &[256usize, 512, 1024] {
-        let cfg = FixedQ15UniformConfig {
+        let cfg = Q15UniformConfig {
             block_size,
             max_ir_len: 2048,
         };
-        let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
+        let req = Q15UniformConvolver::memory_requirements(cfg).unwrap();
         let mut ws = vec![0i16; req.total_i16];
-        let mut conv = FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+        let mut conv = Q15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
 
         let mut out1 = vec![0i16; input.len()];
         for (ib, ob) in input
@@ -140,7 +140,7 @@ fn test_fixed_q15_partitioned_fdl_large_blocks_256_512_1024_and_cap() {
 
     // B = 2048 (FFT = N4096) exceeds Q1.15 MAX_FIXED_FFT = 2048 and must be rejected cleanly
     assert_eq!(
-        FixedQ15UniformConvolver::memory_requirements(FixedQ15UniformConfig {
+        Q15UniformConvolver::memory_requirements(Q15UniformConfig {
             block_size: 2048,
             max_ir_len: 4096,
         }),

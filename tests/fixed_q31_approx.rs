@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Opt-in approximate Q1.31 direct engine (`FixedQ31ApproxDirectConvolver`): bounded error
+//! Opt-in approximate Q1.31 direct engine (`Q31ApproxDirectConvolver`): bounded error
 //! against an independent `i128` oracle, block-partition invariance, saturation instead of
 //! wrap-around, accumulator headroom at the `‖h‖₁` limit, and typed refusals.
 #![cfg(rtconv_q31)]
 
 use rtconv_simd::{
-    ConvError, FixedQ31ApproxDirectConfig, FixedQ31ApproxDirectConvolver, FixedQ31DirectConfig,
-    FixedQ31DirectConvolver,
+    ConvError, Q31ApproxDirectConfig, Q31ApproxDirectConvolver, Q31DirectConfig, Q31DirectConvolver,
 };
 
 struct Rng(u32);
@@ -58,15 +57,15 @@ fn oracle(h: &[i32], x: &[i32]) -> Vec<i64> {
         .collect()
 }
 
-fn approx<'a>(h: &[i32], ws: &'a mut [i32]) -> FixedQ31ApproxDirectConvolver<'a> {
-    let cfg = FixedQ31ApproxDirectConfig {
+fn approx<'a>(h: &[i32], ws: &'a mut [i32]) -> Q31ApproxDirectConvolver<'a> {
+    let cfg = Q31ApproxDirectConfig {
         max_ir_len: h.len(),
     };
-    FixedQ31ApproxDirectConvolver::prepare(h, cfg, ws).unwrap()
+    Q31ApproxDirectConvolver::prepare(h, cfg, ws).unwrap()
 }
 
 fn ws(len: usize) -> Vec<i32> {
-    vec![0; FixedQ31ApproxDirectConvolver::workspace_len(len)]
+    vec![0; Q31ApproxDirectConvolver::workspace_len(len)]
 }
 
 #[test]
@@ -178,8 +177,7 @@ fn saturates_symmetrically_instead_of_wrapping() {
         // The exact engine clips to the same symmetric limit.
         let mut we = vec![0i32; 3 * 5];
         let mut e =
-            FixedQ31DirectConvolver::prepare(&h, FixedQ31DirectConfig { max_ir_len: 5 }, &mut we)
-                .unwrap();
+            Q31DirectConvolver::prepare(&h, Q31DirectConfig { max_ir_len: 5 }, &mut we).unwrap();
         let mut ye = vec![0i32; 64];
         e.process_block(&x, &mut ye).unwrap();
         assert_eq!(y[8..], ye[8..]);
@@ -207,36 +205,36 @@ fn accumulator_has_headroom_at_the_l1_limit() {
 
 #[test]
 fn refuses_what_it_cannot_do_accurately() {
-    let cfg = |n| FixedQ31ApproxDirectConfig { max_ir_len: n };
+    let cfg = |n| Q31ApproxDirectConfig { max_ir_len: n };
     let mut w = ws(256);
-    let unsupported = |r: Result<FixedQ31ApproxDirectConvolver<'_>, ConvError>| {
+    let unsupported = |r: Result<Q31ApproxDirectConvolver<'_>, ConvError>| {
         matches!(r, Err(ConvError::UnsupportedFilter { .. }))
     };
     // Even length.
-    assert!(unsupported(FixedQ31ApproxDirectConvolver::prepare(
+    assert!(unsupported(Q31ApproxDirectConvolver::prepare(
         &[1 << 20; 8],
         cfg(8),
         &mut w
     )));
     // Odd length, not symmetric.
-    assert!(unsupported(FixedQ31ApproxDirectConvolver::prepare(
+    assert!(unsupported(Q31ApproxDirectConvolver::prepare(
         &[1, 2, 3, 4, 5],
         cfg(5),
         &mut w
     )));
     // ‖h‖₁ = 9 · 0.9 = 8.1 would overflow the accumulator.
-    assert!(unsupported(FixedQ31ApproxDirectConvolver::prepare(
+    assert!(unsupported(Q31ApproxDirectConvolver::prepare(
         &[(0.9 * 2147483648.0) as i32; 9],
         cfg(9),
         &mut w
     )));
     // Usual contract errors.
     assert_eq!(
-        FixedQ31ApproxDirectConvolver::prepare(&[], cfg(5), &mut w).err(),
+        Q31ApproxDirectConvolver::prepare(&[], cfg(5), &mut w).err(),
         Some(ConvError::EmptyIr)
     );
     assert_eq!(
-        FixedQ31ApproxDirectConvolver::prepare(&[1; 7], cfg(5), &mut w).err(),
+        Q31ApproxDirectConvolver::prepare(&[1; 7], cfg(5), &mut w).err(),
         Some(ConvError::IrTooLong {
             ir_len: 7,
             max_ir_len: 5
@@ -244,10 +242,10 @@ fn refuses_what_it_cannot_do_accurately() {
     );
     let mut small = vec![0i32; 10];
     assert!(matches!(
-        FixedQ31ApproxDirectConvolver::prepare(&[1; 5], cfg(5), &mut small),
+        Q31ApproxDirectConvolver::prepare(&[1; 5], cfg(5), &mut small),
         Err(ConvError::WorkspaceTooSmall { .. })
     ));
-    let mut c = FixedQ31ApproxDirectConvolver::prepare(&[1; 5], cfg(5), &mut w).unwrap();
+    let mut c = Q31ApproxDirectConvolver::prepare(&[1; 5], cfg(5), &mut w).unwrap();
     assert!(matches!(
         c.process_block(&[0; 4], &mut [0; 3]),
         Err(ConvError::MismatchedBufferLength { .. })

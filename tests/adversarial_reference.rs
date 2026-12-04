@@ -8,8 +8,8 @@
 //! detected SIMD levels, BURST and SPREAD hybrid modes, and NUPC plans with positive slack.
 
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, FftBackend, HybridConfig, HybridConvolver, MicroFftBackend,
-    SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver,
+    DirectConfig, DirectConvolver, FftBackend, HybridConfig, HybridConvolver, MicroFft,
+    SimdBackend, SimdFft, UniformConfig, UniformConvolver,
 };
 
 struct Rng(u64);
@@ -159,8 +159,8 @@ fn run_partitioned<F: FftBackend + Copy>(fft: F, backend: SimdBackend, b: usize)
 fn partitioned_matches_oracle_for_every_backend_and_block() {
     for &b in &[32usize, 64, 128] {
         for backend in backends() {
-            run_partitioned(MicroFftBackend::new(), backend, b);
-            run_partitioned(SimdFixedFftBackend::new(backend), backend, b);
+            run_partitioned(MicroFft::new(), backend, b);
+            run_partitioned(SimdFft::new(backend), backend, b);
         }
     }
 }
@@ -202,8 +202,8 @@ fn hybrid_burst_and_spread_match_oracle_with_fragmented_host_blocks() {
     for &b in &[32usize, 64, 128] {
         for backend in backends() {
             for spread in [false, true] {
-                run_hybrid(MicroFftBackend::new(), backend, b, spread);
-                run_hybrid(SimdFixedFftBackend::new(backend), backend, b, spread);
+                run_hybrid(MicroFft::new(), backend, b, spread);
+                run_hybrid(SimdFft::new(backend), backend, b, spread);
             }
         }
     }
@@ -295,8 +295,8 @@ fn large_ir_sweep_up_to_131k_taps_matches_f64_oracle_over_100db() {
     }
 
     let backend = SimdBackend::detect_or_baseline();
-    let simd_fft = SimdFixedFftBackend::new(backend);
-    let micro_fft = MicroFftBackend::new();
+    let simd_fft = SimdFft::new(backend);
+    let micro_fft = MicroFft::new();
 
     // 1. UniformConvolver across all new large block sizes B = 256..=8192 up to 131_072 taps.
     for &(ir_len, b) in &[
@@ -468,7 +468,7 @@ mod nupc {
         max_host: usize,
     ) -> Vec<f32> {
         let backend = SimdBackend::detect_or_baseline();
-        let fft = SimdFixedFftBackend::new(backend);
+        let fft = SimdFft::new(backend);
         let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
         let mut conv = NonUniformConvolver::prepare(ir, plan, &mut ws, backend, fft).unwrap();
@@ -561,13 +561,12 @@ mod nupc {
     }
 }
 
-#[cfg(feature = "fixed-nonuniform")]
+#[cfg(feature = "q15-nonuniform")]
 mod fixed {
     use super::*;
-    use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
+    use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
     use rtconv_simd::{
-        FixedQ15NonUniformConvolver, FixedQ15UniformConfig, FixedQ15UniformConvolver,
-        NonUniformPlan,
+        NonUniformPlan, Q15NonUniformConvolver, Q15UniformConfig, Q15UniformConvolver,
     };
 
     fn snr_q15(reference: &[f64], out: &[i16]) -> f64 {
@@ -641,10 +640,10 @@ mod fixed {
         let ceiling = snr_q15(&reference, &ideal);
 
         let plan = NonUniformPlan::default_profile(len, 32).unwrap();
-        let req = FixedQ15NonUniformConvolver::memory_requirements(&plan).unwrap();
+        let req = Q15NonUniformConvolver::memory_requirements(&plan).unwrap();
         let (mut w1, mut w2) = (vec![0i16; req.total_i16], vec![0i16; req.total_i16]);
-        let mut a = FixedQ15NonUniformConvolver::prepare(&h_q15, plan, &mut w1).unwrap();
-        let mut b = FixedQ15NonUniformConvolver::prepare_q31(&h_q31, plan, None, &mut w2).unwrap();
+        let mut a = Q15NonUniformConvolver::prepare(&h_q15, plan, &mut w1).unwrap();
+        let mut b = Q15NonUniformConvolver::prepare_q31(&h_q31, plan, None, &mut w2).unwrap();
         let (mut ya, mut yb) = (vec![0i16; x.len()], vec![0i16; x.len()]);
         a.process_block(&x, &mut ya).unwrap();
         b.process_block(&x, &mut yb).unwrap();
@@ -684,13 +683,13 @@ mod fixed {
                 .collect();
             let reference = oracle_q15(&ir, &x);
 
-            let cfg = FixedQ15UniformConfig {
+            let cfg = Q15UniformConfig {
                 block_size: 64,
                 max_ir_len: len,
             };
-            let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
+            let req = Q15UniformConvolver::memory_requirements(cfg).unwrap();
             let mut ws = vec![0i16; req.total_i16];
-            let mut conv = FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+            let mut conv = Q15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
             let mut out = vec![0i16; x.len()];
             for (xi, yo) in x.chunks(64).zip(out.chunks_mut(64)) {
                 if xi.len() == 64 {
@@ -701,9 +700,9 @@ mod fixed {
             let snr_part = snr_q15(&reference[..n_full], &out[..n_full]);
 
             let plan = NonUniformPlan::default_profile(len, 32).unwrap();
-            let req = FixedQ15NonUniformConvolver::memory_requirements(&plan).unwrap();
+            let req = Q15NonUniformConvolver::memory_requirements(&plan).unwrap();
             let mut ws = vec![0i16; req.total_i16];
-            let mut conv = FixedQ15NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap();
+            let mut conv = Q15NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap();
             let mut out = vec![0i16; x.len()];
             conv.process_block(&x, &mut out).unwrap();
             let snr_nupc = snr_q15(&reference, &out);

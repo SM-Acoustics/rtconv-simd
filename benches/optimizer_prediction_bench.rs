@@ -16,12 +16,11 @@
 //!
 //! Empirical host measurements only — NOT formal WCET proofs.
 
-use rtconv_simd::nonuniform::{
-    ClearancePolicy, CostModel, NonUniformConvolver, NonUniformPlan, OptimizerScratchCell,
-    optimizer_scratch_len,
+use rtconv_simd::plan::{
+    ClearancePolicy, CostModel, NonUniformPlan, OptimizerScratchCell, optimizer_scratch_len,
 };
 use rtconv_simd::{
-    HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    HybridConfig, HybridConvolver, NonUniformConvolver, SimdBackend, SimdFft, UniformConfig,
     UniformConvolver,
 };
 use std::hint::black_box;
@@ -89,7 +88,7 @@ fn summarize_ns_per_sample(label: &str, pred_ns: f64, block_ns: &[f64], block_le
 }
 
 fn bench_upols(ir: &[f32], block_size: usize, model: &CostModel, backend: SimdBackend) {
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = UniformConfig {
         block_size,
         max_ir_len: ir.len(),
@@ -122,7 +121,7 @@ fn bench_upols(ir: &[f32], block_size: usize, model: &CostModel, backend: SimdBa
 }
 
 fn bench_hybrid(ir: &[f32], block_size: usize, model: &CostModel, backend: SimdBackend) {
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = HybridConfig {
         head_len: block_size,
         tail_block_size: block_size,
@@ -158,7 +157,7 @@ fn bench_nupc_plan(
     model: &CostModel,
     backend: SimdBackend,
 ) {
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let pred_ns = model.plan_cost_per_sample(&plan).unwrap();
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];

@@ -26,7 +26,7 @@ pub use memory::{
 pub use optimizer::{
     BlockModePartition, BlockModePolicy, BlockModeSegment, ClearancePolicy, CostModel,
     MAX_OPTIMIZER_FDL_STAGES, OPTIMIZER_BLOCK_SIZES, OptimizationReport, OptimizerScratchCell,
-    block_mode_scratch_len, optimize_block_mode, optimizer_scratch_len, preset_esp32_c6_q15,
+    block_mode_scratch_len, optimize_block_mode, optimizer_scratch_len, preset_esp32_c6_q31,
     preset_esp32_p4_f32,
 };
 pub use scheduler::{NonUniformScheduler, StageScheduleState, StageWorkItem, stage_work_item_ops};

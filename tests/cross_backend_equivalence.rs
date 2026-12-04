@@ -1,11 +1,11 @@
-#![cfg(feature = "fixed-nonuniform")]
+#![cfg(feature = "q15-nonuniform")]
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
+use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
 use rtconv_simd::{
-    BudgetVerdict, FixedQ15NonUniformConvolver, NonUniformBudget, NonUniformConvolver,
-    NonUniformPlan, SimdBackend, SimdFixedFftBackend,
+    BudgetVerdict, NonUniformBudget, NonUniformConvolver, NonUniformPlan, Q15NonUniformConvolver,
+    SimdBackend, SimdFft,
 };
 
 fn ref_convolve_q15_f64(ir: &[i16], input: &[i16]) -> Vec<f64> {
@@ -42,7 +42,7 @@ fn test_fixed_nupc_matches_f32_nupc_and_f64_reference_with_fragmentation() {
     let expected = ref_convolve_q15_f64(&ir_q15, &in_q15);
 
     let plan = NonUniformPlan::default_profile(ir_q15.len(), 32).unwrap();
-    let qreq = FixedQ15NonUniformConvolver::memory_requirements(&plan).unwrap();
+    let qreq = Q15NonUniformConvolver::memory_requirements(&plan).unwrap();
     let mut qws = vec![0i16; qreq.total_i16];
 
     let budget = NonUniformBudget {
@@ -54,15 +54,14 @@ fn test_fixed_nupc_matches_f32_nupc_and_f64_reference_with_fragmentation() {
         safety_margin_percent: 20,
     };
     let mut qconv =
-        FixedQ15NonUniformConvolver::prepare_with_budget(&ir_q15, plan, Some(budget), &mut qws)
-            .unwrap();
+        Q15NonUniformConvolver::prepare_with_budget(&ir_q15, plan, Some(budget), &mut qws).unwrap();
     assert_eq!(
         qconv.capabilities().budget_verdict,
         BudgetVerdict::WithinKnownBounds
     );
 
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let freq = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut fws = vec![0.0f32; freq.total_f32];
     let mut fconv = NonUniformConvolver::prepare(&ir_f32, plan, &mut fws, backend, fft).unwrap();

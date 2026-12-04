@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Precomputed `f64`-derived twiddle ROMs for `SimdFixedFftBackend`, rounded to `f32` under
+//! Precomputed `f64`-derived twiddle ROMs for `SimdFft`, rounded to `f32` under
 //! round-to-nearest-even (IEEE Std 754-1985 §4.1 and §5.3; see `build.rs`).
 //!
 //! Two ROM profiles are supported:
@@ -18,11 +18,11 @@ use fearless_simd::{Simd, f32x4, f32x8, prelude::*};
 
 include!(concat!(env!("OUT_DIR"), "/simd_fft_tables_gen.rs"));
 
-/// Exact ROM size in bytes of the `SimdFixedFftBackend` twiddle tables.
+/// Exact ROM size in bytes of the `SimdFft` twiddle tables.
 #[cfg(feature = "compact-fft-rom")]
 pub(crate) const SIMD_FFT_ROM_BYTES: usize = (TW_QUARTER + 1) * core::mem::size_of::<f32>();
 
-/// Exact ROM size in bytes of the `SimdFixedFftBackend` twiddle tables (`65,504 B`).
+/// Exact ROM size in bytes of the `SimdFft` twiddle tables (`65,504 B`).
 #[cfg(not(feature = "compact-fft-rom"))]
 pub(crate) const SIMD_FFT_ROM_BYTES: usize = 2 * TW_W1_LEN * core::mem::size_of::<f32>();
 

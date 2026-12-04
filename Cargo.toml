@@ -57,7 +57,7 @@ default = ["auto"]
 # Zero-configuration `AutoConvolver` / `AutoStereoConvolver`: FIR artifact in, engine chosen
 # from the IR length and the target's FPU (`f32` on ESP32-P4/Cortex-M4F/desktop, Q1.31/BFP-32 on
 # ESP32-C6/Cortex-M0 and other FPU-less targets). Never pulls in Q1.15; on FPU-less targets the
-# build script compiles the Q1.31 engines and `fft_q31` automatically (as `fixed-q31` would).
+# build script compiles the Q1.31 engines and `fft_q31` automatically (as `q31` would).
 auto = ["nonuniform"]
 # Enables runtime CPU feature detection (`Level::new()`) via `fearless_simd/std`.
 # Core DSP processing never uses `std` or `alloc`.
@@ -66,33 +66,33 @@ std = ["fearless_simd/std"]
 nonuniform = []
 # Public 32-bit-mantissa Q1.31 / Block-Floating-Point real FFT (`dsp::fixed::fft_q31`,
 # `N64..=N2048`, `2,052 B` quarter-wave ROM). Pure `i32`, `#![no_std]`, zero-alloc, zero
-# dependency on `fixed-q15`.
-fixed-fft-q31 = []
-# Q1.31 engines for 24/32-bit audio without an FPU (`FixedQ31DirectConvolver`,
-# `FixedQ31ApproxDirectConvolver`, `FixedQ31UniformConvolver`, `FixedQ31HybridConvolver`,
-# `FixedQ31NonUniformConvolver`) on the 32-bit-mantissa BFP FFT core (`fixed-fft-q31`).
-# `#![no_std]`, zero-alloc, zero dependency on `fixed-q15`. Already compiled by `auto` on
+# dependency on `q15`.
+q31-fft = []
+# Q1.31 engines for 24/32-bit audio without an FPU (`Q31DirectConvolver`,
+# `Q31ApproxDirectConvolver`, `Q31UniformConvolver`, `Q31HybridConvolver`,
+# `Q31NonUniformConvolver`) on the 32-bit-mantissa BFP FFT core (`q31-fft`).
+# `#![no_std]`, zero-alloc, zero dependency on `q15`. Already compiled by `auto` on
 # FPU-less targets; enable it to use them explicitly on FPU targets.
-fixed-q31 = ["nonuniform", "fixed-fft-q31"]
+q31 = ["nonuniform", "q31-fft"]
 # Force the Q1.31 domain as `auto::NativeElem` on any target (the default on FPU-less targets;
 # use it on FPU targets for bit-exact cross-target behaviour or host testing of the FPU-less
 # path).
-native-q31 = ["auto", "fixed-q31"]
+auto-q31 = ["auto", "q31"]
 # **Opt-in, NOT bit-exact.** In the Q1.31 domain, `AutoConvolver` runs the approximate
-# `FixedQ31ApproxDirectConvolver` (one `mulh` per tap pair, bounded error, saturating) instead of
+# `Q31ApproxDirectConvolver` (one `mulh` per tap pair, bounded error, saturating) instead of
 # the exact direct engine for filters of up to 256 taps that it accepts (odd length, exactly
 # even-symmetric, sum of magnitudes below about 4.0); every other filter keeps the exact engines.
-# `AutoConvolver::info().engine` reports `AutoEngine::FixedQ31ApproxDirect` when it was chosen.
+# `AutoConvolver::info().engine` reports `AutoEngine::Q31ApproxDirect` when it was chosen.
 # Cargo unifies features: enabling this anywhere in a dependency graph changes the numerics of
 # every `AutoConvolver` in that build, so a library should not enable it on behalf of its users.
-approx-q31-direct = ["auto", "fixed-q31"]
+q31-approx-direct = ["auto", "q31"]
 # Legacy opt-in Q1.15 direct FIR engine (`#![no_std]`, zero-alloc, FPU-free; manual use only).
-fixed-q15 = []
+q15 = []
 # Legacy opt-in Q1.15 / Block Floating Point FFT (`N64..=N2048`) and FDL convolver (manual use).
-fixed-fft = ["fixed-q15"]
+q15-fft = ["q15"]
 # Legacy opt-in Q1.15/BFP Non-Uniform Partitioned Convolver (reuses NUPC scheduler; manual use).
-fixed-nonuniform = ["nonuniform", "fixed-fft"]
-# Compact 16,388 B quarter-wave twiddle ROM for `SimdFixedFftBackend` on Flash-constrained FPU
+q15-nonuniform = ["nonuniform", "q15-fft"]
+# Compact 16,388 B quarter-wave twiddle ROM for `SimdFft` on Flash-constrained FPU
 # MCUs, replacing the default 65,504 B contiguous per-stage twiddle tables used for unit-stride
 # SIMD loads.
 compact-fft-rom = []
@@ -136,7 +136,7 @@ required-features = ["nonuniform"]
 [[bench]]
 name = "fixed_q15_bench"
 harness = false
-required-features = ["fixed-q15"]
+required-features = ["q15"]
 
 [[bench]]
 name = "optimizer_prediction_bench"

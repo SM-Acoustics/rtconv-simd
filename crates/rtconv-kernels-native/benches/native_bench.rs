@@ -20,15 +20,13 @@ use rtconv_kernels_native::{
     simd_lanes,
 };
 use rtconv_kernels_native_sys as ffi;
-use rtconv_simd::nonuniform::{
-    ClearancePolicy, CostModel, OptimizerScratchCell, optimizer_scratch_len,
-};
-use rtconv_simd::simd_kernels::{
+use rtconv_simd::dsp::simd_kernels::{
     cmac_fdl_scalar, cmac_fdl_simd, copy_flush_tiny, flush_tiny_in_place,
 };
+use rtconv_simd::plan::{ClearancePolicy, CostModel, OptimizerScratchCell, optimizer_scratch_len};
 use rtconv_simd::{
-    FftBackend, FftSize, MicroFftBackend, NonUniformConfig, NonUniformConvolver, NonUniformPlan,
-    NonUniformStageConfig, SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver,
+    FftBackend, FftSize, MicroFft, NonUniformConfig, NonUniformConvolver, NonUniformPlan,
+    NonUniformStageConfig, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
 };
 
 const SAMPLE_RATE_HZ: f64 = 48_000.0;
@@ -163,14 +161,12 @@ fn transforms(simd: SimdBackend) {
         FftSize::N16384,
     ] {
         let setup = Setup::new_real(size.len()).unwrap();
-        let four = four_lane_backend().map_or(f64::NAN, |b| {
-            contract_pair(&SimdFixedFftBackend::new(b), size)
-        });
+        let four = four_lane_backend().map_or(f64::NAN, |b| contract_pair(&SimdFft::new(b), size));
         println!(
             "| {} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
             size.len(),
-            contract_pair(&MicroFftBackend::new(), size),
-            contract_pair(&SimdFixedFftBackend::new(simd), size),
+            contract_pair(&MicroFft::new(), size),
+            contract_pair(&SimdFft::new(simd), size),
             four,
             contract_pair(&native, size),
             raw_pair(&setup, Layout::Ordered),

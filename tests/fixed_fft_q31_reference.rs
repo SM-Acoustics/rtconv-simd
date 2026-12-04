@@ -7,11 +7,11 @@
 #![cfg(rtconv_fft_q31)]
 
 use rtconv_simd::dsp::fixed::fft_q31::{
-    FixedQ31StagedFftState, MAX_FFT_Q31_SIZE, MIN_FFT_Q31_SIZE, Q31_SCALE_F32, Q31_SCALE_F64,
-    Q31_SHIFT, f32_to_q31, f64_to_q31, fft_q31_rom_bytes, fft_q31_staged_steps,
-    fft_q31_supports_size, irfft_q31_bfp_step_with_scratch, irfft_q31_bfp_with_scratch,
-    irfft_q31_scratch_len_i32, q31_to_f32, q31_to_f64, rfft_q31_bfp_step_with_scratch,
-    rfft_q31_bfp_with_scratch, rfft_q31_scratch_len_i32, round_even_sat_q31_from_i64, sat_q31_sym,
+    MAX_FFT_Q31_SIZE, MIN_FFT_Q31_SIZE, Q31_SCALE_F32, Q31_SCALE_F64, Q31_SHIFT, Q31StagedFftState,
+    f32_to_q31, f64_to_q31, fft_q31_rom_bytes, fft_q31_staged_steps, fft_q31_supports_size,
+    irfft_q31_bfp_step_with_scratch, irfft_q31_bfp_with_scratch, irfft_q31_scratch_len_i32,
+    q31_to_f32, q31_to_f64, rfft_q31_bfp_step_with_scratch, rfft_q31_bfp_with_scratch,
+    rfft_q31_scratch_len_i32, round_even_sat_q31_from_i64, sat_q31_sym,
 };
 use rtconv_simd::{ConvError, FftSize};
 use std::f64::consts::PI;
@@ -231,7 +231,7 @@ fn burst_and_staged_are_bit_identical_across_all_sizes() {
             let mut out_s = vec![0i32; n];
             let mut sc_s = vec![0i32; irfft_q31_scratch_len_i32(size)];
 
-            let mut fstate = FixedQ31StagedFftState::new();
+            let mut fstate = Q31StagedFftState::new();
             let mut exp_s = None;
             for step in 0..steps {
                 let t_in: &[i32] = if step == 0 { sig } else { &[] };
@@ -260,7 +260,7 @@ fn burst_and_staged_are_bit_identical_across_all_sizes() {
             assert_eq!(re_s, re_b, "N={n} {label} spec_re mismatch");
             assert_eq!(im_s, im_b, "N={n} {label} spec_im mismatch");
 
-            let mut istate = FixedQ31StagedFftState::new();
+            let mut istate = Q31StagedFftState::new();
             let mut sats_s = None;
             for step in 0..steps {
                 let (sr, si): (&[i32], &[i32]) = if step == 0 {
@@ -397,7 +397,7 @@ fn typed_errors_for_invalid_sizes_lengths_scratch_and_steps() {
         let mut re = vec![0i32; bad.spectrum_bins()];
         let mut im = vec![0i32; bad.spectrum_bins()];
         let mut time = vec![0i32; bad.len()];
-        let mut st = FixedQ31StagedFftState::new();
+        let mut st = Q31StagedFftState::new();
         assert_eq!(
             rfft_q31_bfp_with_scratch(bad, &time, &mut re, &mut im, &mut sc),
             Err(ConvError::UnsupportedFftSize {
@@ -433,7 +433,7 @@ fn typed_errors_for_invalid_sizes_lengths_scratch_and_steps() {
     let mut im = vec![0i32; bins];
     let mut sc_fwd = vec![0i32; rfft_q31_scratch_len_i32(size)];
     let mut sc_inv = vec![0i32; irfft_q31_scratch_len_i32(size)];
-    let mut st = FixedQ31StagedFftState::new();
+    let mut st = Q31StagedFftState::new();
 
     // Undersized scratch
     assert_eq!(

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Q1.31 uniform partitioned overlap-save convolver (`FixedQ31UniformConvolver`) on the
+//! Q1.31 uniform partitioned overlap-save convolver (`Q31UniformConvolver`) on the
 //! 32-bit-mantissa BFP real FFT core (`crate::dsp::fixed::fft_q31`).
 //!
 //! `#![no_std]`, zero heap, `#![forbid(unsafe_code)]`, integer arithmetic only. All memory is
@@ -26,18 +26,18 @@ use crate::dsp::fixed::fft_q31::{
 use crate::dsp::fixed::spectral::{cmac_partition_q31, prepare_partition_q31, q31_storage_bits};
 use crate::error::ConvError;
 
-/// Configuration for [`FixedQ31UniformConvolver`].
+/// Configuration for [`Q31UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31UniformConfig {
+pub struct Q31UniformConfig {
     /// Block size `B` (`32..=1024`, FFT `N = 2B` from `N64` to `N2048`).
     pub block_size: usize,
     /// Maximum supported impulse response length in taps.
     pub max_ir_len: usize,
 }
 
-/// Caller-supplied `&mut [i32]` workspace requirements for [`FixedQ31UniformConvolver`].
+/// Caller-supplied `&mut [i32]` workspace requirements for [`Q31UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31UniformMemoryRequirements {
+pub struct Q31UniformMemoryRequirements {
     /// Number of uniform partitions `ceil(max_ir_len / block_size)`.
     pub num_partitions: usize,
     /// FFT length `N = 2 * block_size`.
@@ -48,9 +48,9 @@ pub struct FixedQ31UniformMemoryRequirements {
     pub total_bytes: usize,
 }
 
-/// Runtime metadata for [`FixedQ31UniformConvolver`].
+/// Runtime metadata for [`Q31UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31UniformCapabilities {
+pub struct Q31UniformCapabilities {
     /// Block size `B`.
     pub block_size: usize,
     /// FFT length `N = 2B`.
@@ -68,7 +68,7 @@ pub struct FixedQ31UniformCapabilities {
 }
 
 /// Uniform partitioned overlap-save FDL convolver in Q1.31 block floating point.
-pub struct FixedQ31UniformConvolver<'a> {
+pub struct Q31UniformConvolver<'a> {
     workspace: &'a mut [i32],
     n: usize,
     block_size: usize,
@@ -90,11 +90,11 @@ pub struct FixedQ31UniformConvolver<'a> {
     fft_off: usize,
 }
 
-impl<'a> FixedQ31UniformConvolver<'a> {
+impl<'a> Q31UniformConvolver<'a> {
     /// Exact `&mut [i32]` workspace requirements for `config`.
     pub fn memory_requirements(
-        config: FixedQ31UniformConfig,
-    ) -> Result<FixedQ31UniformMemoryRequirements, ConvError> {
+        config: Q31UniformConfig,
+    ) -> Result<Q31UniformMemoryRequirements, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -118,7 +118,7 @@ impl<'a> FixedQ31UniformConvolver<'a> {
         let total_bytes = total_i32
             .checked_mul(4)
             .ok_or(ConvError::ArithmeticOverflow)?;
-        Ok(FixedQ31UniformMemoryRequirements {
+        Ok(Q31UniformMemoryRequirements {
             num_partitions,
             fft_size: n,
             total_i32,
@@ -129,7 +129,7 @@ impl<'a> FixedQ31UniformConvolver<'a> {
     /// Prepares the convolver from Q1.31 taps (`tap / 2^31`).
     pub fn prepare(
         ir: &[i32],
-        config: FixedQ31UniformConfig,
+        config: Q31UniformConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
         Self::prepare_with(ir.len(), |i| ir[i], config, workspace)
@@ -139,7 +139,7 @@ impl<'a> FixedQ31UniformConvolver<'a> {
     pub fn prepare_with<F: Fn(usize) -> i32>(
         taps: usize,
         tap: F,
-        config: FixedQ31UniformConfig,
+        config: Q31UniformConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
         if taps == 0 {
@@ -394,8 +394,8 @@ impl<'a> FixedQ31UniformConvolver<'a> {
     }
 
     /// Runtime metadata.
-    pub const fn capabilities(&self) -> FixedQ31UniformCapabilities {
-        FixedQ31UniformCapabilities {
+    pub const fn capabilities(&self) -> Q31UniformCapabilities {
+        Q31UniformCapabilities {
             block_size: self.block_size,
             fft_size: self.n,
             max_ir_len: self.max_ir_len,

@@ -181,8 +181,8 @@ const SKIP: usize = 4096; // past the engine start-up and the filter support
 
 #[test]
 fn f32_uniform_engine_spectrum() {
-    use rtconv_simd::{FftSize, SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver};
-    let fft = SimdFixedFftBackend::new(SimdBackend::detect_or_baseline());
+    use rtconv_simd::{FftSize, SimdBackend, SimdFft, UniformConfig, UniformConvolver};
+    let fft = SimdFft::new(SimdBackend::detect_or_baseline());
     let b = FftSize::N1024.half_len();
     // Sparse multi-partition filter, DC gain 0.85, delay of 100 samples for the main tap.
     let mut ir = vec![0.0f32; 2 * b + 77];
@@ -211,20 +211,20 @@ fn f32_uniform_engine_spectrum() {
     }
 }
 
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 #[test]
 fn q15_uniform_engine_spectrum() {
-    use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
+    use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
     let b = 256usize;
     let mut ir = vec![0i16; 2 * b];
     ir[100] = 20_000;
     ir[b + 5] = 5_000;
     ir[2 * b - 1] = 3_000;
-    let cfg = FixedQ15UniformConfig {
+    let cfg = Q15UniformConfig {
         block_size: b,
         max_ir_len: ir.len(),
     };
-    let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
+    let req = Q15UniformConvolver::memory_requirements(cfg).unwrap();
     // Measured: -1 dBFS THD -97.3 N -72.0; -60 dBFS THD -40.4 N -30.3 (16-bit input
     // quantization is part of both).
     for &(level, max_thd, max_n) in &[(-1.0f64, -85.0f64, -65.0f64), (-60.0, -30.0, -25.0)] {
@@ -234,7 +234,7 @@ fn q15_uniform_engine_spectrum() {
             .map(|&v| (v * 32768.0).round().clamp(-32767.0, 32767.0) as i16)
             .collect();
         let mut ws = vec![0i16; req.total_i16];
-        let mut conv = FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+        let mut conv = Q15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
         let mut y = vec![0i16; x.len()];
         for (i, o) in x.chunks_exact(b).zip(y.chunks_exact_mut(b)) {
             conv.process_block(i, o).unwrap();
@@ -251,18 +251,18 @@ fn q15_uniform_engine_spectrum() {
 #[cfg(rtconv_q31)]
 #[test]
 fn q31_hybrid_engine_spectrum() {
-    use rtconv_simd::{FixedQ31HybridConfig, FixedQ31HybridConvolver};
+    use rtconv_simd::{Q31HybridConfig, Q31HybridConvolver};
     let b = 128usize;
     let mut ir = vec![0i32; 3 * b + 9];
     ir[40] = (0.60 * 2147483648.0) as i32;
     ir[b + 5] = (0.15 * 2147483648.0) as i32;
     ir[3 * b + 8] = (0.10 * 2147483648.0) as i32;
-    let cfg = FixedQ31HybridConfig {
+    let cfg = Q31HybridConfig {
         head_len: b,
         tail_block_size: b,
         max_ir_len: ir.len(),
     };
-    let req = FixedQ31HybridConvolver::memory_requirements(cfg).unwrap();
+    let req = Q31HybridConvolver::memory_requirements(cfg).unwrap();
     // Measured: -1 dBFS THD -202.8 N -159.3; -60 dBFS THD -159.0 N -127.0.
     for &(level, max_thd, max_n) in &[(-1.0f64, -150.0f64, -145.0f64), (-60.0, -145.0, -115.0)] {
         let amp = 10f64.powf(level / 20.0);
@@ -275,7 +275,7 @@ fn q31_hybrid_engine_spectrum() {
             })
             .collect();
         let mut ws = vec![0i32; req.total_i32];
-        let mut conv = FixedQ31HybridConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+        let mut conv = Q31HybridConvolver::prepare(&ir, cfg, &mut ws).unwrap();
         let mut y = vec![0i32; x.len()];
         conv.process_block(&x, &mut y).unwrap();
         assert_eq!(conv.saturation_count(), 0);

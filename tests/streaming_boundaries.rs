@@ -4,8 +4,8 @@
 //! Streaming boundary, partial block, denormal, silence, and multi-instance tests.
 
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFftBackend, SimdBackend,
-    SimdFixedFftBackend, UniformConfig, UniformConvolver,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFft, SimdBackend, SimdFft,
+    UniformConfig, UniformConvolver,
 };
 
 fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
@@ -49,7 +49,7 @@ fn test_denormal_inputs_and_coefficients_stay_finite() {
     }
 
     // Partitioned (SimdFixedFft)
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let pcfg = UniformConfig {
         block_size: 64,
         max_ir_len: ir.len(),
@@ -88,7 +88,7 @@ fn test_multiple_independent_instances_stereo_isolation() {
     let ref_r = ref_convolve_f64(&ir_r, &in_r);
 
     let backend = SimdBackend::detect_or_baseline();
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
     let cfg = HybridConfig {
         head_len: 64,
         tail_block_size: 64,
