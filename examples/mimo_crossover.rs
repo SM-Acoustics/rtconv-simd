@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! One input, three crossover ways: the input block is transformed once and each way is
-//! inverse-transformed once (`MimoConvolver`), against three independent mono convolvers that
-//! transform every block three times in each direction.
+//! One input, three crossover ways (`MimoConvolver` with `SimdFft`): the input block is
+//! transformed once and each way is inverse-transformed once, compared against three independent
+//! mono `UniformConvolver` instances.
+//!
+//! Run with: `cargo run --release --example mimo_crossover`
 
 use rtconv_simd::{
-    MimoConfig, MimoConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver,
+    MimoConfig, MimoConvolver, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
 };
 use std::time::Instant;
 
@@ -20,7 +22,7 @@ fn main() {
         })
         .collect();
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
 
     let cfg = MimoConfig {
         block_size: block,
@@ -51,7 +53,7 @@ fn main() {
         .map(|i| ((i * 7919) % 101) as f32 / 400.0 - 0.125)
         .collect();
     let mut y = vec![vec![0.0f32; block]; ways];
-    let blocks = 20_000;
+    let blocks = 2_000;
 
     let t = Instant::now();
     for _ in 0..blocks {
@@ -71,12 +73,12 @@ fn main() {
     let independent = t.elapsed().as_secs_f64() * 1e9 / blocks as f64;
 
     println!(
-        "1 input x {ways} ways, B = {block}, {taps} taps, {} B of workspace (independent: {} B)",
+        "MIMO 1x{ways} crossover (B={block}, {taps} taps): ws={} B (independent={} B)",
         req.total_bytes,
         ways * ureq.total_bytes
     );
     println!(
-        "shared transforms: {shared:.0} ns per block; independent instances: {independent:.0} ns per block ({:.2}x)",
+        "shared transforms: {shared:.0} ns/block; independent: {independent:.0} ns/block ({:.2}x)",
         independent / shared
     );
 }
