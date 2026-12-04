@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Direct time-domain FIR convolution example (`DirectConvolver`).
+//! Direct time-domain `f32` FIR convolution (`DirectConvolver`, 4-way scalar / SIMD kernels).
+//!
+//! Run with: `cargo run --example direct_fir`
 
 use rtconv_simd::{DirectConfig, DirectConvolver, SimdBackend};
 
@@ -21,9 +23,16 @@ fn main() {
     let mut output = [0.0f32; 32];
     conv.process_block(&input, &mut output).expect("process");
 
+    assert!((output[0] - 0.5).abs() < 1e-6);
+    assert!((output[1] - 0.25).abs() < 1e-6);
+    assert!((output[2] + 0.125).abs() < 1e-6);
+    assert!((output[3] - 0.0625).abs() < 1e-6);
+
     println!(
-        "DirectConvolver ({}) first 6: {:?}",
+        "DirectConvolver ({}, simd={}) ws={} B, first 6: {:?}",
         backend.name(),
+        backend.is_simd_active(),
+        req.total_bytes,
         &output[..6]
     );
 }
