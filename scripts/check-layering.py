@@ -44,7 +44,7 @@ def layer_of(path):
     for name in LAYERS:
         if rel.startswith(name + "/") or rel == name + ".rs":
             return name
-    return None  # lib.rs, legacy.rs: the facade, not a layer
+    return None  # lib.rs: the root facade, not a layer
 
 
 def code_of(text):
@@ -68,9 +68,9 @@ def scan(sources):
                         debts_seen.add((src, dst))
                     else:
                         problems.append(f"{path}: layer '{src}' must not import '{dst}'")
-            elif dst != "legacy":
+            else:
                 problems.append(
-                    f"{path}: `crate::{dst}` goes through the root facade or a legacy path; "
+                    f"{path}: `crate::{dst}` goes through the root facade or a non-layer path; "
                     "import from the canonical layer module"
                 )
     return problems, debts_seen

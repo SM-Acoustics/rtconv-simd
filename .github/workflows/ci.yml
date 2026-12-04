@@ -66,19 +66,26 @@ jobs:
           toolchain: stable
       - run: rustc -vV
       - run: cargo check --lib --no-default-features
-      - run: cargo check --lib --no-default-features --features fixed-q15
-      - run: cargo check --lib --no-default-features --features fixed-fft
-      - run: cargo check --lib --no-default-features --features fixed-fft-q31
-      - run: cargo check --lib --no-default-features --features fixed-q31
+      - run: cargo check --lib --no-default-features --features q15
+      - run: cargo check --lib --no-default-features --features q15-fft
+      - run: cargo check --lib --no-default-features --features q31-fft
+      - run: cargo check --lib --no-default-features --features q31
       - run: cargo check --all-features
       - run: cargo test --release --no-default-features
-      - run: cargo test --release --no-default-features --features fixed-fft-q31
-      - run: cargo test --release --no-default-features --features fixed-q31
-      - run: cargo test --release --no-default-features --features fixed-nonuniform
+      - run: cargo test --release --no-default-features --features q31-fft
+      - run: cargo test --release --no-default-features --features q31
+      - run: cargo test --release --no-default-features --features q15-nonuniform
       - run: cargo test --release
       - run: cargo test --release --all-features
-      - name: FPU-less default Q1.31 auto domain on the host (native-q31, full suite incl. doctests)
-        run: cargo test --release --features native-q31
+      - name: FPU-less default Q1.31 auto domain on the host (auto-q31, full suite incl. doctests)
+        run: cargo test --release --features auto-q31
+      - name: Build and smoke-run examples
+        shell: bash
+        run: |
+          cargo build --release --examples --all-features
+          for ex in auto_from_artifact deadline_admission direct_fir filter_exchange_crossfade hybrid_convolution nonuniform_convolution mimo_crossover q31_no_fpu_pipeline no_std_static backend_selection q15_legacy_manual; do
+            cargo run --release --example "$ex" --all-features
+          done
       - name: Standalone Zero-Allocation RT Suite
         run: cargo test --release --all-features --test no_alloc_rt
 
