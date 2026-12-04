@@ -11,7 +11,7 @@
 use core::f64::consts::PI;
 use rtconv_kernels_esp_dsp::{ESP_DSP_COMPILED, EspDspFft, dotprod_f32};
 use rtconv_simd::{
-    ConvError, FftBackend, FftSize, FilterBank, HybridConfig, HybridConvolver, MicroFftBackend,
+    ConvError, FftBackend, FftSize, FilterBank, HybridConfig, HybridConvolver, MicroFft,
     MimoConfig, MimoConvolver, NonUniformConvolver, NonUniformPlan, SimdBackend, UniformConfig,
     UniformConvolver,
 };
@@ -118,7 +118,7 @@ fn backend_metadata_and_thread_safety() {
 #[test]
 fn differential_forward_and_roundtrip_all_sizes_against_f64_oracle() {
     let fft = EspDspFft::new();
-    let micro = MicroFftBackend::new();
+    let micro = MicroFft::new();
     let mut min_fwd_snr = f64::INFINITY;
     let mut min_rt_snr = f64::INFINITY;
 
@@ -183,7 +183,7 @@ fn differential_forward_and_roundtrip_all_sizes_against_f64_oracle() {
                 "round-trip SNR too low: n={n} {label} snr={rt_snr:.2} dB"
             );
 
-            // Cross-check against MicroFftBackend on random signal.
+            // Cross-check against MicroFft on random signal.
             if label == "random" {
                 let mut mre = vec![0.0f32; bins];
                 let mut mim = vec![0.0f32; bins];

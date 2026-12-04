@@ -4,8 +4,10 @@
 //! Comprehensive correctness, phase-independence, FFT round-trip, cross-backend,
 //! and randomized property test suite for `rtconv_simd`.
 
-use rtconv_simd::fft::{FftBackend, FftSize, MicroFftBackend};
-use rtconv_simd::simd_kernels::{cmac_scalar, cmac_simd, dot_product_scalar, dot_product_simd};
+use rtconv_simd::dsp::fft::{FftBackend, FftSize, MicroFft};
+use rtconv_simd::dsp::simd_kernels::{
+    cmac_scalar, cmac_simd, dot_product_scalar, dot_product_simd,
+};
 use rtconv_simd::{
     ConvError, DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend,
     UniformConfig, UniformConvolver,
@@ -162,7 +164,7 @@ fn run_partitioned(ir: &[f32], input: &[f32], block_size: usize, backend: SimdBa
         block_size,
         max_ir_len: ir.len(),
     };
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
     let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let mut conv = UniformConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
@@ -189,7 +191,7 @@ fn run_hybrid(
         tail_block_size: tail_block,
         max_ir_len: ir.len(),
     };
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let mut conv = HybridConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
@@ -273,7 +275,7 @@ fn assert_all_engines_match(
 
 #[test]
 fn test_fft_roundtrip_and_spectral_multiply_64_128_256() {
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
     let backend = SimdBackend::detect_or_baseline();
     let mut rng = Rng::new(0x1234_5678_9ABC_DEF0);
 
@@ -409,7 +411,7 @@ fn test_case_10_reset_and_stream_reproducibility() {
     let ir = rng.vec_f32(290, 0.3);
     let input = rng.vec_f32(512, 0.9);
     let backend = SimdBackend::detect_or_baseline();
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
 
     // Direct reset
     let dcfg = DirectConfig {
@@ -598,7 +600,7 @@ fn test_randomized_property_sweep() {
 fn test_validation_errors() {
     let mut ws = vec![0.0f32; 4096];
     let backend = SimdBackend::detect_or_baseline();
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
 
     assert_eq!(
         DirectConvolver::prepare(&[], DirectConfig { max_ir_len: 16 }, &mut ws, backend).err(),

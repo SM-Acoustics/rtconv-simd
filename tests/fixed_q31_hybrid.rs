@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Q1.31 hybrid (`FixedQ31HybridConvolver`): accuracy against an exact `f64` oracle, output
+//! Q1.31 hybrid (`Q31HybridConvolver`): accuracy against an exact `f64` oracle, output
 //! independent of the host block size (bit for bit), exact composition of its two parts, zero
 //! latency, saturation and typed refusals.
 #![cfg(rtconv_q31)]
 
 use rtconv_simd::{
-    ConvError, FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31HybridConfig,
-    FixedQ31HybridConvolver, FixedQ31UniformConfig, FixedQ31UniformConvolver,
+    ConvError, Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig, Q31HybridConvolver,
+    Q31UniformConfig, Q31UniformConvolver,
 };
 
 struct Rng(u64);
@@ -78,18 +78,18 @@ fn fragments(rng: &mut Rng, total: usize, max_block: usize) -> Vec<usize> {
     out
 }
 
-fn cfg(len: usize, block: usize) -> FixedQ31HybridConfig {
-    FixedQ31HybridConfig {
+fn cfg(len: usize, block: usize) -> Q31HybridConfig {
+    Q31HybridConfig {
         head_len: block,
         tail_block_size: block,
         max_ir_len: len,
     }
 }
 
-fn workspace(config: FixedQ31HybridConfig) -> Vec<i32> {
+fn workspace(config: Q31HybridConfig) -> Vec<i32> {
     vec![
         0;
-        FixedQ31HybridConvolver::memory_requirements(config)
+        Q31HybridConvolver::memory_requirements(config)
             .unwrap()
             .total_i32
     ]
@@ -99,7 +99,7 @@ fn workspace(config: FixedQ31HybridConfig) -> Vec<i32> {
 fn run(h: &[i32], block: usize, x: &[i32], frags: &[usize]) -> Vec<i32> {
     let config = cfg(h.len(), block);
     let mut ws = workspace(config);
-    let mut c = FixedQ31HybridConvolver::prepare(h, config, &mut ws).unwrap();
+    let mut c = Q31HybridConvolver::prepare(h, config, &mut ws).unwrap();
     let mut y = vec![0i32; x.len()];
     let mut at = 0;
     for &n in frags {
@@ -191,23 +191,20 @@ fn equals_the_exact_composition_of_its_head_and_tail() {
     let x = noise_q31(&mut rng, 40 * block, -6.0);
 
     let mut hws = vec![0i32; 3 * block];
-    let mut head = FixedQ31DirectConvolver::prepare(
-        &h[..block],
-        FixedQ31DirectConfig { max_ir_len: block },
-        &mut hws,
-    )
-    .unwrap();
-    let ucfg = FixedQ31UniformConfig {
+    let mut head =
+        Q31DirectConvolver::prepare(&h[..block], Q31DirectConfig { max_ir_len: block }, &mut hws)
+            .unwrap();
+    let ucfg = Q31UniformConfig {
         block_size: block,
         max_ir_len: len - block,
     };
     let mut uws = vec![
         0i32;
-        FixedQ31UniformConvolver::memory_requirements(ucfg)
+        Q31UniformConvolver::memory_requirements(ucfg)
             .unwrap()
             .total_i32
     ];
-    let mut tail = FixedQ31UniformConvolver::prepare(&h[block..], ucfg, &mut uws).unwrap();
+    let mut tail = Q31UniformConvolver::prepare(&h[block..], ucfg, &mut uws).unwrap();
 
     let mut want = Vec::new();
     let mut tail_prev = vec![0i32; block];
@@ -230,7 +227,7 @@ fn has_zero_latency_and_reproduces_the_impulse_response() {
     let h = ir_q31(&mut rng, len, 0.85);
     let config = cfg(len, block);
     let mut ws = workspace(config);
-    let mut c = FixedQ31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
+    let mut c = Q31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
     assert_eq!(c.latency_samples(), 0);
     assert_eq!(c.capabilities().latency_samples, 0);
     // Half-scale impulse in, half the taps out, from the very first sample.
@@ -260,14 +257,14 @@ fn a_filter_that_fits_the_head_is_the_exact_direct_engine() {
     let frags = fragments(&mut rng, x.len(), 200);
     let config = cfg(h.len(), block);
     let mut ws = workspace(config);
-    let hybrid = FixedQ31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
+    let hybrid = Q31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
     assert_eq!(hybrid.capabilities().tail_partitions, 0);
     assert_eq!(hybrid.capabilities().active_ir_len, block - 5);
     let got = run(&h, block, &x, &frags);
     let mut dws = vec![0i32; 3 * h.len()];
-    let mut d = FixedQ31DirectConvolver::prepare(
+    let mut d = Q31DirectConvolver::prepare(
         &h,
-        FixedQ31DirectConfig {
+        Q31DirectConfig {
             max_ir_len: h.len(),
         },
         &mut dws,
@@ -290,7 +287,7 @@ fn saturates_the_sum_symmetrically_and_counts_it() {
     ] {
         let config = cfg(h.len(), block);
         let mut ws = workspace(config);
-        let mut c = FixedQ31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
+        let mut c = Q31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
         let x = vec![dc; 6 * block];
         let mut y = vec![0i32; x.len()];
         c.process_block(&x, &mut y).unwrap();
@@ -312,7 +309,7 @@ fn reset_restores_the_initial_behaviour() {
     let x = noise_q31(&mut rng, 1000, -3.0);
     let config = cfg(len, block);
     let mut ws = workspace(config);
-    let mut c = FixedQ31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
+    let mut c = Q31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
     let mut first = vec![0i32; x.len()];
     c.process_block(&x[..333], &mut first[..333]).unwrap();
     c.process_block(&x[333..], &mut first[333..]).unwrap();
@@ -329,7 +326,7 @@ fn prepare_with_matches_prepare_and_memory_requirements_are_exact() {
     let (block, len) = (32usize, 150usize);
     let h = ir_q31(&mut rng, len, 0.85);
     let config = cfg(len, block);
-    let req = FixedQ31HybridConvolver::memory_requirements(config).unwrap();
+    let req = Q31HybridConvolver::memory_requirements(config).unwrap();
     assert_eq!(
         req.total_i32,
         req.direct_i32 + req.uniform_i32 + req.staging_i32
@@ -338,10 +335,10 @@ fn prepare_with_matches_prepare_and_memory_requirements_are_exact() {
     assert_eq!(req.total_bytes, 4 * req.total_i32);
     // Exactly `total_i32` words are enough, one fewer is a typed error.
     let mut exact = vec![0i32; req.total_i32];
-    assert!(FixedQ31HybridConvolver::prepare(&h, config, &mut exact).is_ok());
+    assert!(Q31HybridConvolver::prepare(&h, config, &mut exact).is_ok());
     let mut short = vec![0i32; req.total_i32 - 1];
     assert_eq!(
-        FixedQ31HybridConvolver::prepare(&h, config, &mut short).err(),
+        Q31HybridConvolver::prepare(&h, config, &mut short).err(),
         Some(ConvError::WorkspaceTooSmall {
             required: req.total_i32,
             provided: req.total_i32 - 1
@@ -350,7 +347,7 @@ fn prepare_with_matches_prepare_and_memory_requirements_are_exact() {
     let x = noise_q31(&mut rng, 800, -3.0);
     let by_slice = run(&h, block, &x, &vec![block; x.len() / block]);
     let mut ws = workspace(config);
-    let mut c = FixedQ31HybridConvolver::prepare_with(len, |i| h[i], config, &mut ws).unwrap();
+    let mut c = Q31HybridConvolver::prepare_with(len, |i| h[i], config, &mut ws).unwrap();
     let mut by_closure = vec![0i32; x.len()];
     c.process_block(&x, &mut by_closure).unwrap();
     assert_eq!(by_slice[..], by_closure[..by_slice.len()]);
@@ -360,13 +357,13 @@ fn prepare_with_matches_prepare_and_memory_requirements_are_exact() {
 fn refuses_invalid_configurations_with_typed_errors() {
     let h = vec![1 << 20; 100];
     let mut ws = vec![0i32; 1 << 16];
-    let prep = |c: FixedQ31HybridConfig, ir: &[i32], ws: &mut [i32]| {
-        FixedQ31HybridConvolver::prepare(ir, c, ws).err()
+    let prep = |c: Q31HybridConfig, ir: &[i32], ws: &mut [i32]| {
+        Q31HybridConvolver::prepare(ir, c, ws).err()
     };
     // The head and the tail block must be the same size (that is what makes it zero latency).
     assert_eq!(
         prep(
-            FixedQ31HybridConfig {
+            Q31HybridConfig {
                 head_len: 32,
                 tail_block_size: 64,
                 max_ir_len: 100
@@ -398,7 +395,7 @@ fn refuses_invalid_configurations_with_typed_errors() {
         })
     );
     let config = cfg(100, 32);
-    let mut c = FixedQ31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
+    let mut c = Q31HybridConvolver::prepare(&h, config, &mut ws).unwrap();
     assert!(matches!(
         c.process_block(&[0; 8], &mut [0; 7]),
         Err(ConvError::MismatchedBufferLength { .. })
@@ -421,9 +418,9 @@ fn a_saturating_head_and_a_cancelling_tail_still_give_the_exact_total() {
     let x = vec![to_q31(0.75); 200];
 
     let mut dws = vec![0i32; 3 * h.len()];
-    let mut direct = FixedQ31DirectConvolver::prepare(
+    let mut direct = Q31DirectConvolver::prepare(
         &h,
-        FixedQ31DirectConfig {
+        Q31DirectConfig {
             max_ir_len: h.len(),
         },
         &mut dws,
@@ -639,7 +636,7 @@ fn wide_tail_must_not_clip_before_cancellation() {
         let want_s = oracle_i128(&h_sat, &x_dc);
         let config = cfg(h_sat.len(), b);
         let mut ws = workspace(config);
-        let mut conv = FixedQ31HybridConvolver::prepare(&h_sat, config, &mut ws).unwrap();
+        let mut conv = Q31HybridConvolver::prepare(&h_sat, config, &mut ws).unwrap();
         let mut got_s = vec![0i32; x_dc.len()];
         let mut at = 0;
         for &n in &frags_c {

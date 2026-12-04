@@ -3,13 +3,13 @@
 
 //! Standalone `#![no_std]` ESP32-C6 (`riscv32imac-unknown-none-elf`) synthetic DSP harness.
 //!
-//! - **Default (`auto-q31`)**: exercises `FixedQ31DirectConvolver`, `FixedQ31UniformConvolver`,
+//! - **Default (`auto-q31`)**: exercises `Q31DirectConvolver`, `Q31UniformConvolver`,
 //!   and the zero-configuration `AutoConvolver` loading a raw `f32` `.bin` FIR artifact in its
-//!   native Q1.31 domain (`FixedQ31HybridConvolver` at 300 taps, `process_i32`), with zero Q1.15
+//!   native Q1.31 domain (`Q31HybridConvolver` at 300 taps, `process_i32`), with zero Q1.15
 //!   and zero soft-float symbols linked (guarded in CI).
 //! - **`manual-q15`** (`--no-default-features --features manual-q15`): exercises the opt-in
-//!   manual Q1.15 engines (`FixedQ15DirectConvolver`, `FixedQ15UniformConvolver`,
-//!   `FixedQ15NonUniformConvolver`) directly, with zero Q1.31 engine and zero soft-float symbols
+//!   manual Q1.15 engines (`Q15DirectConvolver`, `Q15UniformConvolver`,
+//!   `Q15NonUniformConvolver`) directly, with zero Q1.31 engine and zero soft-float symbols
 //!   linked (guarded in CI).
 //! - **`soft-float-baseline`**: adds the deliberate `f32` `DirectConvolver` comparison workload.
 //! - **`q31-bench`**: adds `bench` with Q1.31 vs Q1.15 `mcycle` benchmarks.
@@ -33,12 +33,12 @@ use rtconv_simd::auto::{
 use rtconv_simd::{DirectConfig, DirectConvolver, SimdBackend};
 #[cfg(feature = "manual-q15")]
 use rtconv_simd::{
-    FixedQ15DirectConfig, FixedQ15DirectConvolver, FixedQ15NonUniformConvolver,
-    FixedQ15UniformConfig, FixedQ15UniformConvolver, preset_esp32_c6_q15,
+    Q15DirectConfig, Q15DirectConvolver, Q15NonUniformConvolver,
+    Q15UniformConfig, Q15UniformConvolver, preset_esp32_c6_q31,
 };
 #[cfg(feature = "auto-q31")]
 use rtconv_simd::{
-    FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31UniformConfig, FixedQ31UniformConvolver,
+    Q31DirectConfig, Q31DirectConvolver, Q31UniformConfig, Q31UniformConvolver,
 };
 
 /// Taps of the embedded synthetic FIR artifact (past the direct engine in Q1.31: about 230
@@ -49,7 +49,7 @@ const FIR_TAPS: usize = 300;
 // The default build must measure the Q1.31 auto path (the FPU-less default); a wrong domain
 // fails the build instead of silently measuring another path.
 #[cfg(feature = "auto-q31")]
-const _: () = assert!(matches!(NATIVE_DOMAIN, NumericDomain::FixedQ31));
+const _: () = assert!(matches!(NATIVE_DOMAIN, NumericDomain::Q31));
 
 /// Raw little-endian `f32` mono FIR (rePhase `.bin` layout) built at compile time:
 /// `h[0] = 0.5`, `h[200] = -0.25`, zeros elsewhere.
@@ -87,7 +87,7 @@ pub struct HarnessReport {
     /// Total samples processed per engine.
     pub samples_processed: usize,
     /// `true` if the long-FIR workload (`AutoConvolver` Q1.31 in default builds, or manual
-    /// `FixedQ15NonUniformConvolver` under `manual-q15`) reproduced the impulse response.
+    /// `Q15NonUniformConvolver` under `manual-q15`) reproduced the impulse response.
     pub auto_ok: bool,
 }
 
@@ -139,9 +139,9 @@ fn run_auto_q31_suite(
     in_q31[0] = 1 << 30; // +0.5
     let mut out_q31 = [0i32; 32];
 
-    let qcfg = FixedQ31DirectConfig { max_ir_len: 64 };
+    let qcfg = Q31DirectConfig { max_ir_len: 64 };
     let mut qws = [0i32; 192];
-    if let Ok(mut qconv) = FixedQ31DirectConvolver::prepare(&ir_q31, qcfg, &mut qws) {
+    if let Ok(mut qconv) = Q31DirectConvolver::prepare(&ir_q31, qcfg, &mut qws) {
         if qconv.process_block(&in_q31, &mut out_q31).is_ok() {
             if out_q31[0].abs_diff(1 << 29) > 1 || out_q31[15].abs_diff(-(1 << 28)) > 1 {
                 *impulse_ok = false;
@@ -155,12 +155,12 @@ fn run_auto_q31_suite(
     }
 
     // 2. Q1.31 BFP Partitioned FDL (B = 32 / N64, 64 taps = 2 partitions)
-    let pcfg = FixedQ31UniformConfig {
+    let pcfg = Q31UniformConfig {
         block_size: 32,
         max_ir_len: 64,
     };
     let mut pws = [0i32; 600];
-    if let Ok(mut pconv) = FixedQ31UniformConvolver::prepare(&ir_q31, pcfg, &mut pws) {
+    if let Ok(mut pconv) = Q31UniformConvolver::prepare(&ir_q31, pcfg, &mut pws) {
         if pconv.process_block(&in_q31, &mut out_q31).is_ok() {
             if out_q31[0].abs_diff(1 << 29) > 4 || out_q31[15].abs_diff(-(1 << 28)) > 4 {
                 *impulse_ok = false;
@@ -178,7 +178,7 @@ fn run_auto_q31_suite(
     let mut ws = AutoWorkspace::<{ workspace_len(FIR_TAPS) }>::new();
     match AutoConvolver::from_bytes(&FIR_BIN, 0, ws.as_mut_slice()) {
         Ok(mut conv) => {
-            *auto_ok &= conv.info().engine == AutoEngine::FixedQ31Hybrid { block_size: 32 };
+            *auto_ok &= conv.info().engine == AutoEngine::Q31Hybrid { block_size: 32 };
             let mut x = [0i32; 32];
             let mut y = [0i32; 32];
             x[0] = 1 << 30;
@@ -215,9 +215,9 @@ fn run_manual_q15_suite(
     in_q15[0] = 16384; // +0.5
     let mut out_q15 = [0i16; 32];
 
-    let qcfg = FixedQ15DirectConfig { max_ir_len: 64 };
+    let qcfg = Q15DirectConfig { max_ir_len: 64 };
     let mut qws = [0i16; 128];
-    if let Ok(mut qconv) = FixedQ15DirectConvolver::prepare(&ir_q15, qcfg, &mut qws) {
+    if let Ok(mut qconv) = Q15DirectConvolver::prepare(&ir_q15, qcfg, &mut qws) {
         if qconv.process_block(&in_q15, &mut out_q15).is_ok() {
             if (out_q15[0] - 8192).abs() > 1 || (out_q15[15] + 4096).abs() > 1 {
                 *impulse_ok = false;
@@ -231,12 +231,12 @@ fn run_manual_q15_suite(
     }
 
     // 2. Q1.15 BFP Partitioned FDL (B = 32 / N64, 64 taps = 2 partitions)
-    let pcfg = FixedQ15UniformConfig {
+    let pcfg = Q15UniformConfig {
         block_size: 32,
         max_ir_len: 64,
     };
     let mut pws = [0i16; 1024];
-    if let Ok(mut pconv) = FixedQ15UniformConvolver::prepare(&ir_q15, pcfg, &mut pws) {
+    if let Ok(mut pconv) = Q15UniformConvolver::prepare(&ir_q15, pcfg, &mut pws) {
         if pconv.process_block(&in_q15, &mut out_q15).is_ok() {
             if (out_q15[0] - 8192).abs() > 8 || (out_q15[15] + 4096).abs() > 8 {
                 *impulse_ok = false;
@@ -254,8 +254,8 @@ fn run_manual_q15_suite(
     long_ir[0] = 16384;
     long_ir[200] = -8192;
     let mut nws = [0i16; 4096];
-    if let Ok(plan) = preset_esp32_c6_q15(FIR_TAPS, 32) {
-        if let Ok(mut nconv) = FixedQ15NonUniformConvolver::prepare(&long_ir, plan, &mut nws) {
+    if let Ok(plan) = preset_esp32_c6_q31(FIR_TAPS, 32) {
+        if let Ok(mut nconv) = Q15NonUniformConvolver::prepare(&long_ir, plan, &mut nws) {
             let mut x = [0i16; 32];
             let mut y = [0i16; 32];
             x[0] = 16384;

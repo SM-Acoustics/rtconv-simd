@@ -28,7 +28,7 @@
 //!   therefore accommodate both the direct head and one tail FFT step.
 
 use crate::dsp::backend::SimdBackend;
-use crate::dsp::fft::{FftBackend, FftSize, MicroFftBackend};
+use crate::dsp::fft::{FftBackend, FftSize, MicroFft};
 use crate::dsp::simd_kernels::flush_tiny;
 use crate::engine::Capabilities;
 use crate::engine::EngineKind;
@@ -64,7 +64,7 @@ pub struct HybridMemoryRequirements {
 }
 
 /// Zero-allocation, `no_std` hybrid direct + partitioned FFT convolver.
-pub struct HybridConvolver<'a, F: FftBackend = MicroFftBackend> {
+pub struct HybridConvolver<'a, F: FftBackend = MicroFft> {
     direct: DirectConvolver<'a>,
     tail: Option<UniformConvolver<'a, F>>,
     tail_in_buf: &'a mut [f32],

@@ -9,7 +9,7 @@
 //! `block,partitions,static_median_ns,exchange_median_ns,overhead_pct,static_p99_ns,exchange_p99_ns`.
 //! Pin the process (`taskset -c N`) for stable numbers. `HOST_ONLY`: one machine, not a WCET.
 
-use rtconv_simd::{FilterBank, SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver};
+use rtconv_simd::{FilterBank, SimdBackend, SimdFft, UniformConfig, UniformConvolver};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -24,7 +24,7 @@ fn main() {
         "block,partitions,static_median_ns,exchange_median_ns,overhead_pct,static_p99_ns,exchange_p99_ns"
     );
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     for block in [64usize, 128] {
         for partitions in [1usize, 2, 4, 8, 16, 64] {
             let taps = partitions * block;

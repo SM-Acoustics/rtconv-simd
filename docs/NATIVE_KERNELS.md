@@ -42,22 +42,22 @@ conv.process_block(input, output)?;
 
 `NativeFft` can also be passed directly to any engine generic over `FftBackend`: uniform, hybrid,
 non-uniform, MIMO and `FilterBank`. `auto::AutoConvolver` does not take a custom backend and keeps using
-`SimdFixedFftBackend`. Only the transforms are native: the spectral multiply-accumulate of the engines is the
+`SimdFft`. Only the transforms are native: the spectral multiply-accumulate of the engines is the
 Rust kernel (`fearless_simd`, or scalar with `BackendChoice::Scalar`).
 
 ## Selection and the `auto` rule
 
 | Choice | Transform | Without `native-kernels` | With `native-kernels` |
 | :--- | :--- | :--- | :--- |
-| `Scalar` | `MicroFftBackend` (and scalar spectral kernels) | same | same |
-| `RustSimd` | `SimdFixedFftBackend` | same | same |
+| `Scalar` | `MicroFft` (and scalar spectral kernels) | same | same |
+| `RustSimd` | `SimdFft` | same | same |
 | `Native` | pffft | error `BackendUnavailable` (never a silent fallback) | `NativeFft` |
 | `Auto` (default) | **`RustSimd`** | `RustSimd` | **`RustSimd`** |
 
 **`Auto` stays `RustSimd` on both x86-64 and AArch64/NEON.** On x86-64 (measured prior to PR #55's Stockham
 Radix-4/8 SIMD FFT, nine runs on AMD Zen 1), `Native` led `RustSimd` in median and P99 callback time across
 scenarios and tied on the staged 16384-point plan. On real AArch64/NEON silicon (Moto G53 5G, measured after
-PR #55, five BIG-core runs plus one LITTLE-core reference), pure-Rust `RustSimd` (`SimdFixedFftBackend`
+PR #55, five BIG-core runs plus one LITTLE-core reference), pure-Rust `RustSimd` (`SimdFft`
 Stockham Radix-4/8 with `fearless_simd::Neon`) **matches or beats `Native Tier 1`** on transform pairs
 (winning at `N = 64, 256, 16384`; within 5–9 % at `N = 1024, 4096`), ties on uniform convolution (`1.00x`–`1.07x`),
 and **beats `Native Tier 1` by 1.61x–1.71x on the BIG core (2.24x–2.30x on the LITTLE core)** in scheduled
@@ -95,7 +95,7 @@ Tests: `raw_transforms_are_not_normalized_on_any_path`,
   the backend you use.
 - **Copies**: split-complex to pffft's packed ordered layout and back around every transform, plus pffft's own
   reorder pass. The unordered layout with `zconvolve_accumulate` is available on `Setup` but no engine uses it.
-- **No staged transform**: `NonUniformConvolver` spreads large transforms of `SimdFixedFftBackend` over
+- **No staged transform**: `NonUniformConvolver` spreads large transforms of `SimdFft` over
   several callbacks; with pffft each runs whole. `deadline_misses()` counts scheduling in samples, not time, so
   it does not see this. `NonUniformPlan::check_budget_for_backend` counts operations, so it rates the native
   worst callback as heavier even where the measured time is lower: it is not a time prediction.
@@ -181,7 +181,7 @@ Across the three set-ups:
 - The split-complex copies and `1 / N` scaling take 0 to 35 % of the Tier 1 time (mostly 11 to 33 %);
   pffft's reorder pass takes up to 22 % and is below the noise at some sizes.
 - The gap is not vector width: pffft unordered is 1.6x to 6.2x faster than `rust-simd` held to SSE4.2, also
-  4 lanes. `SimdFixedFftBackend` measured only 0.7x to 1.5x as fast as the scalar `microfft` on this CPU (the
+  4 lanes. `SimdFft` measured only 0.7x to 1.5x as fast as the scalar `microfft` on this CPU (the
   repository's `benches/fft_backends_bench.rs` agrees, run with `--features std`: 0.93x at N = 16384; without
   that feature its "AVX2" rows run the SSE2 baseline).
 - The Rust multiply-accumulate is as fast as pffft's or faster in all cells but one (pffft's time is 0.82x to
@@ -350,7 +350,7 @@ faster, < 1 means `rust-simd` is faster; parentheses = runs of 5 where native wa
 
 Key ARM64/NEON takeaways:
 
-- **Stockham Radix-4/8 NEON closes the Tier 1 gap**: on the BIG core, `SimdFixedFftBackend(NEON)` runs
+- **Stockham Radix-4/8 NEON closes the Tier 1 gap**: on the BIG core, `SimdFft(NEON)` runs
   2.65x–3.27x faster than scalar `microfft` across `N = 64..16384` (confirmed independently in
   `fft_backends_bench`: 2.60x–3.23x), matching or beating `Native Tier 1` at `N = 64, 256, 16384` and staying
   within 5–9 % at `N = 1024, 4096`. On the LITTLE core (32 KiB L1D), `rust-simd` leads at `N = 64..1024`, ties at
@@ -476,19 +476,19 @@ interrupt-masked `cycle` CSR windows; raw logs in
 `RTCONV|SUMMARY|run=1 errors=0 RESULT=PASS`):
 
 - **Numerical agreement on silicon:** all 8 sizes (`N = 64..=8192`, covering both `dsps_fft2r_fc32_arp4_` and
-  `dsps_fft4r_fc32_arp4_`) matched `MicroFftBackend` to `0 ppm` (`spec_snr = 135.2–142.7 dB`,
+  `dsps_fft4r_fc32_arp4_`) matched `MicroFft` to `0 ppm` (`spec_snr = 135.2–142.7 dB`,
   `rt_snr = 134.8–138.6 dB`); `HybridConvolver(64)` + `EspDspFft` (`2048` taps) matched `DirectConvolver` to
   `0 ppm`; `dotprod_f32` passed the `f32::NAN` sentinel guard placed immediately at `buf[len]` across all 12
   boundary lengths (`0..=1024`, `max_diff_e9 = 59`).
 - **`dotprod_f32` (`dsps_dotprod_f32_arp4`):** **`1.64×–1.82×` faster** than Rust scalar
   (`448` vs `735` cycles at `len = 64`; `1,600` vs `2,847` at `len = 256`; `6,208` vs `11,295` at `len = 1024`,
   `6.06` vs `11.03 cycles/MAC`).
-- **Real FFT + IFFT (`N = 64..=8192`) and convolution (`2048` taps):** `EspDspFft` beats `MicroFftBackend` on
-  all four Radix-4 sizes (`1.05×–1.24×`), while **pure safe Rust `SimdFixedFftBackend` (PR #55 Stockham
+- **Real FFT + IFFT (`N = 64..=8192`) and convolution (`2048` taps):** `EspDspFft` beats `MicroFft` on
+  all four Radix-4 sizes (`1.05×–1.24×`), while **pure safe Rust `SimdFft` (PR #55 Stockham
   Radix-4/8) outperforms `EspDspFft` (`*_arp4.S`) at every size (`1.07×–1.92×` faster median)** and on mean
   convolution cost (`Uniform(B=64)` `59,433` vs `64,309` cycles; `Uniform(B=128)` `78,422` vs `94,418`;
   `Hybrid(B=64)` `92,609` vs `96,937`), because ESP32-P4 PIE (`xespv`) has no `f32` SIMD and Stockham avoids
-  separate bit-reversal and Sorensen passes. `SimdFixedFftBackend` therefore remains the recommended default
+  separate bit-reversal and Sorensen passes. `SimdFft` therefore remains the recommended default
   `f32` FFT on ESP32-P4.
 
 | `N` | `esp-dsp` kernel | `MicroFft` med | `SimdFixedFft` (PR #55) med | `EspDspFft` (`*_arp4.S`) med | `SimdFixedFft` vs `EspDsp` |

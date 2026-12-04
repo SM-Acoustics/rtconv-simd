@@ -2,18 +2,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Comprehensive FFT-backend validation suite comparing:
-//! - `MicroFftBackend` (baseline)
-//! - `SimdFixedFftBackend` (no_std SIMD: Scalar, SSE2, AVX2)
+//! - `MicroFft` (baseline)
+//! - `SimdFft` (no_std SIMD: Scalar, SSE2, AVX2)
 //! - Independent `f64` DFT & convolution mathematical reference
 //!
 //! Covers round-trip, Parseval energy theorem, impulses, linear convolution,
 //! asymmetric filters, random signals, block boundaries, and `HybridConvolver`
 //! time-distributed tail spreading (`tail_spreading = true`).
 
-use rtconv_simd::fft::{FftBackend, FftSize, MicroFftBackend};
+use rtconv_simd::dsp::fft::{FftBackend, FftSize, MicroFft};
 use rtconv_simd::{
-    HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig,
-    UniformConvolver,
+    HybridConfig, HybridConvolver, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
 };
 use std::f64::consts::PI;
 
@@ -313,15 +312,15 @@ fn validate_convolver_with_backend<F: FftBackend + Clone>(label: &str, fft: F) {
 
 #[test]
 fn test_microfft_backend_full_validation() {
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
     assert!(!fft.is_simd_accelerated());
-    validate_fft_backend("MicroFftBackend", &fft);
-    validate_convolver_with_backend("MicroFftBackend", fft);
+    validate_fft_backend("MicroFft", &fft);
+    validate_convolver_with_backend("MicroFft", fft);
 }
 
 #[test]
 fn test_simd_fixed_fft_scalar_sse2_avx2_validation() {
-    let scalar_fft = SimdFixedFftBackend::new(SimdBackend::scalar());
+    let scalar_fft = SimdFft::new(SimdBackend::scalar());
     assert!(!scalar_fft.is_simd_accelerated());
     validate_fft_backend("SimdFixedFft(Scalar)", &scalar_fft);
     validate_convolver_with_backend("SimdFixedFft(Scalar)", scalar_fft);
@@ -329,13 +328,13 @@ fn test_simd_fixed_fft_scalar_sse2_avx2_validation() {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
         if let Ok(sse2) = SimdBackend::try_sse2() {
-            let fft = SimdFixedFftBackend::new(sse2);
+            let fft = SimdFft::new(sse2);
             assert!(fft.is_simd_accelerated());
             validate_fft_backend("SimdFixedFft(SSE2)", &fft);
             validate_convolver_with_backend("SimdFixedFft(SSE2)", fft);
         }
         if let Ok(avx2) = SimdBackend::try_avx2() {
-            let fft = SimdFixedFftBackend::new(avx2);
+            let fft = SimdFft::new(avx2);
             assert!(fft.is_simd_accelerated());
             validate_fft_backend("SimdFixedFft(AVX2)", &fft);
             validate_convolver_with_backend("SimdFixedFft(AVX2)", fft);
@@ -347,7 +346,7 @@ fn test_simd_fixed_fft_scalar_sse2_avx2_validation() {
 fn test_hybrid_tail_spreading_impulse_and_long_ir_boundaries() {
     let mut rng = Rng::new(2026_0002);
     let ir = rng.vec_f32(2051, 0.15); // 128 head + 1923 tail -> 16 tail partitions
-    let fft = SimdFixedFftBackend::new(SimdBackend::detect_or_baseline());
+    let fft = SimdFft::new(SimdBackend::detect_or_baseline());
     let backend = SimdBackend::detect_or_baseline();
 
     // Test delayed impulses hitting every callback phase (0, 1, 2, 3) and boundary

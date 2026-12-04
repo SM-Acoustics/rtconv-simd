@@ -18,7 +18,7 @@
 //!   post-IFFT summation pass, reducing memory traffic and simplifying RT bounds.
 
 use crate::dsp::backend::SimdBackend;
-use crate::dsp::fft::{FftBackend, FftSize, MicroFftBackend};
+use crate::dsp::fft::{FftBackend, FftSize, MicroFft};
 use crate::dsp::simd_kernels::{
     cmac_fdl_range_scalar, cmac_fdl_range_simd, cmac_fdl_scalar, cmac_fdl_simd, copy_flush_tiny,
     flush_tiny_in_place,
@@ -64,7 +64,7 @@ pub struct UniformMemoryRequirements {
 }
 
 /// Zero-allocation, `no_std` uniform partitioned FDL convolver.
-pub struct UniformConvolver<'a, F: FftBackend = MicroFftBackend> {
+pub struct UniformConvolver<'a, F: FftBackend = MicroFft> {
     fft: F,
     backend: SimdBackend,
     block_size: usize,

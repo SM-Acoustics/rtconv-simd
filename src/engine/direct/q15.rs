@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Pure Rust `#![no_std]` Q1.15 direct time-domain FIR convolver (`FixedQ15DirectConvolver`).
+//! Pure Rust `#![no_std]` Q1.15 direct time-domain FIR convolver (`Q15DirectConvolver`).
 //!
 //! Designed for FPU-less microcontrollers (such as ESP32-C6 / `riscv32imac-unknown-none-elf`),
 //! using caller-supplied `&mut [i16]` memory, `i64` accumulation, explicit round-half-up
@@ -10,16 +10,16 @@
 use crate::dsp::fixed::q15::round_sat_q15_from_i64;
 use crate::error::ConvError;
 
-/// Configuration for [`FixedQ15DirectConvolver`].
+/// Configuration for [`Q15DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ15DirectConfig {
+pub struct Q15DirectConfig {
     /// Maximum supported impulse response length in taps.
     pub max_ir_len: usize,
 }
 
-/// Caller-supplied memory requirements for [`FixedQ15DirectConvolver`].
+/// Caller-supplied memory requirements for [`Q15DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ15DirectMemoryRequirements {
+pub struct Q15DirectMemoryRequirements {
     /// Elements reserved for FIR coefficients (`i16`).
     pub coeffs_i16: usize,
     /// Elements reserved for the circular input history (`i16`).
@@ -30,9 +30,9 @@ pub struct FixedQ15DirectMemoryRequirements {
     pub total_bytes: usize,
 }
 
-/// Runtime metadata for [`FixedQ15DirectConvolver`].
+/// Runtime metadata for [`Q15DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ15DirectCapabilities {
+pub struct Q15DirectCapabilities {
     /// Maximum configured impulse response length.
     pub max_ir_len: usize,
     /// Active impulse response length.
@@ -46,7 +46,7 @@ pub struct FixedQ15DirectCapabilities {
 }
 
 /// Zero-latency, FPU-free Q1.15 direct time-domain FIR convolver.
-pub struct FixedQ15DirectConvolver<'a> {
+pub struct Q15DirectConvolver<'a> {
     coeffs: &'a mut [i16],
     history: &'a mut [i16],
     max_ir_len: usize,
@@ -55,11 +55,11 @@ pub struct FixedQ15DirectConvolver<'a> {
     saturation_count: u64,
 }
 
-impl<'a> FixedQ15DirectConvolver<'a> {
+impl<'a> Q15DirectConvolver<'a> {
     /// Computes the exact `&mut [i16]` workspace requirements for `config`.
     pub fn memory_requirements(
-        config: FixedQ15DirectConfig,
-    ) -> Result<FixedQ15DirectMemoryRequirements, ConvError> {
+        config: Q15DirectConfig,
+    ) -> Result<Q15DirectMemoryRequirements, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -70,7 +70,7 @@ impl<'a> FixedQ15DirectConvolver<'a> {
         let total_bytes = total_i16
             .checked_mul(core::mem::size_of::<i16>())
             .ok_or(ConvError::ArithmeticOverflow)?;
-        Ok(FixedQ15DirectMemoryRequirements {
+        Ok(Q15DirectMemoryRequirements {
             coeffs_i16: config.max_ir_len,
             history_i16: config.max_ir_len,
             total_i16,
@@ -78,10 +78,10 @@ impl<'a> FixedQ15DirectConvolver<'a> {
         })
     }
 
-    /// Prepares a [`FixedQ15DirectConvolver`] using caller-supplied `&'a mut [i16]` memory.
+    /// Prepares a [`Q15DirectConvolver`] using caller-supplied `&'a mut [i16]` memory.
     pub fn prepare(
         ir: &[i16],
-        config: FixedQ15DirectConfig,
+        config: Q15DirectConfig,
         workspace: &'a mut [i16],
     ) -> Result<Self, ConvError> {
         if ir.is_empty() {
@@ -185,8 +185,8 @@ impl<'a> FixedQ15DirectConvolver<'a> {
 
     /// Runtime capabilities and numeric metadata.
     #[inline]
-    pub const fn capabilities(&self) -> FixedQ15DirectCapabilities {
-        FixedQ15DirectCapabilities {
+    pub const fn capabilities(&self) -> Q15DirectCapabilities {
+        Q15DirectCapabilities {
             max_ir_len: self.max_ir_len,
             active_ir_len: self.active_ir_len,
             latency_samples: 0,

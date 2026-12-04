@@ -3,16 +3,15 @@
 
 //! FFT backend benchmark suite:
 //! - Separated stage breakdown: RFFT, IFFT, CMAC, and full FDL
-//! - Backend comparison: MicroFftBackend vs SimdFixedFft (Scalar, SSE2, AVX2, NEON)
+//! - Backend comparison: MicroFft vs SimdFixedFft (Scalar, SSE2, AVX2, NEON)
 //! - Phase-by-phase (0, 1, 2, 3) measurement of `Hybrid(H128/T128)` @ 32-sample host blocks
 //!   BEFORE (burst) vs AFTER (`tail_spreading = true`).
 //!
 //! Empirical host measurements only — NOT formal WCET proofs.
 
-use rtconv_simd::fft::{FftBackend, FftSize, MicroFftBackend};
+use rtconv_simd::dsp::fft::{FftBackend, FftSize, MicroFft};
 use rtconv_simd::{
-    HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig,
-    UniformConvolver,
+    HybridConfig, HybridConvolver, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -313,15 +312,13 @@ fn main() {
         "{:<24} {:<6} {:<10} {:<10} {:<10} {:<10} {:<10}",
         "Backend", "N", "RFFT(ns)", "IFFT(ns)", "Total(ns)", "vs Micro", "Scratch(B)"
     );
-    let micro = MicroFftBackend::new();
-    let fixed_sc = SimdFixedFftBackend::new(SimdBackend::scalar());
-    let fixed_base = SimdFixedFftBackend::new(baseline);
-    let fixed_wide = wide_entry
-        .as_ref()
-        .map(|(_, _, b)| SimdFixedFftBackend::new(*b));
+    let micro = MicroFft::new();
+    let fixed_sc = SimdFft::new(SimdBackend::scalar());
+    let fixed_base = SimdFft::new(baseline);
+    let fixed_wide = wide_entry.as_ref().map(|(_, _, b)| SimdFft::new(*b));
 
     for size in FftSize::ALL {
-        let base = bench_fft_stages("MicroFftBackend", &micro, size, None);
+        let base = bench_fft_stages("MicroFft", &micro, size, None);
         bench_fft_stages("SimdFixedFft(Scalar)", &fixed_sc, size, Some(base));
         bench_fft_stages(&base_fft_label, &fixed_base, size, Some(base));
         if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, &fixed_wide) {
@@ -350,11 +347,11 @@ fn main() {
                 || {
                     for _ in 0..reps {
                         if b_simd.is_scalar() {
-                            rtconv_simd::simd_kernels::cmac_scalar(
+                            rtconv_simd::dsp::simd_kernels::cmac_scalar(
                                 &mut acc_r, &mut acc_i, &xr, &xi, &hr, &hi,
                             );
                         } else {
-                            rtconv_simd::simd_kernels::cmac_simd(
+                            rtconv_simd::dsp::simd_kernels::cmac_simd(
                                 b_simd.level(),
                                 &mut acc_r,
                                 &mut acc_i,
@@ -385,9 +382,13 @@ fn main() {
                 let mut acc = 0.0f32;
                 for _ in 0..reps {
                     acc += if b_simd.is_scalar() {
-                        rtconv_simd::simd_kernels::dot_product_scalar(&coeffs, &hist)
+                        rtconv_simd::dsp::simd_kernels::dot_product_scalar(&coeffs, &hist)
                     } else {
-                        rtconv_simd::simd_kernels::dot_product_simd(b_simd.level(), &coeffs, &hist)
+                        rtconv_simd::dsp::simd_kernels::dot_product_simd(
+                            b_simd.level(),
+                            &coeffs,
+                            &hist,
+                        )
                     };
                 }
                 black_box(acc);
@@ -416,7 +417,7 @@ fn main() {
         (16383, 64),
         (16383, 128),
     ] {
-        bench_partitioned("MicroFftBackend", micro, best, ir_len, b);
+        bench_partitioned("MicroFft", micro, best, ir_len, b);
         bench_partitioned(&base_fft_label, fixed_base, best, ir_len, b);
         if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, fixed_wide) {
             bench_partitioned(lbl, fw, best, ir_len, b);
@@ -444,8 +445,8 @@ fn main() {
         "Peak%"
     );
     for &ir_len in &[2048usize, 16383] {
-        bench_hybrid_4phases("MicroFftBackend", micro, best, ir_len, false);
-        bench_hybrid_4phases("MicroFftBackend", micro, best, ir_len, true);
+        bench_hybrid_4phases("MicroFft", micro, best, ir_len, false);
+        bench_hybrid_4phases("MicroFft", micro, best, ir_len, true);
         bench_hybrid_4phases(&base_fft_label, fixed_base, best, ir_len, false);
         bench_hybrid_4phases(&base_fft_label, fixed_base, best, ir_len, true);
         if let (Some((_, lbl, _)), Some(fw)) = (&wide_entry, fixed_wide) {

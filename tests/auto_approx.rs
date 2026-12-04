@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! `approx-q31-direct`: `AutoConvolver` runs the approximate Q1.31 direct engine for the filters it
+//! `q31-approx-direct`: `AutoConvolver` runs the approximate Q1.31 direct engine for the filters it
 //! accepts (and reports it in `info().engine`), keeps the exact engines for everything else, and
 //! sizes its workspace for both.
-#![cfg(all(rtconv_q31, feature = "approx-q31-direct"))]
+#![cfg(all(rtconv_q31, feature = "q31-approx-direct"))]
 
 use rtconv_simd::auto::{
     AutoConvolver, AutoEngine, NumericDomain, engine_len_q31, workspace_len_q31,
 };
-use rtconv_simd::{FixedQ31DirectConfig, FixedQ31DirectConvolver};
+use rtconv_simd::{Q31DirectConfig, Q31DirectConvolver};
 
 struct Rng(u32);
 impl Rng {
@@ -41,10 +41,10 @@ fn signal(rng: &mut Rng, n: usize) -> Vec<i32> {
 /// Output of the exact direct engine, the reference for both cases.
 fn exact(h: &[i32], x: &[i32]) -> Vec<i32> {
     let mut ws = vec![0i32; 3 * h.len()];
-    let cfg = FixedQ31DirectConfig {
+    let cfg = Q31DirectConfig {
         max_ir_len: h.len(),
     };
-    let mut c = FixedQ31DirectConvolver::prepare_unfolded(h, cfg, &mut ws).unwrap();
+    let mut c = Q31DirectConvolver::prepare_unfolded(h, cfg, &mut ws).unwrap();
     let mut y = vec![0i32; x.len()];
     c.process_block(x, &mut y).unwrap();
     y
@@ -53,7 +53,7 @@ fn exact(h: &[i32], x: &[i32]) -> Vec<i32> {
 fn auto_i32(h: &[i32], x: &[i32]) -> (AutoEngine, Vec<i32>) {
     let mut ws = vec![0i32; engine_len_q31(h.len())];
     let mut c = AutoConvolver::prepare_q31_domain(h.len(), |i| h[i], 0, &mut ws).unwrap();
-    assert_eq!(c.info().domain, NumericDomain::FixedQ31);
+    assert_eq!(c.info().domain, NumericDomain::Q31);
     assert_eq!((c.info().gain_shift, c.info().latency_samples), (0, 0));
     let mut y = vec![0i32; x.len()];
     c.process_i32(x, &mut y).unwrap();
@@ -67,7 +67,7 @@ fn type1_filters_select_the_approximate_engine_within_the_bound() {
         let h = type1(&mut rng, len, 0.9);
         let x = signal(&mut rng, 3000);
         let (engine, y) = auto_i32(&h, &x);
-        assert_eq!(engine, AutoEngine::FixedQ31ApproxDirect, "len {len}");
+        assert_eq!(engine, AutoEngine::Q31ApproxDirect, "len {len}");
         // 4·(L/2 + 1) + ceil(‖h‖₁ = 0.9) + 1.
         let bound = 4 * (len as i64 / 2 + 1) + 2;
         let worst = y
@@ -100,12 +100,12 @@ fn filters_it_does_not_accept_keep_the_exact_engine_bit_for_bit() {
     for (name, h) in cases {
         let x = signal(&mut rng, 2000);
         let (engine, y) = auto_i32(&h, &x);
-        assert_eq!(engine, AutoEngine::FixedQ31Direct, "{name}");
+        assert_eq!(engine, AutoEngine::Q31Direct, "{name}");
         let mut ws = vec![0i32; 3 * h.len()];
-        let cfg = FixedQ31DirectConfig {
+        let cfg = Q31DirectConfig {
             max_ir_len: h.len(),
         };
-        let mut e = FixedQ31DirectConvolver::prepare(&h, cfg, &mut ws).unwrap();
+        let mut e = Q31DirectConvolver::prepare(&h, cfg, &mut ws).unwrap();
         let mut want = vec![0i32; x.len()];
         e.process_block(&x, &mut want).unwrap();
         assert_eq!(y, want, "{name}: must be the exact engine's output");
@@ -120,12 +120,12 @@ fn long_filters_leave_the_direct_family() {
     let h = type1(&mut rng, 301, 0.9);
     let mut ws = vec![0i32; workspace_len_q31(301)];
     let c = AutoConvolver::prepare_q31_domain(301, |i| h[i], 0, &mut ws).unwrap();
-    assert!(matches!(c.info().engine, AutoEngine::FixedQ31Hybrid { .. }));
+    assert!(matches!(c.info().engine, AutoEngine::Q31Hybrid { .. }));
     let long = type1(&mut rng, 8191, 0.9);
     let hints = rtconv_simd::auto::AutoHints::DEFAULT.with_callback_len(32);
     let mut ws = vec![0i32; rtconv_simd::auto::workspace_len_q31_with(8191, &hints)];
     let c = AutoConvolver::prepare_q31_domain_with(8191, |i| long[i], 0, &mut ws, &hints).unwrap();
-    assert_eq!(c.info().engine, AutoEngine::FixedQ31NonUniform);
+    assert_eq!(c.info().engine, AutoEngine::Q31NonUniform);
 }
 
 #[test]
@@ -136,11 +136,7 @@ fn workspace_sizing_covers_the_approximate_engine_for_every_short_length() {
         // Exactly `engine_len_q31` words must be enough, and so must `workspace_len_q31`.
         let mut ws = vec![0i32; engine_len_q31(len)];
         let c = AutoConvolver::prepare_q31_domain(len, |i| h[i], 0, &mut ws).unwrap();
-        assert_eq!(
-            c.info().engine,
-            AutoEngine::FixedQ31ApproxDirect,
-            "len {len}"
-        );
+        assert_eq!(c.info().engine, AutoEngine::Q31ApproxDirect, "len {len}");
         assert!(
             engine_len_q31(len) + len <= workspace_len_q31(len),
             "len {len}"
@@ -177,8 +173,8 @@ fn artifact_path_selects_it_and_reproduces_the_impulse_response() {
     let bytes = wav_pcm32(&h);
     let mut ws = vec![0i32; workspace_len_q31(255)];
     let mut c = AutoConvolver::from_bytes(&bytes, 0, &mut ws).unwrap();
-    assert_eq!(c.info().engine, AutoEngine::FixedQ31ApproxDirect);
-    assert_eq!(c.info().domain, NumericDomain::FixedQ31);
+    assert_eq!(c.info().engine, AutoEngine::Q31ApproxDirect);
+    assert_eq!(c.info().domain, NumericDomain::Q31);
     // Half-scale impulse in (1.0 itself would saturate the f32 -> Q1.31 input conversion and
     // be counted), half the taps out, to within the bound (1e-5 of full scale is generous).
     let mut x = vec![0.0f32; 300];
@@ -201,7 +197,7 @@ fn saturation_is_counted_through_the_auto_layer_and_reset_clears_state() {
     let h = [(0.24 * 2147483648.0) as i32; 5]; // sum 1.2
     let mut ws = vec![0i32; engine_len_q31(5)];
     let mut c = AutoConvolver::prepare_q31_domain(5, |i| h[i], 0, &mut ws).unwrap();
-    assert_eq!(c.info().engine, AutoEngine::FixedQ31ApproxDirect);
+    assert_eq!(c.info().engine, AutoEngine::Q31ApproxDirect);
     let mut y = vec![0i32; 64];
     c.process_i32(&[i32::MAX; 64], &mut y).unwrap();
     assert!(y[8..].iter().all(|&v| v == i32::MAX), "must clip, not wrap");

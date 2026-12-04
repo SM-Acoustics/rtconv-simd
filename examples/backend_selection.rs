@@ -1,34 +1,38 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Demonstrates explicit SIMD and FFT backend selection and capability inspection.
+//! Explicit SIMD and FFT backend inspection (`SimdBackend`, `SimdFft`, and `MicroFft`).
+//!
+//! Run with: `cargo run --all-features --example backend_selection`
 
-use rtconv_simd::{FftBackend, FftSize, MicroFftBackend, SimdBackend, SimdFixedFftBackend};
+use rtconv_simd::{FftBackend, FftSize, MicroFft, SimdBackend, SimdFft};
 
 fn main() {
     let scalar = SimdBackend::scalar();
     let baseline = SimdBackend::baseline();
-    let auto = SimdBackend::detect_or_baseline();
+    let detected = SimdBackend::detect_or_baseline();
 
     println!(
-        "SIMD backends: scalar={} (active={}), baseline={} (active={}), auto={} (active={})",
+        "SIMD backends: scalar={} (active={}), baseline={} (active={}), detected={} (active={})",
         scalar.name(),
         scalar.is_simd_active(),
         baseline.name(),
         baseline.is_simd_active(),
-        auto.name(),
-        auto.is_simd_active()
+        detected.name(),
+        detected.is_simd_active()
     );
 
-    let micro = MicroFftBackend::new();
-    let fixed = SimdFixedFftBackend::new(auto);
+    let micro = MicroFft::new();
+    let simd_fft = SimdFft::new(detected);
     println!(
-        "FFT backends:\n  - {} (simd={}, scratch_256={} B)\n  - {} (simd={}, scratch_256={} B)",
+        "FFT backends:\n  - {} (simd={}, scratch_256={} B, scratch_4096={} B)\n  - {} (simd={}, scratch_256={} B, scratch_4096={} B)",
         micro.name(),
         micro.is_simd_accelerated(),
         micro.scratch_len_f32(FftSize::N256) * 4,
-        fixed.name(),
-        fixed.is_simd_accelerated(),
-        fixed.scratch_len_f32(FftSize::N256) * 4,
+        micro.scratch_len_f32(FftSize::N4096) * 4,
+        simd_fft.name(),
+        simd_fft.is_simd_accelerated(),
+        simd_fft.scratch_len_f32(FftSize::N256) * 4,
+        simd_fft.scratch_len_f32(FftSize::N4096) * 4,
     );
 }

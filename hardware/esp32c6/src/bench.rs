@@ -6,12 +6,12 @@
 //! arithmetic, so the benchmark itself links no soft-float routine.
 //!
 //! - **Case A**: 255-tap linear-phase FIR Type I (crossover-like, `‖h‖₁ = 1`) in
-//!   `FixedQ31DirectConvolver`, `B = 64` samples @ 48 kHz (`1.333 ms`, `213,333` cycles @
+//!   `Q31DirectConvolver`, `B = 64` samples @ 48 kHz (`1.333 ms`, `213,333` cycles @
 //!   160 MHz), folded (128 MACs/sample) and unfolded (255 MACs/sample), to compare with the C
 //!   reference of ~56,000 cycles/block measured on the target board.
 //! - **Case B**: rePhase-style long IR (1,024 and 2,048 taps, centred peak, decaying tails) in
-//!   `FixedQ31NonUniformConvolver` vs `FixedQ15NonUniformConvolver`, same plan
-//!   (`preset_esp32_c6_q15(len, 64)`), `B = 64`: worst and mean cycles per block over 64 blocks
+//!   `Q31NonUniformConvolver` vs `Q15NonUniformConvolver`, same plan
+//!   (`preset_esp32_c6_q31(len, 64)`), `B = 64`: worst and mean cycles per block over 64 blocks
 //!   (covers every time-distributed FFT/CMAC/IFFT slot of the plan) and workspace bytes.
 //!
 //! Cycle counts use the standard RISC-V `mcycle`/`mcycleh` CSRs (M-mode, bare metal). If the
@@ -23,8 +23,8 @@
 //! at least ~64 KiB, or move them into `static` storage (e.g. `static_cell`) on the device.
 
 use rtconv_simd::{
-    FixedQ15NonUniformConvolver, FixedQ31DirectConfig, FixedQ31DirectConvolver,
-    FixedQ31NonUniformConvolver, preset_esp32_c6_q15,
+    Q15NonUniformConvolver, Q31DirectConfig, Q31DirectConvolver,
+    Q31NonUniformConvolver, preset_esp32_c6_q31,
 };
 
 /// Reads the 64-bit machine cycle counter (`mcycleh:mcycle`, re-read on carry).
@@ -149,19 +149,19 @@ fn rephase_tap(len: usize, k: usize) -> i32 {
 
 #[inline(never)]
 fn case_a(report: &mut BenchReport) {
-    let cfg = FixedQ31DirectConfig { max_ir_len: 255 };
+    let cfg = Q31DirectConfig { max_ir_len: 255 };
     let mut ir = [0i32; 255];
     for (k, h) in ir.iter_mut().enumerate() {
         *h = type1_tap(k);
     }
     let mut ws = [0i32; 3 * 255];
-    if let Ok(mut c) = FixedQ31DirectConvolver::prepare_folded(&ir, cfg, &mut ws) {
+    if let Ok(mut c) = Q31DirectConvolver::prepare_folded(&ir, cfg, &mut ws) {
         report.a_macs_folded = c.capabilities().macs_per_sample;
         report.a_q31_direct_folded =
             measure(|x, y| c.process_block(x, y).is_ok() && c.saturation_count() == 0);
     }
     let mut ws = [0i32; 3 * 255];
-    if let Ok(mut c) = FixedQ31DirectConvolver::prepare_unfolded(&ir, cfg, &mut ws) {
+    if let Ok(mut c) = Q31DirectConvolver::prepare_unfolded(&ir, cfg, &mut ws) {
         report.a_q31_direct_unfolded =
             measure(|x, y| c.process_block(x, y).is_ok() && c.saturation_count() == 0);
     }
@@ -169,10 +169,10 @@ fn case_a(report: &mut BenchReport) {
 
 #[inline(never)]
 fn case_b_q31(report: &mut BenchReport, i: usize, len: usize) {
-    let Ok(plan) = preset_esp32_c6_q15(len, BLOCK) else {
+    let Ok(plan) = preset_esp32_c6_q31(len, BLOCK) else {
         return;
     };
-    let Ok(req) = FixedQ31NonUniformConvolver::memory_requirements(&plan) else {
+    let Ok(req) = Q31NonUniformConvolver::memory_requirements(&plan) else {
         return;
     };
     report.b_q31_workspace_bytes[i] = req.total_bytes;
@@ -181,7 +181,7 @@ fn case_b_q31(report: &mut BenchReport, i: usize, len: usize) {
         return;
     }
     if let Ok(mut c) =
-        FixedQ31NonUniformConvolver::prepare_with(len, |k| rephase_tap(len, k), plan, None, &mut ws)
+        Q31NonUniformConvolver::prepare_with(len, |k| rephase_tap(len, k), plan, None, &mut ws)
     {
         report.b_q31_nonuniform[i] =
             measure(|x, y| c.process_block(x, y).is_ok() && c.saturation_count() == 0);
@@ -190,10 +190,10 @@ fn case_b_q31(report: &mut BenchReport, i: usize, len: usize) {
 
 #[inline(never)]
 fn case_b_q15(report: &mut BenchReport, i: usize, len: usize) {
-    let Ok(plan) = preset_esp32_c6_q15(len, BLOCK) else {
+    let Ok(plan) = preset_esp32_c6_q31(len, BLOCK) else {
         return;
     };
-    let Ok(req) = FixedQ15NonUniformConvolver::memory_requirements(&plan) else {
+    let Ok(req) = Q15NonUniformConvolver::memory_requirements(&plan) else {
         return;
     };
     report.b_q15_workspace_bytes[i] = req.total_bytes;
@@ -201,7 +201,7 @@ fn case_b_q15(report: &mut BenchReport, i: usize, len: usize) {
     if req.total_i16 > ws.len() {
         return;
     }
-    if let Ok(mut c) = FixedQ15NonUniformConvolver::prepare_q31_with(
+    if let Ok(mut c) = Q15NonUniformConvolver::prepare_q31_with(
         len,
         |k| rephase_tap(len, k),
         plan,

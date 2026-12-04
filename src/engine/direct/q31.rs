@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Q1.31 direct time-domain FIR convolver (`FixedQ31DirectConvolver`) for 24/32-bit audio on
+//! Q1.31 direct time-domain FIR convolver (`Q31DirectConvolver`) for 24/32-bit audio on
 //! FPU-less MCUs (ESP32-C6 `riscv32imac`, Cortex-M0).
 //!
 //! `#![no_std]`, zero heap, `#![forbid(unsafe_code)]`, integer arithmetic only.
@@ -25,7 +25,7 @@
 //! each pair is one `i32 × i32` product (`mul` + `mulh` on RV32IM) plus a masked add, and the
 //! integer result is identical to the unfolded sum (bit-exact, not just `<= 1 LSB`).
 //! `prepare` / `prepare_with` fold only where it is faster (not on `riscv32`, where the pair
-//! split costs more than the saved multiply); [`FixedQ31DirectConvolver::prepare_folded`]
+//! split costs more than the saved multiply); [`Q31DirectConvolver::prepare_folded`]
 //! always folds when exact.
 //!
 //! ## Memory and inner loop
@@ -36,16 +36,16 @@
 
 use crate::error::ConvError;
 
-/// Configuration for [`FixedQ31DirectConvolver`].
+/// Configuration for [`Q31DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31DirectConfig {
+pub struct Q31DirectConfig {
     /// Maximum supported impulse response length in taps.
     pub max_ir_len: usize,
 }
 
-/// Caller-supplied `&mut [i32]` memory requirements for [`FixedQ31DirectConvolver`].
+/// Caller-supplied `&mut [i32]` memory requirements for [`Q31DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31DirectMemoryRequirements {
+pub struct Q31DirectMemoryRequirements {
     /// Words reserved for the Q1.31 coefficients.
     pub coeffs_i32: usize,
     /// Words reserved for the linear double-buffered history (`2 * max_ir_len`).
@@ -56,18 +56,18 @@ pub struct FixedQ31DirectMemoryRequirements {
     pub total_bytes: usize,
 }
 
-/// Symmetry exploited by a prepared [`FixedQ31DirectConvolver`].
+/// Symmetry exploited by a prepared [`Q31DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FixedQ31Symmetry {
+pub enum Q31Symmetry {
     /// Plain `L` MACs per sample.
     None,
     /// FIR Type I (odd length, `h[k] = h[L−1−k]`): `(L + 1) / 2` MACs per sample.
     TypeIEven,
 }
 
-/// Runtime metadata for [`FixedQ31DirectConvolver`].
+/// Runtime metadata for [`Q31DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31DirectCapabilities {
+pub struct Q31DirectCapabilities {
     /// Maximum configured impulse response length.
     pub max_ir_len: usize,
     /// Active impulse response length.
@@ -75,7 +75,7 @@ pub struct FixedQ31DirectCapabilities {
     /// Algorithmic latency in samples (always `0`).
     pub latency_samples: usize,
     /// Symmetry folding in use.
-    pub symmetry: FixedQ31Symmetry,
+    pub symmetry: Q31Symmetry,
     /// Multiply-accumulates per output sample.
     pub macs_per_sample: usize,
     /// Product pre-shift `g` (`0` = exact accumulation, i.e. `‖h‖₁ < 2`).
@@ -83,13 +83,13 @@ pub struct FixedQ31DirectCapabilities {
 }
 
 /// Zero-latency, FPU-free Q1.31 direct-form FIR convolver.
-pub struct FixedQ31DirectConvolver<'a> {
+pub struct Q31DirectConvolver<'a> {
     coeffs: &'a mut [i32],
     history: &'a mut [i32],
     max_ir_len: usize,
     len: usize,
     pos: usize,
-    symmetry: FixedQ31Symmetry,
+    symmetry: Q31Symmetry,
     shift: u32,
     saturation_count: u64,
 }
@@ -136,12 +136,12 @@ pub(crate) fn q31_product_shift_with<F: Fn(usize) -> i32>(len: usize, tap: F) ->
 /// targets keep folding (not measured). The output is bit-identical either way.
 const FOLD_BY_DEFAULT: bool = !cfg!(target_arch = "riscv32");
 
-impl<'a> FixedQ31DirectConvolver<'a> {
+impl<'a> Q31DirectConvolver<'a> {
     /// Exact `&mut [i32]` workspace for `config` (`3 * max_ir_len` words), usable in `const`
     /// contexts (e.g. to size a `static` array).
     pub const fn memory_requirements(
-        config: FixedQ31DirectConfig,
-    ) -> Result<FixedQ31DirectMemoryRequirements, ConvError> {
+        config: Q31DirectConfig,
+    ) -> Result<Q31DirectMemoryRequirements, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -154,7 +154,7 @@ impl<'a> FixedQ31DirectConvolver<'a> {
         let Some(total_bytes) = total_i32.checked_mul(4) else {
             return Err(ConvError::ArithmeticOverflow);
         };
-        Ok(FixedQ31DirectMemoryRequirements {
+        Ok(Q31DirectMemoryRequirements {
             coeffs_i32: config.max_ir_len,
             history_i32,
             total_i32,
@@ -167,7 +167,7 @@ impl<'a> FixedQ31DirectConvolver<'a> {
     /// `riscv32`, see [`Self::prepare_folded`]).
     pub fn prepare(
         ir: &[i32],
-        config: FixedQ31DirectConfig,
+        config: Q31DirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
         Self::prepare_impl(ir.len(), |i| ir[i], config, workspace, FOLD_BY_DEFAULT)
@@ -178,7 +178,7 @@ impl<'a> FixedQ31DirectConvolver<'a> {
     pub fn prepare_with<F: Fn(usize) -> i32>(
         len: usize,
         tap: F,
-        config: FixedQ31DirectConfig,
+        config: Q31DirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
         Self::prepare_impl(len, tap, config, workspace, FOLD_BY_DEFAULT)
@@ -188,7 +188,7 @@ impl<'a> FixedQ31DirectConvolver<'a> {
     /// output is bit-identical either way; this only selects the slower or faster kernel).
     pub fn prepare_folded(
         ir: &[i32],
-        config: FixedQ31DirectConfig,
+        config: Q31DirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
         Self::prepare_impl(ir.len(), |i| ir[i], config, workspace, true)
@@ -198,7 +198,7 @@ impl<'a> FixedQ31DirectConvolver<'a> {
     /// reference for a folded instance.
     pub fn prepare_unfolded(
         ir: &[i32],
-        config: FixedQ31DirectConfig,
+        config: Q31DirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
         Self::prepare_impl(ir.len(), |i| ir[i], config, workspace, false)
@@ -207,7 +207,7 @@ impl<'a> FixedQ31DirectConvolver<'a> {
     fn prepare_impl<F: Fn(usize) -> i32>(
         len: usize,
         tap: F,
-        config: FixedQ31DirectConfig,
+        config: Q31DirectConfig,
         workspace: &'a mut [i32],
         allow_fold: bool,
     ) -> Result<Self, ConvError> {
@@ -230,17 +230,17 @@ impl<'a> FixedQ31DirectConvolver<'a> {
         let shift = q31_product_shift_with(len, &tap);
         let symmetric = len % 2 == 1 && (0..len / 2).all(|k| tap(k) == tap(len - 1 - k));
         let symmetry = if allow_fold && symmetric && len >= 3 && shift == 0 {
-            FixedQ31Symmetry::TypeIEven
+            Q31Symmetry::TypeIEven
         } else {
-            FixedQ31Symmetry::None
+            Q31Symmetry::None
         };
         let (coeffs, rest) = workspace[..req.total_i32].split_at_mut(config.max_ir_len);
         let history = &mut rest[..req.history_i32];
         coeffs.fill(0);
         history.fill(0);
         let stored = match symmetry {
-            FixedQ31Symmetry::TypeIEven => len / 2 + 1,
-            FixedQ31Symmetry::None => len,
+            Q31Symmetry::TypeIEven => len / 2 + 1,
+            Q31Symmetry::None => len,
         };
         for (i, c) in coeffs[..stored].iter_mut().enumerate() {
             *c = tap(i);
@@ -264,7 +264,7 @@ impl<'a> FixedQ31DirectConvolver<'a> {
         let l = self.len;
         let w = &self.history[self.pos..self.pos + l];
         match self.symmetry {
-            FixedQ31Symmetry::TypeIEven => {
+            Q31Symmetry::TypeIEven => {
                 let m = l / 2;
                 let h = &self.coeffs[..m];
                 // Pairs x[n−k] + x[n−L+1+k] (forward head, reversed tail, both contiguous).
@@ -286,7 +286,7 @@ impl<'a> FixedQ31DirectConvolver<'a> {
                     .wrapping_add(acc_r)
                     .wrapping_add(self.coeffs[m] as i64 * w[m] as i64)
             }
-            FixedQ31Symmetry::None => {
+            Q31Symmetry::None => {
                 let h = &self.coeffs[..l];
                 let mut acc = 0i64;
                 if self.shift == 0 {
@@ -366,15 +366,15 @@ impl<'a> FixedQ31DirectConvolver<'a> {
     }
 
     /// Runtime metadata.
-    pub const fn capabilities(&self) -> FixedQ31DirectCapabilities {
-        FixedQ31DirectCapabilities {
+    pub const fn capabilities(&self) -> Q31DirectCapabilities {
+        Q31DirectCapabilities {
             max_ir_len: self.max_ir_len,
             active_ir_len: self.len,
             latency_samples: 0,
             symmetry: self.symmetry,
             macs_per_sample: match self.symmetry {
-                FixedQ31Symmetry::TypeIEven => self.len / 2 + 1,
-                FixedQ31Symmetry::None => self.len,
+                Q31Symmetry::TypeIEven => self.len / 2 + 1,
+                Q31Symmetry::None => self.len,
             },
             product_shift: self.shift,
         }
