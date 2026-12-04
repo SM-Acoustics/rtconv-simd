@@ -3,9 +3,7 @@
 
 //! Cross-backend equivalence tests across SIMD levels and FFT backends.
 
-use rtconv_simd::{
-    FftBackend, HybridConfig, HybridConvolver, MicroFftBackend, SimdBackend, SimdFixedFftBackend,
-};
+use rtconv_simd::{FftBackend, HybridConfig, HybridConvolver, MicroFft, SimdBackend, SimdFft};
 
 fn run_hybrid_stream<F: FftBackend>(
     ir: &[f32],
@@ -48,16 +46,10 @@ fn test_all_available_backends_agree() {
     let baseline = SimdBackend::baseline();
     let best = SimdBackend::detect_or_baseline();
 
-    let y_micro_sc = run_hybrid_stream(&ir, &input, scalar, MicroFftBackend::new(), false);
-    let y_fixed_sc = run_hybrid_stream(&ir, &input, scalar, SimdFixedFftBackend::new(scalar), true);
-    let y_fixed_base = run_hybrid_stream(
-        &ir,
-        &input,
-        baseline,
-        SimdFixedFftBackend::new(baseline),
-        true,
-    );
-    let y_fixed_best = run_hybrid_stream(&ir, &input, best, SimdFixedFftBackend::new(best), true);
+    let y_micro_sc = run_hybrid_stream(&ir, &input, scalar, MicroFft::new(), false);
+    let y_fixed_sc = run_hybrid_stream(&ir, &input, scalar, SimdFft::new(scalar), true);
+    let y_fixed_base = run_hybrid_stream(&ir, &input, baseline, SimdFft::new(baseline), true);
+    let y_fixed_best = run_hybrid_stream(&ir, &input, best, SimdFft::new(best), true);
 
     for (label, candidate) in [
         ("SimdFixed(Scalar)", &y_fixed_sc),

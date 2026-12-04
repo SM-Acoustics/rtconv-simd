@@ -5,9 +5,9 @@
 //!
 //! Runs the same integer-only scenarios as the firmware and pins their output hashes in
 //! `scenarios::EXPECTED`; the firmware recomputes them on the silicon. Needs `auto` and the
-//! Q1.31 engines (`fixed-q31`, `native-q31` or `--all-features` on the host) and `fixed-nonuniform`
+//! Q1.31 engines (`q31`, `auto-q31` or `--all-features` on the host) and `q15-nonuniform`
 //! for the manual Q1.15 comparison scenarios.
-#![cfg(all(rtconv_q31, feature = "auto", feature = "fixed-nonuniform"))]
+#![cfg(all(rtconv_q31, feature = "auto", feature = "q15-nonuniform"))]
 #![allow(dead_code)]
 
 #[path = "../hardware/esp32c6-embassy/src/scenarios.rs"]
@@ -75,10 +75,10 @@ fn approximate_crossover_hash_is_pinned_and_differs_from_the_exact_one() {
     assert_ne!(o.hash, EXPECTED[1]);
 }
 
-/// With `approx-q31-direct`, `AutoConvolver` (the production dispatch) must pick the approximate
+/// With `q31-approx-direct`, `AutoConvolver` (the production dispatch) must pick the approximate
 /// engine for the Type I artifact, and its output must equal the direct engine's pinned hash (the
 /// artifact loader applies no gain shift to this filter).
-#[cfg(feature = "approx-q31-direct")]
+#[cfg(feature = "q31-approx-direct")]
 #[test]
 fn auto_layer_picks_the_approximate_engine_with_a_pinned_hash() {
     let mut wav = vec![0u8; wav_bytes(scenarios::LONG_TAPS)];

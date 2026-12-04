@@ -10,7 +10,7 @@
 //! nothing panics; an accepted file is consistent (`frames > 0`, `channels > 0`, the bytes it
 //! claims fit in the input) and decodes without panicking into every supported format.
 
-use rtconv_simd::artifact::{ArtifactError, FirArtifact, SampleEncoding};
+use rtconv_simd::formats::artifact::{ArtifactError, FirArtifact, SampleEncoding};
 
 struct Rng(u64);
 impl Rng {

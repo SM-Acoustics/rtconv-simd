@@ -30,10 +30,10 @@ use std::time::Duration;
 
 use rtconv_kernels_esp_dsp::{EspDspFft, dotprod_f32 as esp_dsp_dotprod_f32};
 use rtconv_simd::auto::{AutoConvolver, AutoHints, engine_len_f32_with};
-use rtconv_simd::simd_kernels::dot_product_scalar;
+use rtconv_simd::dsp::simd_kernels::dot_product_scalar;
 use rtconv_simd::{
     ConvError, DirectConfig, DirectConvolver, FftBackend, FftSize, HybridConfig, HybridConvolver,
-    MicroFftBackend, NonUniformConvolver, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    MicroFft, NonUniformConvolver, SimdBackend, SimdFft, UniformConfig,
     UniformConvolver, preset_esp32_p4_f32,
 };
 
@@ -178,7 +178,7 @@ fn sweep_point(tag: &str, ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
     std::thread::sleep(Duration::from_millis(20));
     let ir = &ir[..taps];
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
 
     if taps <= 2048 {
         let cfg = DirectConfig { max_ir_len: taps };
@@ -271,7 +271,7 @@ fn agreement(ir: &[f32], ws: &mut [f32], out_ref: &mut [f32], out_test: &mut [f3
     let (taps, l) = (2048usize, 64usize);
     let ir = &ir[..taps];
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let run = |f: &mut dyn FnMut(&[f32], &mut [f32]) -> Result<(), ConvError>,
                out: &mut [f32]|
      -> bool {
@@ -440,15 +440,15 @@ fn snr_db_x10(reference: impl Iterator<Item = f32>, actual: impl Iterator<Item =
     }
 }
 
-/// Side-by-side ESP32-P4 comparison: `MicroFftBackend` (scalar) vs `SimdFixedFftBackend`
+/// Side-by-side ESP32-P4 comparison: `MicroFft` (scalar) vs `SimdFft`
 /// (PR #55 Stockham scalar on RV32) vs `EspDspFft` (`espressif/esp-dsp` `*_arp4.S`, RV32F +
 /// `xesploop` `esp.lp.setup`), plus `dotprod_f32` (`dsps_dotprod_f32_arp4` with `len - 1`
 /// over-read mitigation). Emits `RTCONV|P4_PIE|...` lines without altering existing `RTCONV|SWEEP|`.
 fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f32]) -> u32 {
     let mut failures = 0u32;
     let backend = SimdBackend::detect_or_baseline();
-    let micro = MicroFftBackend::new();
-    let stockham = SimdFixedFftBackend::new(backend);
+    let micro = MicroFft::new();
+    let stockham = SimdFft::new(backend);
     let esp_fft = EspDspFft::new();
 
     // 1. Isolated RFFT + IFFT pairs across N = 64..=8192 (median, P99, worst cycles + max diff).

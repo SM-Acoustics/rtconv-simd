@@ -17,16 +17,16 @@
 //!    (`-60 dBFS` & `-1 dBFS`) verification for optimized `f32` and `Q1.15` NUPC plans.
 #![cfg(feature = "nonuniform")]
 
-use rtconv_simd::nonuniform::{
-    BlockModePolicy, ClearancePolicy, CostModel, NonUniformConfig, NonUniformConvolver,
-    NonUniformPlan, NonUniformScheduler, NonUniformStageConfig, NonUniformStageKind,
-    OPTIMIZER_BLOCK_SIZES, OptimizerScratchCell, StageWorkItem, block_mode_scratch_len,
-    optimize_block_mode, optimizer_scratch_len, preset_esp32_c6_q15, preset_esp32_p4_f32,
+use rtconv_simd::plan::{
+    BlockModePolicy, ClearancePolicy, CostModel, NonUniformConfig, NonUniformPlan,
+    NonUniformScheduler, NonUniformStageConfig, NonUniformStageKind, OPTIMIZER_BLOCK_SIZES,
+    OptimizerScratchCell, StageWorkItem, block_mode_scratch_len, optimize_block_mode,
+    optimizer_scratch_len, preset_esp32_c6_q31, preset_esp32_p4_f32,
 };
-use rtconv_simd::{ConvError, SimdBackend, SimdFixedFftBackend};
+use rtconv_simd::{ConvError, NonUniformConvolver, SimdBackend, SimdFft};
 
-#[cfg(feature = "fixed-nonuniform")]
-use rtconv_simd::FixedQ15NonUniformConvolver;
+#[cfg(feature = "q15-nonuniform")]
+use rtconv_simd::Q15NonUniformConvolver;
 
 fn optimize_helper(
     ir_len: usize,
@@ -61,7 +61,7 @@ fn all_generated_plans_pass_validate_across_models_and_policies() {
         ("aarch64_neon", CostModel::aarch64_neon_calibrated()),
         ("wefers_2015", CostModel::wefers_2015_test_system()),
         ("esp32_p4_est", CostModel::esp32_p4_f32_estimate()),
-        ("esp32_c6_est", CostModel::esp32_c6_q15_estimate()),
+        ("esp32_c6_est", CostModel::esp32_c6_q31_estimate()),
     ];
     let policies = [
         ClearancePolicy::MinLoad,
@@ -135,7 +135,7 @@ fn mcu_presets_and_q15_ceiling_validate_cleanly() {
         let p4 = preset_esp32_p4_f32(ir_len, 64).unwrap();
         assert_eq!(p4.max_ir_len(), ir_len);
 
-        let c6 = preset_esp32_c6_q15(ir_len, 64).unwrap();
+        let c6 = preset_esp32_c6_q31(ir_len, 64).unwrap();
         assert_eq!(c6.max_ir_len(), ir_len);
         for st in c6.stages() {
             if st.kind == NonUniformStageKind::Fdl {
@@ -151,7 +151,7 @@ fn mcu_presets_and_q15_ceiling_validate_cleanly() {
             ir_len,
             64,
             1024,
-            &CostModel::esp32_c6_q15_estimate(),
+            &CostModel::esp32_c6_q31_estimate(),
             ClearancePolicy::Strategy2,
         );
         for st in q_opt.stages() {
@@ -160,10 +160,10 @@ fn mcu_presets_and_q15_ceiling_validate_cleanly() {
             }
         }
 
-        #[cfg(feature = "fixed-nonuniform")]
+        #[cfg(feature = "q15-nonuniform")]
         {
-            let req_preset = FixedQ15NonUniformConvolver::memory_requirements(&c6).unwrap();
-            let req_opt = FixedQ15NonUniformConvolver::memory_requirements(&q_opt).unwrap();
+            let req_preset = Q15NonUniformConvolver::memory_requirements(&c6).unwrap();
+            let req_opt = Q15NonUniformConvolver::memory_requirements(&q_opt).unwrap();
             assert!(req_preset.instance_bytes < 4096);
             assert!(req_opt.instance_bytes < 4096);
         }
@@ -374,7 +374,7 @@ fn optimized_plan_never_exceeds_default_profile_cost() {
         ("aarch64_neon", CostModel::aarch64_neon_calibrated()),
         ("wefers_2015", CostModel::wefers_2015_test_system()),
         ("esp32_p4_est", CostModel::esp32_p4_f32_estimate()),
-        ("esp32_c6_est", CostModel::esp32_c6_q15_estimate()),
+        ("esp32_c6_est", CostModel::esp32_c6_q31_estimate()),
     ];
     let lengths = [
         16usize, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536,
@@ -487,7 +487,7 @@ fn sample_time_clearance_c_equals_1_boundary_check() {
         ir[0] = 0.5;
         ir[d_valid] = 0.25;
         ir[d_valid + b] = -0.125;
-        let fft = SimdFixedFftBackend::new(SimdBackend::scalar());
+        let fft = SimdFft::new(SimdBackend::scalar());
         let req = NonUniformConvolver::memory_requirements(&plan_valid, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
         let mut conv =
@@ -828,7 +828,7 @@ fn aes17_residual_db(reference: &[f64], actual: &[f64]) -> f64 {
 #[test]
 fn f32_optimized_plans_match_f64_oracle_and_aes17() {
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let model = CostModel::for_backend_f32(backend);
 
     // 1. Broadband oracle verification for 4k, 16k, and 64k optimized plans.
@@ -954,12 +954,12 @@ fn f32_optimized_plans_match_f64_oracle_and_aes17() {
     }
 }
 
-#[cfg(feature = "fixed-nonuniform")]
+#[cfg(feature = "q15-nonuniform")]
 #[test]
 fn q15_optimized_plans_aes17_997hz_honest_bfp_metrics() {
     let fs = 48_000.0f64;
     let freq = 997.0f64;
-    let model = CostModel::esp32_c6_q15_estimate();
+    let model = CostModel::esp32_c6_q31_estimate();
 
     for &(ir_len, sig_len) in &[(1_024usize, 3_072usize), (4_096usize, 6_144usize)] {
         let (plan, _) = optimize_helper(ir_len, 64, 1024, &model, ClearancePolicy::Strategy2);
@@ -971,9 +971,9 @@ fn q15_optimized_plans_aes17_997hz_honest_bfp_metrics() {
             .collect();
         let ir_ref: Vec<f64> = ir_q15.iter().map(|&v| v as f64 / 32768.0).collect();
 
-        let req = FixedQ15NonUniformConvolver::memory_requirements(&plan).unwrap();
+        let req = Q15NonUniformConvolver::memory_requirements(&plan).unwrap();
         let mut ws = vec![0i16; req.total_i16];
-        let mut conv = FixedQ15NonUniformConvolver::prepare(&ir_q15, plan, &mut ws).unwrap();
+        let mut conv = Q15NonUniformConvolver::prepare(&ir_q15, plan, &mut ws).unwrap();
 
         for &level_dbfs in &[-60.0f64, -1.0f64] {
             conv.reset();

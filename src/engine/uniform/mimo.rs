@@ -25,7 +25,7 @@
 //! `P x Q` spectral accumulations, with no lock, clock or allocation.
 
 use crate::dsp::backend::SimdBackend;
-use crate::dsp::fft::{FftBackend, FftSize, MicroFftBackend};
+use crate::dsp::fft::{FftBackend, FftSize, MicroFft};
 use crate::dsp::simd_kernels::{
     cmac_fdl_scalar, cmac_fdl_simd, copy_flush_tiny, flush_tiny_in_place,
 };
@@ -84,7 +84,7 @@ pub struct MimoMemoryRequirements {
 }
 
 /// Zero-allocation `P x Q` frequency-domain convolver with shared transforms.
-pub struct MimoConvolver<'a, F: FftBackend = MicroFftBackend> {
+pub struct MimoConvolver<'a, F: FftBackend = MicroFft> {
     fft: F,
     backend: SimdBackend,
     block_size: usize,

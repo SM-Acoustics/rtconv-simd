@@ -1,9 +1,9 @@
-#![cfg(feature = "fixed-fft")]
+#![cfg(feature = "q15-fft")]
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
 use rtconv_simd::FftSize;
-use rtconv_simd::fixed::{f64_to_q15, irfft_q15_bfp, q15_to_f64, rfft_q15_bfp};
+use rtconv_simd::dsp::fixed::{f64_to_q15, irfft_q15_bfp, q15_to_f64, rfft_q15_bfp};
 use std::f64::consts::PI;
 
 fn ref_dft_f64(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
@@ -117,7 +117,7 @@ fn test_fixed_fft_roundtrip_and_spectrum_accuracy_64_128_256() {
 #[test]
 fn test_fixed_fft_with_scratch_n64_to_n2048_and_size_cap() {
     use rtconv_simd::ConvError;
-    use rtconv_simd::fixed::{
+    use rtconv_simd::dsp::fixed::{
         MAX_FIXED_FFT, fixed_fft_rom_bytes, fixed_fft_scratch_len_i32, fixed_fft_supports_size,
         irfft_q15_bfp_with_scratch, rfft_q15_bfp_with_scratch,
     };

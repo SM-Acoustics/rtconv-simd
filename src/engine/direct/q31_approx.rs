@@ -3,7 +3,7 @@
 
 //! Opt-in **approximate** Q1.31 direct FIR for linear-phase (FIR Type I) filters.
 //!
-//! **Not bit-exact.** [`crate::FixedQ31DirectConvolver`] stays the exact, default engine and
+//! **Not bit-exact.** [`crate::Q31DirectConvolver`] stays the exact, default engine and
 //! `AutoConvolver` never selects this one. This engine trades a bounded, documented error for
 //! speed on cores that have a `32 × 32 → high 32` multiplier but no cheap 64-bit accumulate
 //! (RV32IMAC): one `mulh` and one 32-bit add per tap pair, instead of `mul` + `mulh` + carry
@@ -15,7 +15,7 @@
 //! - Each pair contributes `mulh(p_a + p_b, h_k) = floor((p_a + p_b)·h_k / 2^32)` (Q1.29) and the
 //!   centre tap `mulh(p, h_c)`; everything accumulates in `i32` (Q1.29).
 //! - The output is `y = acc << 2` (Q1.31), **saturated** symmetrically to `±(2^31 − 1)` and
-//!   counted in [`FixedQ31ApproxDirectConvolver::saturation_count`]. It never wraps, unlike a
+//!   counted in [`Q31ApproxDirectConvolver::saturation_count`]. It never wraps, unlike a
 //!   plain shift.
 //! - Against the exact engine, `|Δ| ≤ error_bound_lsb = 4·(L/2 + 1) + ⌈‖h‖₁⌉ + 1` Q1.31 LSB
 //!   (floor of each product, floor of the input, rounding of the exact engine), as long as no
@@ -43,16 +43,16 @@ const fn mulh(a: i32, b: i32) -> i32 {
     ((a as i64 * b as i64) >> 32) as i32
 }
 
-/// Configuration for [`FixedQ31ApproxDirectConvolver`].
+/// Configuration for [`Q31ApproxDirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31ApproxDirectConfig {
+pub struct Q31ApproxDirectConfig {
     /// Maximum supported impulse response length in taps.
     pub max_ir_len: usize,
 }
 
-/// Runtime metadata of a prepared [`FixedQ31ApproxDirectConvolver`].
+/// Runtime metadata of a prepared [`Q31ApproxDirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31ApproxDirectCapabilities {
+pub struct Q31ApproxDirectCapabilities {
     /// Maximum supported impulse response length.
     pub max_ir_len: usize,
     /// Length of the active filter.
@@ -64,7 +64,7 @@ pub struct FixedQ31ApproxDirectCapabilities {
 }
 
 /// Approximate Q1.31 direct FIR for FIR Type I filters (see the module docs for the contract).
-pub struct FixedQ31ApproxDirectConvolver<'a> {
+pub struct Q31ApproxDirectConvolver<'a> {
     /// `m = L/2` pair taps followed by the centre tap.
     coeffs: &'a mut [i32],
     /// `L − 1 + CHUNK` words of Q1.30 history plus the chunk being processed.
@@ -155,7 +155,7 @@ fn kernel1(w: &[i32], h: &[i32], center: i32) -> i32 {
     acc
 }
 
-impl<'a> FixedQ31ApproxDirectConvolver<'a> {
+impl<'a> Q31ApproxDirectConvolver<'a> {
     /// `&mut [i32]` words needed for filters up to `max_ir_len` taps (saturating on overflow,
     /// in which case `prepare` reports [`ConvError::WorkspaceTooSmall`]).
     pub const fn workspace_len(max_ir_len: usize) -> usize {
@@ -198,7 +198,7 @@ impl<'a> FixedQ31ApproxDirectConvolver<'a> {
     /// Prepares the convolver from Q1.31 taps (`tap / 2^31`).
     pub fn prepare(
         ir: &[i32],
-        config: FixedQ31ApproxDirectConfig,
+        config: Q31ApproxDirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
         Self::prepare_with(ir.len(), |i| ir[i], config, workspace)
@@ -213,7 +213,7 @@ impl<'a> FixedQ31ApproxDirectConvolver<'a> {
     pub fn prepare_with<F: Fn(usize) -> i32>(
         len: usize,
         tap: F,
-        config: FixedQ31ApproxDirectConfig,
+        config: Q31ApproxDirectConfig,
         workspace: &'a mut [i32],
     ) -> Result<Self, ConvError> {
         if len > config.max_ir_len {
@@ -311,8 +311,8 @@ impl<'a> FixedQ31ApproxDirectConvolver<'a> {
     }
 
     /// Runtime metadata, including the guaranteed error bound.
-    pub const fn capabilities(&self) -> FixedQ31ApproxDirectCapabilities {
-        FixedQ31ApproxDirectCapabilities {
+    pub const fn capabilities(&self) -> Q31ApproxDirectCapabilities {
+        Q31ApproxDirectCapabilities {
             max_ir_len: self.max_ir_len,
             active_ir_len: self.len,
             products_per_sample: self.len / 2 + 1,

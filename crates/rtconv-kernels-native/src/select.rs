@@ -3,9 +3,7 @@
 
 //! Backend selection, made once at setup: `scalar`, `rust-simd`, `native` or `auto`.
 
-use rtconv_simd::{
-    ConvError, FftBackend, FftSize, MicroFftBackend, SimdBackend, SimdFixedFftBackend,
-};
+use rtconv_simd::{ConvError, FftBackend, FftSize, MicroFft, SimdBackend, SimdFft};
 
 #[cfg(feature = "native-kernels")]
 use crate::fft_backend::NativeFft;
@@ -14,8 +12,8 @@ use crate::fft_backend::NativeFft;
 ///
 /// | Choice | Transform | Spectral multiply-accumulate |
 /// | :--- | :--- | :--- |
-/// | `Scalar` | `MicroFftBackend` | scalar Rust (the reference oracle) |
-/// | `RustSimd` | `SimdFixedFftBackend` | `fearless_simd` |
+/// | `Scalar` | `MicroFft` | scalar Rust (the reference oracle) |
+/// | `RustSimd` | `SimdFft` | `fearless_simd` |
 /// | `Native` | pffft ([`NativeFft`](crate::NativeFft)) | `fearless_simd` |
 /// | `Auto` | as `RustSimd` (see below) | as `RustSimd` |
 ///
@@ -61,9 +59,9 @@ pub enum BackendKind {
 #[derive(Debug)]
 pub enum AnyFft {
     /// `microfft`.
-    Scalar(MicroFftBackend),
-    /// `SimdFixedFftBackend`.
-    RustSimd(SimdFixedFftBackend),
+    Scalar(MicroFft),
+    /// `SimdFft`.
+    RustSimd(SimdFft),
     /// pffft.
     #[cfg(feature = "native-kernels")]
     Native(NativeFft),
@@ -93,7 +91,7 @@ impl AnyFft {
 }
 
 // Every method is forwarded, including those with a default: falling back to a default would
-// silently drop the staged transform of `SimdFixedFftBackend`.
+// silently drop the staged transform of `SimdFft`.
 impl FftBackend for AnyFft {
     fn name(&self) -> &'static str {
         delegate!(self, fft => fft.name())
@@ -188,13 +186,13 @@ pub fn select(choice: BackendChoice) -> Result<Backend, ConvError> {
     match choice {
         BackendChoice::Scalar => Ok(Backend {
             simd: SimdBackend::scalar(),
-            fft: AnyFft::Scalar(MicroFftBackend::new()),
+            fft: AnyFft::Scalar(MicroFft::new()),
         }),
         BackendChoice::RustSimd | BackendChoice::Auto => {
             let simd = SimdBackend::detect_or_baseline();
             Ok(Backend {
                 simd,
-                fft: AnyFft::RustSimd(SimdFixedFftBackend::new(simd)),
+                fft: AnyFft::RustSimd(SimdFft::new(simd)),
             })
         }
         BackendChoice::Native => native(),

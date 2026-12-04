@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Integrated Q1.31 Non-Uniform Partitioned Convolver (`FixedQ31NonUniformConvolver`) for
+//! Integrated Q1.31 Non-Uniform Partitioned Convolver (`Q31NonUniformConvolver`) for
 //! 24/32-bit audio on FPU-less MCUs.
 //!
 //! Shares the representation-independent planning plane ([`NonUniformPlan`],
@@ -53,9 +53,9 @@ fn ring_store(ws: &mut [i32], off: usize, v: i64) {
     ws[off + 1] = v as i32;
 }
 
-/// Explicit memory breakdown for [`FixedQ31NonUniformConvolver`] in `i32` words and bytes.
+/// Explicit memory breakdown for [`Q31NonUniformConvolver`] in `i32` words and bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31NonUniformMemoryRequirements {
+pub struct Q31NonUniformMemoryRequirements {
     /// Time-domain state (direct-head coefficients + history, plus the single shared Q1.31
     /// input ring of all FDL stages).
     pub state_i32: usize,
@@ -71,14 +71,14 @@ pub struct FixedQ31NonUniformMemoryRequirements {
     pub total_i32: usize,
     /// Total workspace bytes (`total_i32 * 4`).
     pub total_bytes: usize,
-    /// Size in bytes of the [`FixedQ31NonUniformConvolver`] value itself (included in budget
+    /// Size in bytes of the [`Q31NonUniformConvolver`] value itself (included in budget
     /// admission checks).
     pub instance_bytes: usize,
 }
 
-/// Runtime capabilities for [`FixedQ31NonUniformConvolver`].
+/// Runtime capabilities for [`Q31NonUniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ31NonUniformCapabilities {
+pub struct Q31NonUniformCapabilities {
     /// Number of active NUPC stages.
     pub stage_count: usize,
     /// Maximum configured impulse response length.
@@ -125,7 +125,7 @@ struct Q31StageLayout {
 ///
 /// FDL stage FFT sizes `N64` through `N2048` (`block_size` `32..=1024`); plans with larger
 /// stages return [`ConvError::UnsupportedFftSize`].
-pub struct FixedQ31NonUniformConvolver<'a> {
+pub struct Q31NonUniformConvolver<'a> {
     plan: NonUniformPlan,
     shared_in_off: usize,
     shared_in_len: usize,
@@ -143,11 +143,11 @@ pub struct FixedQ31NonUniformConvolver<'a> {
     budget_verdict: BudgetVerdict,
 }
 
-impl<'a> FixedQ31NonUniformConvolver<'a> {
+impl<'a> Q31NonUniformConvolver<'a> {
     /// Exact `&mut [i32]` workspace requirements for a validated [`NonUniformPlan`].
     pub fn memory_requirements(
         plan: &NonUniformPlan,
-    ) -> Result<FixedQ31NonUniformMemoryRequirements, ConvError> {
+    ) -> Result<Q31NonUniformMemoryRequirements, ConvError> {
         let ovf = ConvError::ArithmeticOverflow;
         let mut state = shared_input_ring_len(plan)?;
         let mut spectral = 0usize;
@@ -189,14 +189,14 @@ impl<'a> FixedQ31NonUniformConvolver<'a> {
             .and_then(|v| v.checked_add(delay))
             .and_then(|v| v.checked_add(max_fft))
             .ok_or(ovf)?;
-        Ok(FixedQ31NonUniformMemoryRequirements {
+        Ok(Q31NonUniformMemoryRequirements {
             state_i32: state,
             spectral_i32: spectral,
             delay_i32: delay,
             scratch_i32: max_fft,
             total_i32,
             total_bytes: total_i32.checked_mul(4).ok_or(ovf)?,
-            instance_bytes: core::mem::size_of::<FixedQ31NonUniformConvolver<'static>>(),
+            instance_bytes: core::mem::size_of::<Q31NonUniformConvolver<'static>>(),
         })
     }
 
@@ -737,8 +737,8 @@ impl<'a> FixedQ31NonUniformConvolver<'a> {
 
     /// Runtime capabilities metadata.
     #[inline]
-    pub const fn capabilities(&self) -> FixedQ31NonUniformCapabilities {
-        FixedQ31NonUniformCapabilities {
+    pub const fn capabilities(&self) -> Q31NonUniformCapabilities {
+        Q31NonUniformCapabilities {
             stage_count: self.stage_count,
             max_ir_len: self.plan.max_ir_len(),
             active_ir_len: self.active_ir_len,

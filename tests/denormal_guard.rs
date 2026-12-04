@@ -5,9 +5,9 @@
 //! are flushed to zero consistently in every `f32` engine, so decaying signals end in exact
 //! zeros and IRs with subnormal taps behave exactly like their flushed counterparts.
 
-use rtconv_simd::simd_kernels::{DENORMAL_GUARD, flush_tiny};
+use rtconv_simd::dsp::simd_kernels::{DENORMAL_GUARD, flush_tiny};
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, SimdFft,
     UniformConfig, UniformConvolver,
 };
 
@@ -80,7 +80,7 @@ fn direct_flushes_inputs_and_coefficients() {
 fn partitioned_flushes_inputs_and_coefficients() {
     let backend = SimdBackend::detect_or_baseline();
     run_all(|ir, x| {
-        let fft = SimdFixedFftBackend::new(backend);
+        let fft = SimdFft::new(backend);
         let cfg = UniformConfig {
             block_size: 128,
             max_ir_len: ir.len(),
@@ -100,7 +100,7 @@ fn partitioned_flushes_inputs_and_coefficients() {
 fn hybrid_spread_flushes_inputs_and_coefficients() {
     let backend = SimdBackend::detect_or_baseline();
     run_all(|ir, x| {
-        let fft = SimdFixedFftBackend::new(backend);
+        let fft = SimdFft::new(backend);
         let cfg = HybridConfig {
             head_len: 64,
             tail_block_size: 64,
@@ -125,7 +125,7 @@ fn nonuniform_flushes_inputs_and_coefficients() {
     use rtconv_simd::{NonUniformConvolver, NonUniformPlan};
     let backend = SimdBackend::detect_or_baseline();
     run_all(|ir, x| {
-        let fft = SimdFixedFftBackend::new(backend);
+        let fft = SimdFft::new(backend);
         let plan = NonUniformPlan::default_profile(ir.len(), 32).unwrap();
         let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
@@ -138,11 +138,11 @@ fn nonuniform_flushes_inputs_and_coefficients() {
 
 #[test]
 fn large_ffts_n512_to_n16384_flush_subnormals_on_simd_and_microfft() {
-    use rtconv_simd::MicroFftBackend;
+    use rtconv_simd::MicroFft;
 
     let backend = SimdBackend::detect_or_baseline();
-    let simd_fft = SimdFixedFftBackend::new(backend);
-    let micro_fft = MicroFftBackend::new();
+    let simd_fft = SimdFft::new(backend);
+    let micro_fft = MicroFft::new();
 
     for &b in &[256usize, 512, 1024, 2048, 4096, 8192] {
         // IR spans at least 2 partitions of size B and >= 1024 taps so deep_tail_ir reaches true subnormals
@@ -158,7 +158,7 @@ fn large_ffts_n512_to_n16384_flush_subnormals_on_simd_and_microfft() {
         let last_nz = x_flushed.iter().rposition(|v| *v != 0.0).unwrap();
         let drained = (last_nz + ir_len + 2 * b + 1).min(x_len);
 
-        // UniformConvolver (SimdFixedFftBackend & MicroFftBackend)
+        // UniformConvolver (SimdFft & MicroFft)
         let pcfg = UniformConfig {
             block_size: b,
             max_ir_len: ir_len,
@@ -232,7 +232,7 @@ fn nonuniform_large_stages_up_to_n16384_flush_subnormals() {
     };
 
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let ir_len = 16_384;
     let ir = deep_tail_ir(ir_len);
     let ir_flushed: Vec<f32> = ir.iter().map(|&v| flush_tiny(v)).collect();
@@ -303,7 +303,7 @@ fn nonuniform_time_distributed_strategy1_flushes_subnormals() {
     };
 
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let model = CostModel::for_backend_f32(backend);
     let ir_len = 8_192usize;
     let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(ir_len, 8192)];

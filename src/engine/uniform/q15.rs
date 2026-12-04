@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Pure Rust `#![no_std]` Q1.15 Block-Floating-Point uniform partitioned FDL convolver
-//! (`FixedQ15UniformConvolver`).
+//! (`Q15UniformConvolver`).
 //!
 //! Zero heap allocation, `#![forbid(unsafe_code)]`, FPU-free integer arithmetic with exact
 //! per-partition BFP exponent alignment and saturation telemetry.
@@ -25,9 +25,9 @@ const _: () = assert!(irfft_buf_i16(2048) <= 8 * (2048 / 2 + 1));
 use crate::dsp::fft::FftSize;
 use crate::error::ConvError;
 
-/// Configuration for [`FixedQ15UniformConvolver`].
+/// Configuration for [`Q15UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ15UniformConfig {
+pub struct Q15UniformConfig {
     /// Processing block size `B` (`32`, `64`, `128`, `256`, `512`, or `1024`, corresponding to
     /// FFT sizes `N64` through `N2048`). Larger block sizes are rejected with
     /// [`ConvError::UnsupportedFftSize`].
@@ -36,9 +36,9 @@ pub struct FixedQ15UniformConfig {
     pub max_ir_len: usize,
 }
 
-/// Caller-supplied `&mut [i16]` workspace requirements for [`FixedQ15UniformConvolver`].
+/// Caller-supplied `&mut [i16]` workspace requirements for [`Q15UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ15UniformMemoryRequirements {
+pub struct Q15UniformMemoryRequirements {
     /// Number of uniform partitions `ceil(max_ir_len / block_size)`.
     pub num_partitions: usize,
     /// FFT length `N = 2 * block_size`.
@@ -49,9 +49,9 @@ pub struct FixedQ15UniformMemoryRequirements {
     pub total_bytes: usize,
 }
 
-/// Runtime metadata for [`FixedQ15UniformConvolver`].
+/// Runtime metadata for [`Q15UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ15UniformCapabilities {
+pub struct Q15UniformCapabilities {
     /// Processing block size `B`.
     pub block_size: usize,
     /// FFT length `N = 2 * B`.
@@ -67,7 +67,7 @@ pub struct FixedQ15UniformCapabilities {
 }
 
 /// Uniform partitioned overlap-save FDL convolver in Q1.15 Block Floating Point (`#![no_std]`).
-pub struct FixedQ15UniformConvolver<'a> {
+pub struct Q15UniformConvolver<'a> {
     workspace: &'a mut [i16],
     fft_size: FftSize,
     block_size: usize,
@@ -90,11 +90,11 @@ pub struct FixedQ15UniformConvolver<'a> {
     fft_scratch_off: usize,
 }
 
-impl<'a> FixedQ15UniformConvolver<'a> {
+impl<'a> Q15UniformConvolver<'a> {
     /// Computes the exact `&mut [i16]` workspace requirements for `config`.
     pub fn memory_requirements(
-        config: FixedQ15UniformConfig,
-    ) -> Result<FixedQ15UniformMemoryRequirements, ConvError> {
+        config: Q15UniformConfig,
+    ) -> Result<Q15UniformMemoryRequirements, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -131,7 +131,7 @@ impl<'a> FixedQ15UniformConvolver<'a> {
             .checked_mul(core::mem::size_of::<i16>())
             .ok_or(ConvError::ArithmeticOverflow)?;
 
-        Ok(FixedQ15UniformMemoryRequirements {
+        Ok(Q15UniformMemoryRequirements {
             num_partitions,
             fft_size: n,
             total_i16,
@@ -139,11 +139,11 @@ impl<'a> FixedQ15UniformConvolver<'a> {
         })
     }
 
-    /// Prepares a [`FixedQ15UniformConvolver`] by pre-transforming all Q1.15 IR partitions
+    /// Prepares a [`Q15UniformConvolver`] by pre-transforming all Q1.15 IR partitions
     /// into BFP spectra using caller-supplied `&'a mut [i16]` memory.
     pub fn prepare(
         ir: &[i16],
-        config: FixedQ15UniformConfig,
+        config: Q15UniformConfig,
         workspace: &'a mut [i16],
     ) -> Result<Self, ConvError> {
         Self::prepare_from(&ir, config, workspace)
@@ -156,7 +156,7 @@ impl<'a> FixedQ15UniformConvolver<'a> {
     /// rounded on the absolute Q1.15 grid.
     pub fn prepare_q31(
         ir: &[i32],
-        config: FixedQ15UniformConfig,
+        config: Q15UniformConfig,
         workspace: &'a mut [i16],
     ) -> Result<Self, ConvError> {
         Self::prepare_from(
@@ -171,7 +171,7 @@ impl<'a> FixedQ15UniformConvolver<'a> {
 
     fn prepare_from<S: TapSource>(
         ir: &S,
-        config: FixedQ15UniformConfig,
+        config: Q15UniformConfig,
         workspace: &'a mut [i16],
     ) -> Result<Self, ConvError> {
         if ir.len() == 0 {
@@ -399,8 +399,8 @@ impl<'a> FixedQ15UniformConvolver<'a> {
 
     /// Runtime capabilities metadata.
     #[inline]
-    pub const fn capabilities(&self) -> FixedQ15UniformCapabilities {
-        FixedQ15UniformCapabilities {
+    pub const fn capabilities(&self) -> Q15UniformCapabilities {
+        Q15UniformCapabilities {
             block_size: self.block_size,
             fft_size: self.fft_size.len(),
             max_ir_len: self.max_ir_len,

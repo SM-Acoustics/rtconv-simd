@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Verification suite for Issue #16 (PR-C):
-//! - Bit-exact staged vs. monolithic FFT/IFFT across `N64..=N16384` (`SimdFixedFftBackend`,
+//! - Bit-exact staged vs. monolithic FFT/IFFT across `N64..=N16384` (`SimdFft`,
 //!   Scalar & SIMD) and `N64..=N2048` (`fft_q15` BFP).
 //! - Bit-exact output equivalence between time-distributed staged `NonUniformConvolver` and
 //!   monolithic-transform `NonUniformConvolver` (plus `f64` oracle `SNR > 100 dB`).
-//! - `FixedQ15NonUniformConvolver` deferral + staged BFP FFT equivalence vs `f64` oracle and
+//! - `Q15NonUniformConvolver` deferral + staged BFP FFT equivalence vs `f64` oracle and
 //!   AES17-style 997 Hz @ −60 dBFS / −1 dBFS (oracle residual, plus the Annex 2 true peak).
 //! - Deterministic per-sample and per-callback op-count traces proving
 //!   `actual_callback_ops <= plan.estimated_worst_ops_per_callback()` across all alignments and
@@ -16,7 +16,7 @@
 
 mod common;
 
-use rtconv_simd::{ConvError, FftBackend, FftSize, SimdBackend, SimdFixedFftBackend};
+use rtconv_simd::{ConvError, FftBackend, FftSize, SimdBackend, SimdFft};
 
 struct Rng(u64);
 impl Rng {
@@ -34,7 +34,7 @@ impl Rng {
 }
 
 // ------------------------------------------------------------------------------------------
-// 1. Staged vs. monolithic `SimdFixedFftBackend` (`N64..=N16384`, Scalar & SIMD):
+// 1. Staged vs. monolithic `SimdFft` (`N64..=N16384`, Scalar & SIMD):
 //    strict numerical agreement (SNR > 125 dB, max_abs_diff < 1e-5) + per-path bit determinism.
 // ------------------------------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ fn real_snr_and_max_diff(a: &[f32], b: &[f32]) -> (f64, f64) {
 fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
     let mut rng = Rng::new(0x0016_F320);
     for backend in [SimdBackend::scalar(), SimdBackend::detect_or_baseline()] {
-        let fft = SimdFixedFftBackend::new(backend);
+        let fft = SimdFft::new(backend);
         assert!(fft.supports_staged_fft());
 
         for size in FftSize::ALL {
@@ -231,11 +231,11 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
 // 2. Bit-exact staged vs. monolithic Q1.15 BFP FFT/IFFT (`N64..=N2048`)
 // ------------------------------------------------------------------------------------------
 
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 #[test]
 fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
-    use rtconv_simd::fixed::{
-        FixedStagedFftState, f32_to_q15, fixed_fft_scratch_len_i32, fixed_fft_staged_steps,
+    use rtconv_simd::dsp::fixed::{
+        Q15StagedFftState, f32_to_q15, fixed_fft_scratch_len_i32, fixed_fft_staged_steps,
         irfft_q15_bfp_step_with_scratch, irfft_q15_bfp_with_scratch,
         rfft_q15_bfp_step_with_scratch, rfft_q15_bfp_with_scratch,
     };
@@ -274,7 +274,7 @@ fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
             let mut staged_re = vec![0i16; bins];
             let mut staged_im = vec![0i16; bins];
             let mut sc_staged = vec![0i32; fixed_fft_scratch_len_i32(size)];
-            let mut fstate = FixedStagedFftState::new();
+            let mut fstate = Q15StagedFftState::new();
             let mut staged_exp = None;
             for step in 0..steps {
                 let t_slice: &[i16] = if step == 0 { time_in } else { &[] };
@@ -321,7 +321,7 @@ fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
             .unwrap();
 
             let mut staged_out = vec![0i16; n];
-            let mut istate = FixedStagedFftState::new();
+            let mut istate = Q15StagedFftState::new();
             let mut staged_sats = None;
             for step in 0..steps {
                 let o_slice: &mut [i16] = if step + 1 == steps {
@@ -359,7 +359,7 @@ fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
     }
 
     // Negative cases: unsupported size and out-of-range step.
-    let mut state = FixedStagedFftState::new();
+    let mut state = Q15StagedFftState::new();
     let mut sc = vec![0i32; fixed_fft_scratch_len_i32(FftSize::N64)];
     let mut re = vec![0i16; FftSize::N64.spectrum_bins()];
     let mut im = vec![0i16; FftSize::N64.spectrum_bins()];
@@ -398,18 +398,18 @@ fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
 #[cfg(feature = "nonuniform")]
 mod nonuniform_pr_c {
     use super::*;
-    use rtconv_simd::nonuniform::{NonUniformScheduler, stage_work_item_ops};
+    use rtconv_simd::plan::{NonUniformScheduler, stage_work_item_ops};
     use rtconv_simd::{
-        ClearancePolicy, CostModel, MicroFftBackend, NonUniformBudget, NonUniformConfig,
+        ClearancePolicy, CostModel, MicroFft, NonUniformBudget, NonUniformConfig,
         NonUniformConvolver, NonUniformPlan, NonUniformStageConfig, NonUniformStageKind,
         OptimizerScratchCell, optimizer_scratch_len,
     };
 
-    /// Wraps `SimdFixedFftBackend` with `supports_staged_fft() == false` (`1` monolithic step)
+    /// Wraps `SimdFft` with `supports_staged_fft() == false` (`1` monolithic step)
     /// so we can prove bit-exact equality between time-distributed staged execution and
     /// monolithic-transform execution using the exact same FFT arithmetic.
     #[derive(Clone, Copy)]
-    struct MonolithicSimdFft(SimdFixedFftBackend);
+    struct MonolithicSimdFft(SimdFft);
 
     impl FftBackend for MonolithicSimdFft {
         fn name(&self) -> &'static str {
@@ -476,7 +476,7 @@ mod nonuniform_pr_c {
     fn nonuniform_f32_time_distributed_matches_monolithic_and_f64_oracle() {
         let mut rng = Rng::new(0x0016_B17E);
         let backend = SimdBackend::detect_or_baseline();
-        let staged_fft = SimdFixedFftBackend::new(backend);
+        let staged_fft = SimdFft::new(backend);
         let mono_fft = MonolithicSimdFft(staged_fft);
         let model = CostModel::for_backend_f32(backend);
 
@@ -598,8 +598,8 @@ mod nonuniform_pr_c {
     #[test]
     fn deterministic_op_trace_proves_worst_ops_bound_and_peak_to_mean_flattening() {
         let model = CostModel::x86_avx2_calibrated();
-        let micro = MicroFftBackend::new();
-        let simd_fft = SimdFixedFftBackend::new(SimdBackend::scalar());
+        let micro = MicroFft::new();
+        let simd_fft = SimdFft::new(SimdBackend::scalar());
         let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(65_536, 8192)];
 
         // Trace Strategy-1 (full B_s execution span -> duty cycle 1.0x -> peak/mean <= 2.5x)
@@ -712,7 +712,7 @@ mod nonuniform_pr_c {
                 "{label} q15: actual max callback ops ({q_max}) exceeded plan bound ({bound_plan})"
             );
 
-            // 3. Monolithic backend (`MicroFftBackend`, r = i = 1) bounded by `estimated_worst_ops_for_backend`
+            // 3. Monolithic backend (`MicroFft`, r = i = 1) bounded by `estimated_worst_ops_for_backend`
             let bound_micro = plan.estimated_worst_ops_for_backend(&micro).unwrap();
             let has_multi_cb_stage = plan.stages().iter().any(|s| {
                 s.kind == NonUniformStageKind::Fdl
@@ -781,8 +781,8 @@ mod nonuniform_pr_c {
                 (m_max as f64) / mean_cb
             );
 
-            // Budget admission accepts staged SimdFixedFftBackend at `bound_simd` while rejecting
-            // monolithic MicroFftBackend under the exact same tight ops ceiling!
+            // Budget admission accepts staged SimdFft at `bound_simd` while rejecting
+            // monolithic MicroFft under the exact same tight ops ceiling!
             let tight_budget = NonUniformBudget {
                 sample_rate_hz: 48_000,
                 max_frames_per_callback: h,
@@ -806,7 +806,7 @@ mod nonuniform_pr_c {
 
     #[test]
     fn delay_ring_and_shared_input_ram_reduction_verified() {
-        let fft = SimdFixedFftBackend::new(SimdBackend::scalar());
+        let fft = SimdFft::new(SimdBackend::scalar());
         // High-offset stage matching prompt_eng.md §3 PR-C (B=8192 at offset ~30k).
         let stages = [
             NonUniformStageConfig {
@@ -874,7 +874,7 @@ mod nonuniform_pr_c {
     fn fragmented_host_blocks_zero_deadline_misses_f32() {
         let mut rng = Rng::new(0x0016_F4A6);
         let backend = SimdBackend::detect_or_baseline();
-        let fft = SimdFixedFftBackend::new(backend);
+        let fft = SimdFft::new(backend);
         let model = CostModel::for_backend_f32(backend);
         let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(16_384, 8192)];
 
@@ -927,13 +927,13 @@ mod nonuniform_pr_c {
     }
 }
 
-#[cfg(feature = "fixed-nonuniform")]
+#[cfg(feature = "q15-nonuniform")]
 mod fixed_nonuniform_pr_c {
     use super::*;
-    use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
+    use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
     use rtconv_simd::{
-        FixedQ15NonUniformConvolver, NonUniformConfig, NonUniformPlan, NonUniformStageConfig,
-        NonUniformStageKind, preset_esp32_c6_q15,
+        NonUniformConfig, NonUniformPlan, NonUniformStageConfig, NonUniformStageKind,
+        Q15NonUniformConvolver, preset_esp32_c6_q31,
     };
 
     fn oracle_q15_f64(ir: &[i16], input: &[i16]) -> Vec<f64> {
@@ -992,7 +992,7 @@ mod fixed_nonuniform_pr_c {
             ],
         })
         .unwrap();
-        let req_defer = FixedQ15NonUniformConvolver::memory_requirements(&plan_defer).unwrap();
+        let req_defer = Q15NonUniformConvolver::memory_requirements(&plan_defer).unwrap();
         let expected_delay_i16: usize = plan_defer
             .stages()
             .iter()
@@ -1008,7 +1008,7 @@ mod fixed_nonuniform_pr_c {
         assert_eq!(req_defer.scratch_i16, 2048);
 
         // 2. End-to-end oracle + fragmented blocks + reset on default_profile & ESP32-C6 preset.
-        let plan_c6 = preset_esp32_c6_q15(4096, 64).unwrap();
+        let plan_c6 = preset_esp32_c6_q31(4096, 64).unwrap();
         let plan_def = NonUniformPlan::default_profile(2048, 32).unwrap();
 
         for (label, plan) in [("default_2048", plan_def), ("esp32_c6_4096", plan_c6)] {
@@ -1045,9 +1045,9 @@ mod fixed_nonuniform_pr_c {
                     })
                     .collect();
 
-                let req = FixedQ15NonUniformConvolver::memory_requirements(&plan).unwrap();
+                let req = Q15NonUniformConvolver::memory_requirements(&plan).unwrap();
                 let mut ws = vec![0i16; req.total_i16];
-                let mut conv = FixedQ15NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap();
+                let mut conv = Q15NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap();
                 let mut out = vec![0i16; n_sig];
 
                 // Process with fragmented prime/irregular host chunks

@@ -7,7 +7,7 @@
 //! block costs the transforms of a static block, and errors leave the engine untouched.
 
 use rtconv_simd::{
-    ConvError, FftBackend, FftSize, FilterBank, SimdBackend, SimdFixedFftBackend, UniformConfig,
+    ConvError, FftBackend, FftSize, FilterBank, SimdBackend, SimdFft, UniformConfig,
     UniformConvolver,
 };
 use std::cell::Cell;
@@ -37,7 +37,7 @@ fn ir(rng: &mut Rng, n: usize) -> Vec<f32> {
 /// Transforms counted, work delegated to the SIMD backend.
 #[derive(Clone)]
 struct Counting {
-    inner: SimdFixedFftBackend,
+    inner: SimdFft,
     fwd: Rc<Cell<usize>>,
     inv: Rc<Cell<usize>>,
 }
@@ -45,7 +45,7 @@ struct Counting {
 impl Counting {
     fn new(backend: SimdBackend) -> Self {
         Self {
-            inner: SimdFixedFftBackend::new(backend),
+            inner: SimdFft::new(backend),
             fwd: Rc::new(Cell::new(0)),
             inv: Rc::new(Cell::new(0)),
         }
@@ -124,7 +124,7 @@ fn same(a: f32, b: f32) -> bool {
 struct Setup {
     cfg: UniformConfig,
     backend: SimdBackend,
-    fft: SimdFixedFftBackend,
+    fft: SimdFft,
 }
 
 fn setup(block: usize, max_ir_len: usize) -> Setup {
@@ -135,7 +135,7 @@ fn setup(block: usize, max_ir_len: usize) -> Setup {
             max_ir_len,
         },
         backend,
-        fft: SimdFixedFftBackend::new(backend),
+        fft: SimdFft::new(backend),
     }
 }
 
@@ -390,8 +390,8 @@ fn errors_leave_the_engine_untouched() {
     let mut reference = UniformConvolver::prepare(&h, s.cfg, &mut ws_b, s.backend, s.fft).unwrap();
     let mut bank = FilterBank::new(s.cfg, &mut ws_bank, &s.fft).unwrap();
 
-    let step = |conv: &mut UniformConvolver<'_, SimdFixedFftBackend>,
-                reference: &mut UniformConvolver<'_, SimdFixedFftBackend>,
+    let step = |conv: &mut UniformConvolver<'_, SimdFft>,
+                reference: &mut UniformConvolver<'_, SimdFft>,
                 rng: &mut Rng| {
         let x = noise(rng, block);
         let (mut a, mut b) = (vec![0.0f32; block], vec![0.0f32; block]);

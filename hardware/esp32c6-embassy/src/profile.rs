@@ -7,7 +7,7 @@
 //! Everything is measured with the cycle counter of [`crate::cycles`], so no CPU frequency is
 //! assumed: the clock is first measured against the 16 MHz system timer. Stage costs come from
 //! public engines used as isolated stages (the Q1.31 FFT and CMAC kernels are crate-private):
-//! `FixedQ31DirectConvolver` for the direct head and `FixedQ31UniformConvolver` for the
+//! `Q31DirectConvolver` for the direct head and `Q31UniformConvolver` for the
 //! FDL with a varying block size `B` and partition count `P`, so the per-call cost splits into
 //! a fixed part (FFT + IFFT + overlap-save copies) and a part per partition (CMAC).
 
@@ -16,9 +16,9 @@ use core::cell::Cell;
 use esp_hal::time::Instant;
 use esp_println::println;
 use rtconv_simd::{
-    ConvError, FixedQ31ApproxDirectConfig, FixedQ31ApproxDirectConvolver, FixedQ31DirectConfig,
-    FixedQ31DirectConvolver, FixedQ31UniformConfig, FixedQ31UniformConvolver,
-    preset_esp32_c6_q15,
+    ConvError, Q31ApproxDirectConfig, Q31ApproxDirectConvolver, Q31DirectConfig,
+    Q31DirectConvolver, Q31UniformConfig, Q31UniformConvolver,
+    preset_esp32_c6_q31,
 };
 
 use crate::cycles;
@@ -115,24 +115,24 @@ fn direct_line(kind: &str, taps: usize, r: Option<(u32, u32)>) {
 /// Direct head: cycles per block for several lengths, folded and unfolded (Type I filter).
 fn direct_stage(ws32: &mut [i32]) {
     for taps in [33usize, 65, 129, 255] {
-        let cfg = FixedQ31DirectConfig { max_ir_len: taps };
+        let cfg = Q31DirectConfig { max_ir_len: taps };
         let (ir, ws) = ws32.split_at_mut(taps);
         for (k, h) in ir.iter_mut().enumerate() {
             *h = ((k.min(taps - 1 - k) as i32) + 1) << 17;
         }
-        let folded = FixedQ31DirectConvolver::prepare_folded(ir, cfg, &mut *ws)
+        let folded = Q31DirectConvolver::prepare_folded(ir, cfg, &mut *ws)
             .ok()
             .and_then(|mut c| bench(BLOCK, BLOCKS, |x, y| c.process_block(x, y)));
         direct_line("folded", taps, folded);
-        let unfolded = FixedQ31DirectConvolver::prepare_unfolded(ir, cfg, ws)
+        let unfolded = Q31DirectConvolver::prepare_unfolded(ir, cfg, ws)
             .ok()
             .and_then(|mut c| bench(BLOCK, BLOCKS, |x, y| c.process_block(x, y)));
         direct_line("unfolded", taps, unfolded);
     }
     // The production path (`prepare_with`, as `AutoConvolver` calls it): which kernel it picks.
-    let cfg = FixedQ31DirectConfig { max_ir_len: 255 };
+    let cfg = Q31DirectConfig { max_ir_len: 255 };
     let tap = |k: usize| ((k.min(254 - k) as i32) + 1) << 17;
-    let default = FixedQ31DirectConvolver::prepare_with(255, tap, cfg, ws32)
+    let default = Q31DirectConvolver::prepare_with(255, tap, cfg, ws32)
         .ok()
         .and_then(|mut c| {
             let sym = c.capabilities().symmetry;
@@ -180,15 +180,15 @@ fn approx_error(ws32: &mut [i32]) -> u32 {
     }
     let ir: &[i32] = ir;
     let (we, wa) = rest.split_at_mut(3 * scenarios::XOVER_TAPS);
-    let exact_cfg = FixedQ31DirectConfig {
+    let exact_cfg = Q31DirectConfig {
         max_ir_len: scenarios::XOVER_TAPS,
     };
-    let approx_cfg = FixedQ31ApproxDirectConfig {
+    let approx_cfg = Q31ApproxDirectConfig {
         max_ir_len: scenarios::XOVER_TAPS,
     };
     let (Ok(mut ex), Ok(mut ap)) = (
-        FixedQ31DirectConvolver::prepare_unfolded(ir, exact_cfg, we),
-        FixedQ31ApproxDirectConvolver::prepare(ir, approx_cfg, wa),
+        Q31DirectConvolver::prepare_unfolded(ir, exact_cfg, we),
+        Q31ApproxDirectConvolver::prepare(ir, approx_cfg, wa),
     ) else {
         println!("RTCONV|APPROX|error vs exact: prepare failed");
         return 1;
@@ -221,9 +221,9 @@ fn approx_error(ws32: &mut [i32]) -> u32 {
     u32::from(!ok)
 }
 
-/// Production dispatch: with `approx-q31-direct`, `AutoConvolver` on a 255-tap Type I WAV artifact
+/// Production dispatch: with `q31-approx-direct`, `AutoConvolver` on a 255-tap Type I WAV artifact
 /// must run the approximate engine and reproduce its pinned hash. Returns the failed checks.
-#[cfg(feature = "approx-q31-direct")]
+#[cfg(feature = "q31-approx-direct")]
 fn auto_approx_stage(wav: &mut [u8], ws32: &mut [i32]) -> u32 {
     let mut failures = 0;
     for run in 1..=TIMING_RUNS {
@@ -233,7 +233,7 @@ fn auto_approx_stage(wav: &mut [u8], ws32: &mut [i32]) -> u32 {
                 let same = o.hash == scenarios::EXPECTED_APPROX && o.saturations == 0;
                 failures += u32::from(!same);
                 println!(
-                    "RTCONV|AUTOAPPROX|run={run} engine=FixedQ31ApproxDirect hash_equals_host={} \
+                    "RTCONV|AUTOAPPROX|run={run} engine=Q31ApproxDirect hash_equals_host={} \
                      max_cycles={} mean_cycles={}",
                     if same { "yes" } else { "NO" },
                     o.max_us,
@@ -256,8 +256,8 @@ fn approx_direct_stage(ws32: &mut [i32]) {
         for (k, h) in ir.iter_mut().enumerate() {
             *h = ((k.min(taps - 1 - k) as i32) + 1) << 17;
         }
-        let cfg = FixedQ31ApproxDirectConfig { max_ir_len: taps };
-        let r = FixedQ31ApproxDirectConvolver::prepare(ir, cfg, ws)
+        let cfg = Q31ApproxDirectConfig { max_ir_len: taps };
+        let r = Q31ApproxDirectConvolver::prepare(ir, cfg, ws)
             .ok()
             .and_then(|mut c| bench(BLOCK, BLOCKS, |x, y| c.process_block(x, y)));
         direct_line("approx", taps, r);
@@ -284,12 +284,12 @@ fn fdl_stage(ws32: &mut [i32]) {
     ];
     for (b, p) in CASES {
         let len = b * p;
-        let cfg = FixedQ31UniformConfig {
+        let cfg = Q31UniformConfig {
             block_size: b,
             max_ir_len: len,
         };
         let calls = BLOCKS * BLOCK / b;
-        let r = FixedQ31UniformConvolver::prepare_with(
+        let r = Q31UniformConvolver::prepare_with(
             len,
             |k| scenarios::rephase_tap(len, k),
             cfg,
@@ -312,7 +312,7 @@ fn fdl_stage(ws32: &mut [i32]) {
 /// The stage composition chosen by the planner for the two IR lengths of the scenarios.
 fn plan_lines() {
     for len in [MEDIUM_TAPS, LONG_TAPS] {
-        let Ok(plan) = preset_esp32_c6_q15(len, BLOCK) else {
+        let Ok(plan) = preset_esp32_c6_q31(len, BLOCK) else {
             println!("RTCONV|PLAN|len={len} error");
             continue;
         };
@@ -342,7 +342,7 @@ fn plan_lines() {
 pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) -> u32 {
     println!(
         "RTCONV|INFO|features approx_q31_direct={}",
-        if cfg!(feature = "approx-q31-direct") {
+        if cfg!(feature = "q31-approx-direct") {
             "on"
         } else {
             "off"
@@ -380,7 +380,7 @@ pub fn run(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16]) -> u32 {
     plan_lines();
     direct_stage(ws32);
     let failures = approx_stage(ws32);
-    #[cfg(feature = "approx-q31-direct")]
+    #[cfg(feature = "q31-approx-direct")]
     let failures = failures + auto_approx_stage(wav, ws32);
     approx_direct_stage(ws32);
     fdl_stage(ws32);

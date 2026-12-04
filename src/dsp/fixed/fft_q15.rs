@@ -360,12 +360,12 @@ pub const fn fixed_fft_staged_steps(size: FftSize) -> usize {
 /// Compact per-stage state carried across calls to [`rfft_q15_bfp_step_with_scratch`] or
 /// [`irfft_q15_bfp_step_with_scratch`] (zero heap, 8 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FixedStagedFftState {
+pub struct Q15StagedFftState {
     exp_acc: i32,
     is_zero: bool,
 }
 
-impl FixedStagedFftState {
+impl Q15StagedFftState {
     /// Creates a clean initial staged BFP transform state.
     #[inline]
     pub const fn new() -> Self {
@@ -389,7 +389,7 @@ pub fn rfft_q15_bfp_step_with_scratch(
     spec_re: &mut [i16],
     spec_im: &mut [i16],
     scratch: &mut [i32],
-    state: &mut FixedStagedFftState,
+    state: &mut Q15StagedFftState,
 ) -> Result<Option<i8>, ConvError> {
     let n = size.len();
     if !fixed_fft_supports_size(size) {
@@ -479,7 +479,7 @@ pub fn irfft_q15_bfp_step_with_scratch(
     exponent: i8,
     time_out: &mut [i16],
     scratch: &mut [i32],
-    state: &mut FixedStagedFftState,
+    state: &mut Q15StagedFftState,
 ) -> Result<Option<u64>, ConvError> {
     let n = size.len();
     if !fixed_fft_supports_size(size) {

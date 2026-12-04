@@ -7,9 +7,9 @@
 //! cycles of the CPU counter ([`crate::cycles`]), the cost of one 64-sample block of every Q1.31
 //! candidate that `AutoConvolver` could pick on this target:
 //!
-//! - `direct`: `FixedQ31DirectConvolver` (unfolded, the faster kernel on RV32), up to 1,024 taps;
-//! - `hybrid_B`: `FixedQ31HybridConvolver` with `B = head_len = tail_block_size`;
-//! - `nupc_preset`: `FixedQ31NonUniformConvolver` on `preset_esp32_c6_q15`;
+//! - `direct`: `Q31DirectConvolver` (unfolded, the faster kernel on RV32), up to 1,024 taps;
+//! - `hybrid_B`: `Q31HybridConvolver` with `B = head_len = tail_block_size`;
+//! - `nupc_preset`: `Q31NonUniformConvolver` on `preset_esp32_c6_q31`;
 //! - `auto`: what `AutoConvolver::from_bytes_with` selects and runs when told the callback
 //!   length of the row (artifact path, up to 2,048 taps).
 //!
@@ -22,8 +22,8 @@
 use esp_println::println;
 use rtconv_simd::auto::{AutoConvolver, AutoHints};
 use rtconv_simd::{
-    ConvError, FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31HybridConfig,
-    FixedQ31HybridConvolver, FixedQ31NonUniformConvolver, preset_esp32_c6_q15,
+    ConvError, Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig,
+    Q31HybridConvolver, Q31NonUniformConvolver, preset_esp32_c6_q31,
 };
 
 use crate::profile::bench;
@@ -58,27 +58,27 @@ const fn calls(l: usize) -> usize {
 }
 
 fn direct(taps: usize, l: usize, ws32: &mut [i32]) {
-    let cfg = FixedQ31DirectConfig { max_ir_len: taps };
+    let cfg = Q31DirectConfig { max_ir_len: taps };
     let (ir, ws) = ws32.split_at_mut(taps);
     for (k, h) in ir.iter_mut().enumerate() {
         *h = rephase_tap(taps, k);
     }
-    let r = FixedQ31DirectConvolver::prepare_unfolded(ir, cfg, ws)
+    let r = Q31DirectConvolver::prepare_unfolded(ir, cfg, ws)
         .ok()
         .and_then(|mut c| bench(l, calls(l), |x, y| c.process_block(x, y)));
     line("direct", taps, l, 3 * taps, r);
 }
 
 fn hybrid(b: usize, taps: usize, l: usize, ws32: &mut [i32]) {
-    let cfg = FixedQ31HybridConfig {
+    let cfg = Q31HybridConfig {
         head_len: b,
         tail_block_size: b,
         max_ir_len: taps,
     };
-    let Ok(req) = FixedQ31HybridConvolver::memory_requirements(cfg) else {
+    let Ok(req) = Q31HybridConvolver::memory_requirements(cfg) else {
         return;
     };
-    let r = FixedQ31HybridConvolver::prepare_with(taps, |k| rephase_tap(taps, k), cfg, ws32)
+    let r = Q31HybridConvolver::prepare_with(taps, |k| rephase_tap(taps, k), cfg, ws32)
         .ok()
         .and_then(|mut c| bench(l, calls(l), |x, y| c.process_block(x, y)));
     let mut label = [0u8; 12];
@@ -102,9 +102,9 @@ fn fmt_hybrid(b: usize, buf: &mut [u8; 12]) -> &str {
 }
 
 fn nupc(taps: usize, l: usize, ws32: &mut [i32]) {
-    let r = preset_esp32_c6_q15(taps, l)
+    let r = preset_esp32_c6_q31(taps, l)
         .and_then(|plan| {
-            FixedQ31NonUniformConvolver::prepare_with(
+            Q31NonUniformConvolver::prepare_with(
                 taps,
                 |k| rephase_tap(taps, k),
                 plan,

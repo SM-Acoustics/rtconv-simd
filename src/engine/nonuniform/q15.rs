@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Integrated Fixed-Point Q1.15/BFP Non-Uniform Partitioned Convolver (`FixedQ15NonUniformConvolver`).
+//! Integrated Fixed-Point Q1.15/BFP Non-Uniform Partitioned Convolver (`Q15NonUniformConvolver`).
 //!
 //! Shares the exact representation-independent `Planning Plane` ([`NonUniformPlan`],
 //! [`NonUniformBudget`]) and `Streaming Plane` ([`NonUniformScheduler`]) from `crate::plan`,
@@ -87,9 +87,9 @@ fn rfft_steps_into_slot(
     finished
 }
 
-/// Explicit memory breakdown for [`FixedQ15NonUniformConvolver`] in `i16` elements and bytes.
+/// Explicit memory breakdown for [`Q15NonUniformConvolver`] in `i16` elements and bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ15NonUniformMemoryRequirements {
+pub struct Q15NonUniformMemoryRequirements {
     /// Time-domain state buffers (`i16`: direct FIR history + coefficients, plus the single
     /// shared Q1.15 real input history ring for all FDL stages).
     pub state_i16: usize,
@@ -106,16 +106,16 @@ pub struct FixedQ15NonUniformMemoryRequirements {
     pub total_i16: usize,
     /// Total required workspace size in bytes (`total_i16 * 2`).
     pub total_bytes: usize,
-    /// Size in bytes of the [`FixedQ15NonUniformConvolver`] value itself.
+    /// Size in bytes of the [`Q15NonUniformConvolver`] value itself.
     /// Per-stage `i64` spectral accumulators and FFT scratch live in the caller workspace, so
     /// the instance holds only stage metadata and scheduler state; it is still included in
     /// budget admission checks.
     pub instance_bytes: usize,
 }
 
-/// Runtime capabilities for [`FixedQ15NonUniformConvolver`].
+/// Runtime capabilities for [`Q15NonUniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FixedQ15NonUniformCapabilities {
+pub struct Q15NonUniformCapabilities {
     /// Number of active NUPC stages.
     pub stage_count: usize,
     /// Maximum configured impulse response length.
@@ -162,7 +162,7 @@ struct FixedStageLayout {
 /// Supports FDL stage FFT sizes `N64` through `N2048` (`block_size` `32..=1024`) with
 /// time-distributed BFP FFT/CMAC/IFFT execution and power-of-two `2 * B_s` Q1.23 output rings.
 /// Plans with larger FDL FFT stages return [`ConvError::UnsupportedFftSize`].
-pub struct FixedQ15NonUniformConvolver<'a> {
+pub struct Q15NonUniformConvolver<'a> {
     plan: NonUniformPlan,
     shared_in_off: usize,
     shared_in_len: usize,
@@ -180,11 +180,11 @@ pub struct FixedQ15NonUniformConvolver<'a> {
     budget_verdict: BudgetVerdict,
 }
 
-impl<'a> FixedQ15NonUniformConvolver<'a> {
+impl<'a> Q15NonUniformConvolver<'a> {
     /// Computes the exact `&mut [i16]` workspace requirements for a validated [`NonUniformPlan`].
     pub fn memory_requirements(
         plan: &NonUniformPlan,
-    ) -> Result<FixedQ15NonUniformMemoryRequirements, ConvError> {
+    ) -> Result<Q15NonUniformMemoryRequirements, ConvError> {
         let mut state_i16 = shared_input_ring_len(plan)?;
         let mut spectral_i16 = 0usize;
         let mut delay_i16 = 0usize;
@@ -248,18 +248,18 @@ impl<'a> FixedQ15NonUniformConvolver<'a> {
             .checked_mul(core::mem::size_of::<i16>())
             .ok_or(ConvError::ArithmeticOverflow)?;
 
-        Ok(FixedQ15NonUniformMemoryRequirements {
+        Ok(Q15NonUniformMemoryRequirements {
             state_i16,
             spectral_i16,
             delay_i16,
             scratch_i16,
             total_i16,
             total_bytes,
-            instance_bytes: core::mem::size_of::<FixedQ15NonUniformConvolver<'static>>(),
+            instance_bytes: core::mem::size_of::<Q15NonUniformConvolver<'static>>(),
         })
     }
 
-    /// Prepares a [`FixedQ15NonUniformConvolver`] from Q1.15 impulse response `ir`,
+    /// Prepares a [`Q15NonUniformConvolver`] from Q1.15 impulse response `ir`,
     /// validated [`NonUniformPlan`], and caller-supplied `&'a mut [i16]` workspace.
     pub fn prepare(
         ir: &[i16],
@@ -269,7 +269,7 @@ impl<'a> FixedQ15NonUniformConvolver<'a> {
         Self::prepare_with_budget(ir, plan, None, workspace)
     }
 
-    /// Prepares a [`FixedQ15NonUniformConvolver`] while enforcing an optional [`NonUniformBudget`].
+    /// Prepares a [`Q15NonUniformConvolver`] while enforcing an optional [`NonUniformBudget`].
     pub fn prepare_with_budget(
         ir: &[i16],
         plan: NonUniformPlan,
@@ -881,8 +881,8 @@ impl<'a> FixedQ15NonUniformConvolver<'a> {
 
     /// Runtime capabilities metadata.
     #[inline]
-    pub const fn capabilities(&self) -> FixedQ15NonUniformCapabilities {
-        FixedQ15NonUniformCapabilities {
+    pub const fn capabilities(&self) -> Q15NonUniformCapabilities {
+        Q15NonUniformCapabilities {
             stage_count: self.stage_count,
             max_ir_len: self.plan.max_ir_len(),
             active_ir_len: self.active_ir_len,

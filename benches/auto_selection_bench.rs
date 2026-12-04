@@ -28,14 +28,14 @@
 //! `... > auto_bench.csv` keeps both the data and its provenance.
 
 /// The `f32` engines exist only where the native domain is `f32` (a hardware FPU, without
-/// `native-q31`); elsewhere the bench has nothing to measure.
+/// `auto-q31`); elsewhere the bench has nothing to measure.
 #[cfg(not(rtconv_no_fpu))]
 mod bench {
     use rtconv_simd::auto::{AutoConvolver, AutoHints, engine_len_f32_with};
-    use rtconv_simd::nonuniform::{ClearancePolicy, CostModel, OptimizerScratchCell};
+    use rtconv_simd::plan::{ClearancePolicy, CostModel, OptimizerScratchCell};
     use rtconv_simd::{
         DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, NonUniformConvolver,
-        NonUniformPlan, SimdBackend, SimdFixedFftBackend,
+        NonUniformPlan, SimdBackend, SimdFft,
     };
     use std::hint::black_box;
     use std::time::Instant;
@@ -232,7 +232,7 @@ mod bench {
             if b >= taps || (b < 128 && taps >= 32_768) {
                 continue;
             }
-            let fft = SimdFixedFftBackend::new(backend);
+            let fft = SimdFft::new(backend);
             let cfg = HybridConfig {
                 head_len: b,
                 tail_block_size: b,
@@ -262,7 +262,7 @@ mod bench {
 
         // NonUniform, cost-optimized for this backend and callback length
         if taps > 128 {
-            let fft = SimdFixedFftBackend::new(backend);
+            let fft = SimdFft::new(backend);
             let model = CostModel::for_backend_f32(backend);
             let max_block = {
                 let cap = (taps / 4).clamp(32, 8192);
@@ -270,7 +270,7 @@ mod bench {
             };
             let mut sc = vec![
                 OptimizerScratchCell::ZERO;
-                rtconv_simd::nonuniform::optimizer_scratch_len(taps, max_block)
+                rtconv_simd::plan::optimizer_scratch_len(taps, max_block)
             ];
             if let Ok((plan, _)) = NonUniformPlan::optimize_with_max_block_size(
                 taps,

@@ -111,14 +111,14 @@ fn q31_hybrid_block_follows_the_callback_length() {
         let hints = AutoHints::DEFAULT.with_callback_len(l);
         assert_eq!(
             select_q31_with(1024, &hints),
-            AutoEngine::FixedQ31Hybrid { block_size: want },
+            AutoEngine::Q31Hybrid { block_size: want },
             "callback {l}"
         );
     }
     // Short filters are direct for every callback; the hybrid starts where it overtakes it.
     for l in [32usize, 64, 128] {
         let hints = AutoHints::DEFAULT.with_callback_len(l);
-        assert_eq!(select_q31_with(128, &hints), AutoEngine::FixedQ31Direct);
+        assert_eq!(select_q31_with(128, &hints), AutoEngine::Q31Direct);
     }
 }
 
@@ -256,7 +256,7 @@ fn the_non_uniform_engine_is_never_selected_below_its_gate() {
                 if taps < q31_profile.nupc_gate(objective) {
                     assert_ne!(
                         q31_profile.select_q31(taps, &hints),
-                        AutoEngine::FixedQ31NonUniform,
+                        AutoEngine::Q31NonUniform,
                         "q31 L={l} {objective:?} taps={taps}"
                     );
                 }

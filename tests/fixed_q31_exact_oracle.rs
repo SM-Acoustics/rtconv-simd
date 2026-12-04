@@ -12,7 +12,7 @@
 //! and its saturation counter must equal the oracle's.
 #![cfg(rtconv_q31)]
 
-use rtconv_simd::{FixedQ31DirectConfig, FixedQ31DirectConvolver};
+use rtconv_simd::{Q31DirectConfig, Q31DirectConvolver};
 
 struct Rng(u64);
 impl Rng {
@@ -104,13 +104,13 @@ fn inputs(rng: &mut Rng, len: usize) -> Vec<i32> {
 
 fn run(prepare: &str, h: &[i32], x: &[i32]) -> (Vec<i32>, u64) {
     let mut ws = vec![0i32; 3 * h.len() + 8];
-    let cfg = FixedQ31DirectConfig {
+    let cfg = Q31DirectConfig {
         max_ir_len: h.len(),
     };
     let mut c = match prepare {
-        "default" => FixedQ31DirectConvolver::prepare(h, cfg, &mut ws),
-        "folded" => FixedQ31DirectConvolver::prepare_folded(h, cfg, &mut ws),
-        _ => FixedQ31DirectConvolver::prepare_unfolded(h, cfg, &mut ws),
+        "default" => Q31DirectConvolver::prepare(h, cfg, &mut ws),
+        "folded" => Q31DirectConvolver::prepare_folded(h, cfg, &mut ws),
+        _ => Q31DirectConvolver::prepare_unfolded(h, cfg, &mut ws),
     }
     .unwrap();
     let mut y = vec![0i32; x.len()];

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! 32-bit-mantissa Q1.31 block-floating-point (BFP-32) real FFT/IFFT for `N = 64 ..= 2048`
-//! (`fixed-fft-q31`).
+//! (`q31-fft`).
 //!
 //! Zero heap allocation, `#![no_std]`, `#![forbid(unsafe_code)]`, FPU-free integer arithmetic.
 //! Shared internally with the Q1.31 and opt-in Q1.15 convolution engines with a single
@@ -43,7 +43,7 @@
 
 #[cfg(rtconv_fft_q31)]
 use crate::dsp::fft::FftSize;
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 use crate::dsp::fixed::block_float::{load_i32_from_i16, store_i32_to_i16};
 #[cfg(rtconv_fft_q31)]
 use crate::dsp::fixed::fft_q31_tables::FFT_Q31_ROM_BYTES;
@@ -137,7 +137,7 @@ impl Words32 for [i32] {
     }
 }
 
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 impl Words32 for [i16] {
     #[inline(always)]
     fn ld(&self, i: usize) -> i32 {
@@ -151,13 +151,13 @@ impl Words32 for [i16] {
 
 /// `i64` accumulators stored in the same buffer (`[i16]`: four big-endian words, `[i32]`: two
 /// big-endian words per value).
-#[cfg(any(rtconv_q31, feature = "fixed-fft"))]
+#[cfg(any(rtconv_q31, feature = "q15-fft"))]
 pub(crate) trait Words64: Words32 {
     /// Loads `i64` slot `i`.
     fn ld64(&self, i: usize) -> i64;
 }
 
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 impl Words64 for [i16] {
     #[inline(always)]
     fn ld64(&self, i: usize) -> i64 {
@@ -201,13 +201,13 @@ pub(crate) const fn q31_irfft_words(n: usize) -> usize {
 /// Compact per-transform state carried across calls to [`rfft_q31_bfp_step_with_scratch`] or
 /// [`irfft_q31_bfp_step_with_scratch`] (`#![no_std]`, zero heap, 12 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FixedQ31StagedFftState {
+pub struct Q31StagedFftState {
     exp: i32,
     or_abs: u32,
     zero: bool,
 }
 
-impl FixedQ31StagedFftState {
+impl Q31StagedFftState {
     /// Creates a clean initial staged Q1.31 BFP transform state.
     #[inline]
     pub const fn new() -> Self {
@@ -220,14 +220,14 @@ impl FixedQ31StagedFftState {
 }
 
 /// Internal alias retained for existing engine call sites.
-pub(crate) type Q31FftState = FixedQ31StagedFftState;
+pub(crate) type Q31FftState = Q31StagedFftState;
 
 #[inline(always)]
 const fn bitlen(v: u32) -> u32 {
     32 - v.leading_zeros()
 }
 
-#[cfg(any(rtconv_q31, feature = "fixed-fft"))]
+#[cfg(any(rtconv_q31, feature = "q15-fft"))]
 #[inline(always)]
 const fn bitlen64(v: u64) -> u32 {
     64 - v.leading_zeros()
@@ -620,7 +620,7 @@ pub(crate) fn q31_irfft_sample<B: Words32 + ?Sized>(buf: &B, n: usize, i: usize)
 /// storage with one round-to-nearest-even shift and saturation at `±32767`. Returns the stored
 /// exponent `s_exp` with `X(k) ≈ out·2^(s_exp − 15)` (the convention of the Q1.15 engines), or
 /// `ZERO_SPECTRUM_EXP` for an all-zero spectrum.
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 #[inline(never)]
 pub(crate) fn q31_spectrum_to_q15<B: Words32 + ?Sized>(
     buf: &B,
@@ -663,7 +663,7 @@ pub(crate) fn q31_spectrum_to_q15<B: Words32 + ?Sized>(
 /// comes from, so no unread accumulator is overwritten. `acc` values are `acc·2^acc_exp`;
 /// returns the spectrum exponent, or `None` if all accumulators are zero (the region then reads
 /// as a zero spectrum).
-#[cfg(any(rtconv_q31, feature = "fixed-fft"))]
+#[cfg(any(rtconv_q31, feature = "q15-fft"))]
 pub(crate) fn acc_i64_to_q31_spectrum_in_place<B: Words64 + ?Sized>(
     ws: &mut B,
     bins: usize,
@@ -749,7 +749,7 @@ pub(crate) fn scale_rne_sat(v: i32, sh: i32, min: i64, max: i64) -> (i64, bool) 
 }
 
 // ------------------------------------------------------------------------------------------
-// Public Q1.31 BFP-32 real FFT API (`fixed-fft-q31` / `rtconv_fft_q31`)
+// Public Q1.31 BFP-32 real FFT API (`q31-fft` / `rtconv_fft_q31`)
 // ------------------------------------------------------------------------------------------
 
 /// Saturates a signed `i64` symmetrically to `[-i32::MAX, +i32::MAX]` (`±(2^31 - 1)`),
@@ -951,7 +951,7 @@ pub fn rfft_q31_bfp_step_with_scratch(
     spec_re: &mut [i32],
     spec_im: &mut [i32],
     scratch: &mut [i32],
-    state: &mut FixedQ31StagedFftState,
+    state: &mut Q31StagedFftState,
 ) -> Result<Option<i32>, ConvError> {
     let n = size.len();
     if !fft_q31_supports_size(size) {
@@ -1062,7 +1062,7 @@ pub fn rfft_q31_bfp_with_scratch(
         });
     }
 
-    let mut state = FixedQ31StagedFftState::new();
+    let mut state = Q31StagedFftState::new();
     let mut exp = 0i32;
     let steps = fft_q31_staged_steps(size);
     for step in 0..steps {
@@ -1104,7 +1104,7 @@ pub fn irfft_q31_bfp_step_with_scratch(
     exponent: i32,
     time_out: &mut [i32],
     scratch: &mut [i32],
-    state: &mut FixedQ31StagedFftState,
+    state: &mut Q31StagedFftState,
 ) -> Result<Option<u64>, ConvError> {
     let n = size.len();
     if !fft_q31_supports_size(size) {
@@ -1223,7 +1223,7 @@ pub fn irfft_q31_bfp_with_scratch(
         });
     }
 
-    let mut state = FixedQ31StagedFftState::new();
+    let mut state = Q31StagedFftState::new();
     let mut sats = 0u64;
     let steps = fft_q31_staged_steps(size);
     for step in 0..steps {
@@ -1312,18 +1312,18 @@ mod tests {
 
                 let mut buf32 = vec![0i32; q31_irfft_words(n)];
                 let e32 = forward(&x, e_in, &mut buf32[..]);
-                #[cfg(feature = "fixed-fft")]
+                #[cfg(feature = "q15-fft")]
                 let mut buf16 = vec![0i16; 2 * q31_irfft_words(n)];
-                #[cfg(feature = "fixed-fft")]
+                #[cfg(feature = "q15-fft")]
                 let e16 = forward(&x, e_in, &mut buf16[..]);
-                #[cfg(feature = "fixed-fft")]
+                #[cfg(feature = "q15-fft")]
                 assert_eq!(e32, e16);
                 let (mut s, mut err) = (0.0, 0.0);
                 for (k, &(r, i)) in reference.iter().enumerate() {
                     let scale = (2.0f64).powi(e32);
                     let gr = buf32[k] as f64 * scale;
                     let gi = buf32[n / 2 + 1 + k] as f64 * scale;
-                    #[cfg(feature = "fixed-fft")]
+                    #[cfg(feature = "q15-fft")]
                     {
                         assert_eq!(buf32[k], buf16[..].ld(k));
                         assert_eq!(buf32[n / 2 + 1 + k], buf16[..].ld(n / 2 + 1 + k));
@@ -1333,14 +1333,14 @@ mod tests {
                 }
                 let fwd = snr_db(s, err);
                 let et = inverse(n, e32, &mut buf32[..]);
-                #[cfg(feature = "fixed-fft")]
+                #[cfg(feature = "q15-fft")]
                 let et16 = inverse(n, e16, &mut buf16[..]);
-                #[cfg(feature = "fixed-fft")]
+                #[cfg(feature = "q15-fft")]
                 assert_eq!(et, et16);
                 let (mut s, mut err) = (0.0, 0.0);
                 for (t, &v) in xf.iter().enumerate() {
                     let got = q31_irfft_sample(&buf32[..], n, t) as f64 * (2.0f64).powi(et);
-                    #[cfg(feature = "fixed-fft")]
+                    #[cfg(feature = "q15-fft")]
                     assert_eq!(
                         q31_irfft_sample(&buf32[..], n, t),
                         q31_irfft_sample(&buf16[..], n, t)
@@ -1453,7 +1453,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "fixed-fft")]
+    #[cfg(feature = "q15-fft")]
     #[test]
     fn q15_storage_and_accumulator_helpers() {
         let n = 128;

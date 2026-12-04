@@ -11,7 +11,7 @@
 //! `cargo bench --bench denormal_bench`
 
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, SimdFft,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -31,7 +31,7 @@ fn time_us<F: FnMut()>(mut f: F) -> f64 {
 fn run(label: &str, ir: &[f32], level: f32) {
     let backend = SimdBackend::detect_or_baseline();
     let taps = ir.len();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,

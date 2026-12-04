@@ -10,9 +10,7 @@ use common::*;
 use rtconv_kernels_native::{
     AnyFft, Backend, BackendChoice, BackendKind, NATIVE_KERNELS_COMPILED, select,
 };
-use rtconv_simd::{
-    ConvError, FftBackend, FftSize, MicroFftBackend, SimdBackend, SimdFixedFftBackend,
-};
+use rtconv_simd::{ConvError, FftBackend, FftSize, MicroFft, SimdBackend, SimdFft};
 
 const SENTINEL: f32 = 7.0;
 const MIN_SNR_DB: f64 = 120.0;
@@ -88,7 +86,7 @@ fn staged_inverse(fft: &dyn FftBackend, size: FftSize, re: &[f32], im: &[f32]) -
 /// A default method left unforwarded would silently turn the staged transform off.
 #[test]
 fn any_fft_forwards_the_staged_transform_of_the_rust_simd_backend() {
-    let direct = SimdFixedFftBackend::new(SimdBackend::detect_or_baseline());
+    let direct = SimdFft::new(SimdBackend::detect_or_baseline());
     let any = AnyFft::RustSimd(direct);
     assert!(any.supports_staged_fft());
     for size in FftSize::ALL {
@@ -179,7 +177,7 @@ fn every_backend_keeps_the_spectrum_layout_and_normalizes_the_inverse() {
 fn bad_lengths_get_the_same_errors_as_the_reference_backend() {
     let size = FftSize::N256;
     let (n, bins) = (size.len(), size.spectrum_bins());
-    let reference = MicroFftBackend::new();
+    let reference = MicroFft::new();
     let x = vec![0.0f32; n + 1];
 
     // (time length, re length, im length) with one of them wrong.

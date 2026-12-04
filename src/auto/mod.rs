@@ -12,9 +12,9 @@
 //!    32-bit-mantissa block-floating-point FFTs) on FPU-less targets (RISC-V without `F` such
 //!    as ESP32-C6 `riscv32imac`, soft-float ARM such as Cortex-M0/M3, AVR, MSP430); see
 //!    [`HAS_HARDWARE_FPU`]. Passing an explicit `&mut [f32]` or `&mut [i32]` workspace overrides
-//!    the choice where that domain is compiled. Legacy Q1.15 engines (`FixedQ15*`) remain
-//!    available for explicit manual use behind the opt-in `fixed-q15` / `fixed-fft` /
-//!    `fixed-nonuniform` features and are never compiled or selected by `auto`.
+//!    the choice where that domain is compiled. Legacy Q1.15 engines (`Q15*`) remain
+//!    available for explicit manual use behind the opt-in `q15` / `q15-fft` /
+//!    `q15-nonuniform` features and are never compiled or selected by `auto`.
 //! 2. **Engine and partition size** from the IR length and the environment, with an engine-level
 //!    cost model per target ([`SelectionProfile`], built on the kernel tables of
 //!    [`CostModel`](crate::plan::CostModel), Wefers 2015 / García 2002). Each candidate gets a predicted **mean** cost
@@ -31,33 +31,33 @@
 //!      [`ClearancePolicy::Strategy2`], running zero-alloc in the caller workspace). On the
 //!      measured host the hybrid wins up to tens of thousands of taps in the worst callback; the
 //!      non-uniform engine wins the mean earlier but concentrates its transforms.
-//!    - `Q1.31`: chooses among `FixedQ31DirectConvolver` (with FIR Type I folding where faster;
-//!      or opt-in `FixedQ31ApproxDirectConvolver` under `approx-q31-direct` for Type I filters up
-//!      to [`Q31_DIRECT_MAX_TAPS`] taps), zero-latency `FixedQ31HybridConvolver` (burst tail),
-//!      and cost-optimized `FixedQ31NonUniformConvolver` (`B <= 1024 / N2048`) planned with an
+//!    - `Q1.31`: chooses among `Q31DirectConvolver` (with FIR Type I folding where faster;
+//!      or opt-in `Q31ApproxDirectConvolver` under `q31-approx-direct` for Type I filters up
+//!      to [`Q31_DIRECT_MAX_TAPS`] taps), zero-latency `Q31HybridConvolver` (burst tail),
+//!      and cost-optimized `Q31NonUniformConvolver` (`B <= 1024 / N2048`) planned with an
 //!      exact integer Viterbi DP inside the caller workspace.
 //! 3. **Gain headroom** for Q1.31: filters whose peak tap exceeds `1.0` are scaled by `2^-s`
 //!    on load and the output is scaled back by `2^s` with symmetric saturation (telemetry in
 //!    [`AutoConvolver::saturation_count`]).
 //!
-//! ## Q1.31 domain (native without an FPU; feature `fixed-q31` or `native-q31` elsewhere)
-//! An `i32` workspace (`NativeElem = i32` on FPU-less targets and under `native-q31`) selects
+//! ## Q1.31 domain (native without an FPU; feature `q31` or `auto-q31` elsewhere)
+//! An `i32` workspace (`NativeElem = i32` on FPU-less targets and under `auto-q31`) selects
 //! the Q1.31 engines for 24/32-bit audio, chosen by the cost model of the target (measured on the
-//! ESP32-C6, `hardware/esp32c6-embassy/measurements/`): `FixedQ31DirectConvolver` for short
+//! ESP32-C6, `hardware/esp32c6-embassy/measurements/`): `Q31DirectConvolver` for short
 //! filters (about 230 taps; FIR Type I folding for symmetric linear-phase filters, except on
-//! `riscv32` where it is slower), `FixedQ31HybridConvolver` for medium ones (its block equals
+//! `riscv32` where it is slower), `Q31HybridConvolver` for medium ones (its block equals
 //! the callback length: a longer block would run its whole tail step in one callback), and
-//! `FixedQ31NonUniformConvolver` planned by the integer planner beyond (about 4,400 taps at
+//! `Q31NonUniformConvolver` planned by the integer planner beyond (about 4,400 taps at
 //! 64-sample callbacks, earlier for 32). The opt-in
-//! feature `approx-q31-direct` makes the direct path run the approximate, **not bit-exact**
-//! `FixedQ31ApproxDirectConvolver` for the filters it accepts (odd length, exactly
+//! feature `q31-approx-direct` makes the direct path run the approximate, **not bit-exact**
+//! `Q31ApproxDirectConvolver` for the filters it accepts (odd length, exactly
 //! even-symmetric, sum of magnitudes below about 4.0); [`AutoConvolver::info`] then reports
-//! [`AutoEngine::FixedQ31ApproxDirect`]. Every other filter, and every build without the
+//! [`AutoEngine::Q31ApproxDirect`]. Every other filter, and every build without the
 //! feature, keeps the exact engines. Same zero latency, gain headroom and single-workspace model;
 //! [`AutoConvolver::process_i32`] is the native I/O, while [`AutoConvolver::process_i16`] and
 //! [`AutoConvolver::process_f32`] convert at the boundary with integer arithmetic.
 //!
-//! ## FPU-less builds (`cfg(rtconv_no_fpu)`, or the `native-q31` feature)
+//! ## FPU-less builds (`cfg(rtconv_no_fpu)`, or the `auto-q31` feature)
 //! The `f32` engines are **not part of** [`AutoConvolver`] there: the engine enum only holds
 //! the Q1.31 family, `f32` workspaces are not accepted ([`AutoElem`] is implemented for `i32`
 //! only), and [`AutoConvolver::prepare_f32`] quantizes the taps to Q1.31 from their IEEE bit
@@ -92,7 +92,7 @@
 #[cfg(not(rtconv_no_fpu))]
 use crate::dsp::backend::SimdBackend;
 #[cfg(not(rtconv_no_fpu))]
-use crate::dsp::simd_fft::SimdFixedFftBackend;
+use crate::dsp::simd_fft::SimdFft;
 #[cfg(not(rtconv_no_fpu))]
 use crate::engine::direct::f32::{DirectConfig, DirectConvolver};
 #[cfg(not(rtconv_no_fpu))]
@@ -107,7 +107,7 @@ use crate::formats::numconv::{f32_to_q31_rne, q31_to_f32_rne};
 #[cfg(not(rtconv_no_fpu))]
 use crate::plan::optimizer::optimize_in_f32_scratch;
 #[cfg(rtconv_q31)]
-use crate::plan::optimizer::{ESP32_C6_Q15_INTEGER_MODEL, optimize_in_i32_scratch};
+use crate::plan::optimizer::{ESP32_C6_FIXED_INTEGER_MODEL, optimize_in_i32_scratch};
 use crate::plan::optimizer::{optimizer_scratch_len_f32, optimizer_scratch_len_i32};
 use crate::plan::{ClearancePolicy, OPTIMIZER_BLOCK_SIZES};
 
@@ -131,17 +131,17 @@ pub use crossover::crossover_from_artifact;
 /// a soft-float ABI and no VFP (Cortex-M0/M3, `thumbv7em-none-eabi`), Xtensa ESP32-S2, AVR,
 /// and MSP430; hardware FPU otherwise (x86/x86-64, AArch64, WASM, `eabihf` ARM such as
 /// Cortex-M4F/M7, RISC-V `imafc`/`gc` such as ESP32-P4). Stable Rust does not expose the RISC-V
-/// `F` extension as `cfg(target_feature)`, which is why a build script is used. The `native-q31`
+/// `F` extension as `cfg(target_feature)`, which is why a build script is used. The `auto-q31`
 /// feature forces the Q1.31 domain on any target.
 pub const HAS_HARDWARE_FPU: bool = !cfg!(rtconv_no_fpu);
 
 /// Workspace element of the native numeric domain: `f32` with a hardware FPU, `i32` (Q1.31)
-/// without one or under `native-q31`. See [`HAS_HARDWARE_FPU`].
+/// without one or under `auto-q31`. See [`HAS_HARDWARE_FPU`].
 #[cfg(not(rtconv_no_fpu))]
 pub type NativeElem = f32;
 
 /// Workspace element of the native numeric domain: `i32` (Q1.31) on FPU-less targets and with
-/// the `native-q31` feature on any target. See [`HAS_HARDWARE_FPU`].
+/// the `auto-q31` feature on any target. See [`HAS_HARDWARE_FPU`].
 #[cfg(rtconv_no_fpu)]
 pub type NativeElem = i32;
 
@@ -151,15 +151,15 @@ pub enum NumericDomain {
     /// IEEE `f32` engines (direct / hybrid / non-uniform, `fearless_simd` where available).
     Float32,
     /// Q1.31 fixed-point engines for 24/32-bit audio: native on FPU-less targets and with
-    /// `native-q31`, available elsewhere with `fixed-q31`.
-    FixedQ31,
+    /// `auto-q31`, available elsewhere with `q31`.
+    Q31,
 }
 
 /// Native numeric domain for the compilation target.
 pub const NATIVE_DOMAIN: NumericDomain = if HAS_HARDWARE_FPU {
     NumericDomain::Float32
 } else {
-    NumericDomain::FixedQ31
+    NumericDomain::Q31
 };
 
 // ------------------------------------------------------------------------------------------
@@ -180,22 +180,22 @@ pub enum AutoEngine {
     /// `f32` zero-latency cost-optimized non-uniform convolver
     /// ([`NonUniformConvolver`](crate::engine::nonuniform::NonUniformConvolver)).
     NonUniform,
-    /// Q1.31 direct FIR (`FixedQ31DirectConvolver`, FIR Type I folding when symmetric, except on
+    /// Q1.31 direct FIR (`Q31DirectConvolver`, FIR Type I folding when symmetric, except on
     /// `riscv32`).
-    FixedQ31Direct,
-    /// Q1.31 **approximate** direct FIR (`FixedQ31ApproxDirectConvolver`, not bit-exact): only
-    /// ever chosen with the `approx-q31-direct` feature, for filters of up to
+    Q31Direct,
+    /// Q1.31 **approximate** direct FIR (`Q31ApproxDirectConvolver`, not bit-exact): only
+    /// ever chosen with the `q31-approx-direct` feature, for filters of up to
     /// [`Q31_DIRECT_MAX_TAPS`] taps that it accepts (odd length, exactly even-symmetric, sum of
     /// magnitudes below about 4.0). Every other filter keeps the exact engines.
-    FixedQ31ApproxDirect,
-    /// Q1.31 zero-latency hybrid (`FixedQ31HybridConvolver`): exact direct head plus FFT tail,
+    Q31ApproxDirect,
+    /// Q1.31 zero-latency hybrid (`Q31HybridConvolver`): exact direct head plus FFT tail,
     /// head = partition = `B` (burst tail, no spreading).
-    FixedQ31Hybrid {
+    Q31Hybrid {
         /// Head length and tail partition size `B`.
         block_size: usize,
     },
-    /// Q1.31 zero-latency cost-optimized non-uniform convolver (`FixedQ31NonUniformConvolver`).
-    FixedQ31NonUniform,
+    /// Q1.31 zero-latency cost-optimized non-uniform convolver (`Q31NonUniformConvolver`).
+    Q31NonUniform,
 }
 
 const AUTO_F32_MAX_FDL_STAGES: usize = 4;
@@ -285,7 +285,7 @@ pub const fn select_f32_with(taps: usize, hints: &AutoHints) -> AutoEngine {
 ///   using `sum(P_s * B_s) <= (taps - L_0) + (b_cap - 1)`, `2*L_0 + 4*(taps - L_0) <= 4*taps`,
 ///   and `sum(ceil(len_s / B_s)) <= taps / 32 + s_eff`.
 /// - Power-of-two output delay rings: `delay = sum(2 * B_s) <= 2 * sum_B`.
-/// - Shared scratch: `2 * max_fft_size = 4 * B_S <= 4 * b_cap` (`SimdFixedFftBackend`).
+/// - Shared scratch: `2 * max_fft_size = 4 * B_S <= 4 * b_cap` (`SimdFft`).
 /// - Also bounds `optimizer_scratch_len_f32(taps, b_cap, AUTO_F32_MAX_FDL_STAGES)` so the DP runs
 ///   in-place inside the engine workspace before convolver preparation.
 const fn nupc_upper_bound_f32(taps: usize, callback: usize) -> usize {
@@ -362,7 +362,7 @@ const fn nupc_upper_bound_q31(taps: usize, callback: usize) -> usize {
 }
 
 /// Workspace (`f32` elements) of `Hybrid(b)` for `taps` taps with
-/// [`SimdFixedFftBackend`](crate::dsp::simd_fft::SimdFixedFftBackend): exact.
+/// [`SimdFft`](crate::dsp::simd_fft::SimdFft): exact.
 const fn hybrid_len_f32(taps: usize, b: usize) -> usize {
     let head = if taps < b { taps } else { b };
     let mut total = 2 * head + 2 * b; // direct head + tail staging
@@ -375,7 +375,7 @@ const fn hybrid_len_f32(taps: usize, b: usize) -> usize {
 }
 
 /// Engine workspace (`f32` elements) required by [`select_f32`]`(taps)` with
-/// [`SimdFixedFftBackend`](crate::dsp::simd_fft::SimdFixedFftBackend).
+/// [`SimdFft`](crate::dsp::simd_fft::SimdFft).
 ///
 /// Exact for `Direct` and `Hybrid`; an upper bound by construction for cost-optimized `NonUniform`
 /// (covering both in-place Viterbi DP scratch and the resulting convolver workspace), verified
@@ -432,7 +432,7 @@ pub const fn workspace_len_f32_with(max_taps: usize, hints: &AutoHints) -> usize
 }
 
 /// Longest filter that the opt-in approximate Q1.31 direct engine accepts, and, with the
-/// `approx-q31-direct` feature, the length up to which [`select_q31`] keeps the direct family
+/// `q31-approx-direct` feature, the length up to which [`select_q31`] keeps the direct family
 /// (the approximate engine is about 2.7 times faster than the exact one on the ESP32-C6, which
 /// moves its crossover with the hybrid beyond this length). Without that feature the selection
 /// is by the cost model and this constant plays no part.
@@ -443,8 +443,8 @@ pub const Q31_DIRECT_MAX_TAPS: usize = 256;
 /// ([`SelectionProfile::for_target_q31`]): the direct engine for short filters, the Q1.31 hybrid
 /// for medium ones, the non-uniform engine beyond.
 ///
-/// With the `approx-q31-direct` feature, `AutoConvolver` may still replace
-/// [`AutoEngine::FixedQ31Direct`] by [`AutoEngine::FixedQ31ApproxDirect`] when the filter taps
+/// With the `q31-approx-direct` feature, `AutoConvolver` may still replace
+/// [`AutoEngine::Q31Direct`] by [`AutoEngine::Q31ApproxDirect`] when the filter taps
 /// qualify; that depends on the tap values, so read it from [`AutoConvolver::info`].
 pub const fn select_q31(taps: usize) -> AutoEngine {
     select_q31_with(taps, &AutoHints::DEFAULT)
@@ -453,30 +453,30 @@ pub const fn select_q31(taps: usize) -> AutoEngine {
 /// [`select_q31`] for a given callback length and objective ([`AutoHints`]).
 pub const fn select_q31_with(taps: usize, hints: &AutoHints) -> AutoEngine {
     let taps = clamp_taps(taps);
-    #[cfg(feature = "approx-q31-direct")]
+    #[cfg(feature = "q31-approx-direct")]
     if taps <= Q31_DIRECT_MAX_TAPS {
-        return AutoEngine::FixedQ31Direct;
+        return AutoEngine::Q31Direct;
     }
     SelectionProfile::for_target_q31().select_q31(taps, hints)
 }
 
 /// Workspace (`i32` words) of the Q1.31 direct path for `taps` taps: `3 * taps` for the exact
-/// engine, and with `approx-q31-direct` at least what the approximate engine needs.
+/// engine, and with `q31-approx-direct` at least what the approximate engine needs.
 const fn direct_len_q31(taps: usize) -> usize {
-    #[cfg(feature = "approx-q31-direct")]
+    #[cfg(feature = "q31-approx-direct")]
     {
         max(
             3 * taps,
-            crate::engine::direct::q31_approx::FixedQ31ApproxDirectConvolver::workspace_len(taps),
+            crate::engine::direct::q31_approx::Q31ApproxDirectConvolver::workspace_len(taps),
         )
     }
-    #[cfg(not(feature = "approx-q31-direct"))]
+    #[cfg(not(feature = "q31-approx-direct"))]
     {
         3 * taps
     }
 }
 
-/// Workspace (`i32` words) of `FixedQ31HybridConvolver` with `head_len = tail_block_size = b`
+/// Workspace (`i32` words) of `Q31HybridConvolver` with `head_len = tail_block_size = b`
 /// for `taps` taps: exact (head `3 * min(taps, b)`, staging `3 * b`, and for the tail
 /// `4 * P * (b + 1) + 2 * P + 8 * b + 6` with `P = ceil((taps - b) / b)`).
 const fn hybrid_len_q31(taps: usize, b: usize) -> usize {
@@ -490,7 +490,7 @@ const fn hybrid_len_q31(taps: usize, b: usize) -> usize {
 }
 
 /// Engine workspace (`i32` words) required by [`select_q31`]`(taps)`: exact (`3 * taps`) for the
-/// direct engine (more with `approx-q31-direct`, whose engine needs its own history), exact for
+/// direct engine (more with `q31-approx-direct`, whose engine needs its own history), exact for
 /// the hybrid, upper bound (engine + in-place planner scratch) for the non-uniform engine.
 pub const fn engine_len_q31(taps: usize) -> usize {
     engine_len_q31_with(taps, &AutoHints::DEFAULT)
@@ -502,8 +502,8 @@ pub const fn engine_len_q31_with(taps: usize, hints: &AutoHints) -> usize {
         return usize::MAX;
     }
     match select_q31_with(taps, hints) {
-        AutoEngine::FixedQ31Hybrid { block_size: b } => hybrid_len_q31(taps, b),
-        AutoEngine::FixedQ31NonUniform => nupc_upper_bound_q31(taps, hints.callback()),
+        AutoEngine::Q31Hybrid { block_size: b } => hybrid_len_q31(taps, b),
+        AutoEngine::Q31NonUniform => nupc_upper_bound_q31(taps, hints.callback()),
         _ => direct_len_q31(taps),
     }
 }
@@ -603,7 +603,7 @@ mod sealed {
 /// Workspace element type selecting the numeric domain (`f32` or `i32` = Q1.31). Sealed.
 ///
 /// Implemented for `f32` on targets with a hardware FPU, and for `i32` wherever the Q1.31
-/// engines are compiled (FPU-less targets, `fixed-q31`, or `native-q31`).
+/// engines are compiled (FPU-less targets, `q31`, or `auto-q31`).
 pub trait AutoElem: sealed::Sealed + Copy + 'static {
     /// Domain selected by this element type.
     const DOMAIN: NumericDomain;
@@ -677,7 +677,7 @@ impl AutoElem for f32 {
 
 #[cfg(rtconv_q31)]
 impl AutoElem for i32 {
-    const DOMAIN: NumericDomain = NumericDomain::FixedQ31;
+    const DOMAIN: NumericDomain = NumericDomain::Q31;
 
     fn prepare<'a>(
         artifact: &FirArtifact<'_>,
@@ -748,17 +748,17 @@ enum Engine<'a> {
     #[cfg(not(rtconv_no_fpu))]
     Direct(DirectConvolver<'a>),
     #[cfg(not(rtconv_no_fpu))]
-    Hybrid(HybridConvolver<'a, SimdFixedFftBackend>),
+    Hybrid(HybridConvolver<'a, SimdFft>),
     #[cfg(not(rtconv_no_fpu))]
-    NonUniform(NonUniformConvolver<'a, SimdFixedFftBackend>),
+    NonUniform(NonUniformConvolver<'a, SimdFft>),
     #[cfg(rtconv_q31)]
-    Q31Direct(crate::engine::direct::q31::FixedQ31DirectConvolver<'a>),
-    #[cfg(feature = "approx-q31-direct")]
-    Q31ApproxDirect(crate::engine::direct::q31_approx::FixedQ31ApproxDirectConvolver<'a>),
+    Q31Direct(crate::engine::direct::q31::Q31DirectConvolver<'a>),
+    #[cfg(feature = "q31-approx-direct")]
+    Q31ApproxDirect(crate::engine::direct::q31_approx::Q31ApproxDirectConvolver<'a>),
     #[cfg(rtconv_q31)]
-    Q31Hybrid(crate::engine::hybrid::q31::FixedQ31HybridConvolver<'a>),
+    Q31Hybrid(crate::engine::hybrid::q31::Q31HybridConvolver<'a>),
     #[cfg(rtconv_q31)]
-    Q31NonUniform(crate::engine::nonuniform::q31::FixedQ31NonUniformConvolver<'a>),
+    Q31NonUniform(crate::engine::nonuniform::q31::Q31NonUniformConvolver<'a>),
 }
 
 /// Zero-latency, zero-allocation convolver that configures itself from the FIR it is given.
@@ -859,7 +859,7 @@ impl<'a> AutoConvolver<'a> {
     /// Prepares the native domain ([`NativeElem`]) from `f32` taps.
     ///
     /// - Hardware FPU: the `f32` engines (`workspace.len() >= engine_len_f32(ir.len())`).
-    /// - FPU-less build or `native-q31` (`i32`): the **Q1.31** engines
+    /// - FPU-less build or `auto-q31` (`i32`): the **Q1.31** engines
     ///   (`>= engine_len_q31(ir.len())` words).
     ///
     /// In the Q1.31 domain no floating-point operation is executed: each tap is decomposed from
@@ -902,7 +902,7 @@ impl<'a> AutoConvolver<'a> {
         let engine_kind = select_f32_with(taps, hints);
         let engine = match engine_kind {
             AutoEngine::Hybrid { block_size } => {
-                let fft = SimdFixedFftBackend::new(backend);
+                let fft = SimdFft::new(backend);
                 let cfg = HybridConfig {
                     head_len: block_size,
                     tail_block_size: block_size,
@@ -913,7 +913,7 @@ impl<'a> AutoConvolver<'a> {
                 )?)
             }
             AutoEngine::NonUniform => {
-                let fft = SimdFixedFftBackend::new(backend);
+                let fft = SimdFft::new(backend);
                 let model = select::planner_model_f32();
                 let (plan, _) = optimize_in_f32_scratch(
                     taps,
@@ -952,9 +952,9 @@ impl<'a> AutoConvolver<'a> {
     /// Prepares the **Q1.31** domain from `taps` Q1.31 taps (`tap(i) / 2^31`, already scaled
     /// by `2^-gain_shift`; the output is multiplied back by `2^gain_shift` with saturation).
     /// Direct FIR (with FIR Type I folding when symmetric, except on `riscv32`; the approximate
-    /// engine instead, for the filters it accepts, with the `approx-q31-direct` feature) up to
+    /// engine instead, for the filters it accepts, with the `q31-approx-direct` feature) up to
     /// [`Q31_DIRECT_MAX_TAPS`],
-    /// otherwise the hybrid or integer-planned `FixedQ31NonUniformConvolver`
+    /// otherwise the hybrid or integer-planned `Q31NonUniformConvolver`
     /// (`workspace.len() >= engine_len_q31(taps)`).
     #[cfg(rtconv_q31)]
     pub fn prepare_q31_domain<F: Fn(usize) -> i32>(
@@ -975,9 +975,9 @@ impl<'a> AutoConvolver<'a> {
         workspace: &'a mut [i32],
         hints: &AutoHints,
     ) -> Result<Self, ConvError> {
-        use crate::engine::direct::q31::{FixedQ31DirectConfig, FixedQ31DirectConvolver};
-        use crate::engine::hybrid::q31::{FixedQ31HybridConfig, FixedQ31HybridConvolver};
-        use crate::engine::nonuniform::q31::FixedQ31NonUniformConvolver;
+        use crate::engine::direct::q31::{Q31DirectConfig, Q31DirectConvolver};
+        use crate::engine::hybrid::q31::{Q31HybridConfig, Q31HybridConvolver};
+        use crate::engine::nonuniform::q31::Q31NonUniformConvolver;
         check_hints(hints)?;
         if taps == 0 {
             return Err(ConvError::EmptyIr);
@@ -985,40 +985,36 @@ impl<'a> AutoConvolver<'a> {
         let engine_kind = select_q31_with(taps, hints);
         // Opt-in: the approximate engine replaces the exact direct one only for filters it
         // accepts; everything else (and every build without the feature) stays exact.
-        #[cfg(feature = "approx-q31-direct")]
-        let engine_kind = if engine_kind == AutoEngine::FixedQ31Direct
-            && crate::engine::direct::q31_approx::FixedQ31ApproxDirectConvolver::check_filter(
-                taps, &tap,
-            )
-            .is_ok()
+        #[cfg(feature = "q31-approx-direct")]
+        let engine_kind = if engine_kind == AutoEngine::Q31Direct
+            && crate::engine::direct::q31_approx::Q31ApproxDirectConvolver::check_filter(taps, &tap)
+                .is_ok()
         {
-            AutoEngine::FixedQ31ApproxDirect
+            AutoEngine::Q31ApproxDirect
         } else {
             engine_kind
         };
         let engine = match engine_kind {
-            #[cfg(feature = "approx-q31-direct")]
-            AutoEngine::FixedQ31ApproxDirect => Engine::Q31ApproxDirect(
-                crate::engine::direct::q31_approx::FixedQ31ApproxDirectConvolver::prepare_with(
+            #[cfg(feature = "q31-approx-direct")]
+            AutoEngine::Q31ApproxDirect => Engine::Q31ApproxDirect(
+                crate::engine::direct::q31_approx::Q31ApproxDirectConvolver::prepare_with(
                     taps,
                     tap,
-                    crate::engine::direct::q31_approx::FixedQ31ApproxDirectConfig {
-                        max_ir_len: taps,
-                    },
+                    crate::engine::direct::q31_approx::Q31ApproxDirectConfig { max_ir_len: taps },
                     workspace,
                 )?,
             ),
-            AutoEngine::FixedQ31Direct => Engine::Q31Direct(FixedQ31DirectConvolver::prepare_with(
+            AutoEngine::Q31Direct => Engine::Q31Direct(Q31DirectConvolver::prepare_with(
                 taps,
                 tap,
-                FixedQ31DirectConfig { max_ir_len: taps },
+                Q31DirectConfig { max_ir_len: taps },
                 workspace,
             )?),
-            AutoEngine::FixedQ31Hybrid { block_size } => {
-                Engine::Q31Hybrid(FixedQ31HybridConvolver::prepare_with(
+            AutoEngine::Q31Hybrid { block_size } => {
+                Engine::Q31Hybrid(Q31HybridConvolver::prepare_with(
                     taps,
                     tap,
-                    FixedQ31HybridConfig {
+                    Q31HybridConfig {
                         head_len: block_size,
                         tail_block_size: block_size,
                         max_ir_len: taps,
@@ -1032,11 +1028,11 @@ impl<'a> AutoConvolver<'a> {
                     hints.callback(),
                     auto_max_block(taps, AUTO_Q31_MAX_BLOCK, hints.callback()),
                     AUTO_Q31_MAX_FDL_STAGES,
-                    &ESP32_C6_Q15_INTEGER_MODEL,
+                    &ESP32_C6_FIXED_INTEGER_MODEL,
                     ClearancePolicy::Strategy2,
                     workspace,
                 )?;
-                Engine::Q31NonUniform(FixedQ31NonUniformConvolver::prepare_with(
+                Engine::Q31NonUniform(Q31NonUniformConvolver::prepare_with(
                     taps, tap, plan, None, workspace,
                 )?)
             }
@@ -1054,7 +1050,7 @@ impl<'a> AutoConvolver<'a> {
         Self {
             engine,
             info: AutoInfo {
-                domain: NumericDomain::FixedQ31,
+                domain: NumericDomain::Q31,
                 engine: engine_kind,
                 taps,
                 latency_samples: 0,
@@ -1082,7 +1078,7 @@ impl<'a> AutoConvolver<'a> {
         let engine: u64 = match &self.engine {
             #[cfg(rtconv_q31)]
             Engine::Q31Direct(c) => c.saturation_count(),
-            #[cfg(feature = "approx-q31-direct")]
+            #[cfg(feature = "q31-approx-direct")]
             Engine::Q31ApproxDirect(c) => c.saturation_count(),
             #[cfg(rtconv_q31)]
             Engine::Q31Hybrid(c) => c.saturation_count(),
@@ -1105,7 +1101,7 @@ impl<'a> AutoConvolver<'a> {
             Engine::NonUniform(c) => c.reset(),
             #[cfg(rtconv_q31)]
             Engine::Q31Direct(c) => c.reset(),
-            #[cfg(feature = "approx-q31-direct")]
+            #[cfg(feature = "q31-approx-direct")]
             Engine::Q31ApproxDirect(c) => c.reset(),
             #[cfg(rtconv_q31)]
             Engine::Q31Hybrid(c) => c.reset(),
@@ -1136,7 +1132,7 @@ impl<'a> AutoConvolver<'a> {
     #[cfg(all(not(rtconv_no_fpu), rtconv_q31))]
     #[inline]
     fn is_q31(&self) -> bool {
-        #[cfg(feature = "approx-q31-direct")]
+        #[cfg(feature = "q31-approx-direct")]
         if matches!(self.engine, Engine::Q31ApproxDirect(_)) {
             return true;
         }
@@ -1313,7 +1309,7 @@ impl<'a> AutoConvolver<'a> {
     fn process_q31_engine(&mut self, input: &[i32], output: &mut [i32]) -> Result<(), ConvError> {
         match &mut self.engine {
             Engine::Q31Direct(c) => c.process_block(input, output)?,
-            #[cfg(feature = "approx-q31-direct")]
+            #[cfg(feature = "q31-approx-direct")]
             Engine::Q31ApproxDirect(c) => c.process_block(input, output)?,
             Engine::Q31Hybrid(c) => c.process_block(input, output)?,
             Engine::Q31NonUniform(c) => c.process_block(input, output)?,
