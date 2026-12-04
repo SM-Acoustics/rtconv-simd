@@ -3,10 +3,10 @@ SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 SPDX-License-Identifier: MPL-2.0
 -->
 
-# Opt-in approximate Q1.31 direct FIR (`FixedQ31ApproxDirectConvolver`)
+# Opt-in approximate Q1.31 direct FIR (`Q31ApproxDirectConvolver`)
 
 A separate, **opt-in and not bit-exact** engine for odd-length, even-symmetric (FIR Type I)
-filters such as a linear-phase crossover. `FixedQ31DirectConvolver` stays the exact default and
+filters such as a linear-phase crossover. `Q31DirectConvolver` stays the exact default and
 `AutoConvolver` never selects this engine. Source: `src/engine/direct/q31_approx.rs`; tests:
 `tests/fixed_q31_approx.rs`; device scenario: `hardware/esp32c6-embassy` (`run_approx`).
 
@@ -38,20 +38,20 @@ refusals.
 - The result does not depend on how the stream is split into blocks.
 
 ```rust,ignore
-let cfg = FixedQ31ApproxDirectConfig { max_ir_len: 255 };
-let mut ws = [0i32; FixedQ31ApproxDirectConvolver::workspace_len(255)];
-let mut lp = FixedQ31ApproxDirectConvolver::prepare(&taps_q31, cfg, &mut ws)?;
+let cfg = Q31ApproxDirectConfig { max_ir_len: 255 };
+let mut ws = [0i32; Q31ApproxDirectConvolver::workspace_len(255)];
+let mut lp = Q31ApproxDirectConvolver::prepare(&taps_q31, cfg, &mut ws)?;
 lp.process_block(&input_q31, &mut output_q31)?;
 ```
 
-## Using it from `AutoConvolver`: feature `approx-q31-direct`
+## Using it from `AutoConvolver`: feature `q31-approx-direct`
 
-With the Cargo feature `approx-q31-direct` (implies `auto` and `fixed-q31`), `AutoConvolver` in
+With the Cargo feature `q31-approx-direct` (implies `auto` and `q31`), `AutoConvolver` in
 the Q1.31 domain runs this engine instead of the exact direct engine **when the filter qualifies**:
 at most 256 taps (`Q31_DIRECT_MAX_TAPS`) and accepted by
-`FixedQ31ApproxDirectConvolver::check_filter` (odd length, exactly even-symmetric, `‖h‖₁` below
+`Q31ApproxDirectConvolver::check_filter` (odd length, exactly even-symmetric, `‖h‖₁` below
 about 4.0). The choice depends on the tap values, so read it from `info().engine`
-(`AutoEngine::FixedQ31ApproxDirect`); `select_q31(taps)` keeps answering by length only.
+(`AutoEngine::Q31ApproxDirect`); `select_q31(taps)` keeps answering by length only.
 
 - Filters that do not qualify, filters above 256 taps and every build without the feature keep
   the exact engines unchanged (`tests/auto_approx.rs` checks the exact output bit for bit;
@@ -61,14 +61,14 @@ about 4.0). The choice depends on the tap values, so read it from `info().engine
 - **Feature unification:** Cargo enables a feature for the whole dependency graph, so turning it
   on anywhere changes the numerics of every `AutoConvolver` in that build. Only an application
   should enable it, never a library on behalf of its users.
-- On the device the firmware feature `approx-q31-direct` checks the production dispatch:
+- On the device the firmware feature `q31-approx-direct` checks the production dispatch:
   `AutoConvolver::from_bytes` on a 255-tap Type I WAV artifact must report the approximate engine
   and reproduce the pinned hash (`RTCONV|AUTOAPPROX|`).
 
 ### Device check of the production dispatch and its stack cost (`measurements/2026-11-29-run4-auto-approx/`)
 
 Firmware built with the feature: `AutoConvolver::from_bytes` on the 255-tap Type I WAV artifact
-reports `FixedQ31ApproxDirect`, reproduces the pinned hash of the direct engine in all 3 runs and
+reports `Q31ApproxDirect`, reproduces the pinned hash of the direct engine in all 3 runs and
 takes 62,574 cycles per 64-sample block (the direct engine alone: 62,492).
 
 **Stack with the feature on:** the measured peaks of every `AutoConvolver` path are 16 B higher

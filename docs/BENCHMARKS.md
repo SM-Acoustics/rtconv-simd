@@ -49,13 +49,13 @@ What it says: on both Ryzen and Moto G53 (Cortex-A76), every length up to 8,192 
   - `cargo bench --bench rtconv_bench --all-features`
   - `cargo bench --bench fft_backends_bench --all-features`
   - `cargo bench --bench nonuniform_bench --features nonuniform`
-  - `cargo bench --bench fixed_q15_bench --features fixed-q15`
+  - `cargo bench --bench fixed_q15_bench --features q15`
 
 ## 1. Isolated FFT Transforms (`RFFT + IFFT`, ns/call)
 
 | Backend | `N = 64` (Total / vs Micro) | `N = 128` (Total / vs Micro) | `N = 256` (Total / vs Micro) |
 | :--- | ---: | ---: | ---: |
-| `MicroFftBackend` | 715.6 ns (1.00x) | 1,578.1 ns (1.00x) | 3,071.9 ns (1.00x) |
+| `MicroFft` | 715.6 ns (1.00x) | 1,578.1 ns (1.00x) | 3,071.9 ns (1.00x) |
 | `SimdFixedFft(Scalar)` | 490.6 ns (1.46x) | 1,012.5 ns (1.56x) | 1,937.5 ns (1.59x) |
 | `SimdFixedFft(SSE2)` | **343.8 ns (2.08x)** | 784.4 ns (2.01x) | 1,287.5 ns (2.39x) |
 | `SimdFixedFft(AVX2)` | 362.5 ns (1.97x) | **553.1 ns (2.85x)** | **1,225.0 ns (2.51x)** |
@@ -65,8 +65,8 @@ What it says: on both Ryzen and Moto G53 (Cortex-A76), every length up to 8,192 
 
 | FFT Backend | IR Taps | Mode | Med P0..P3 (µs) | p99 P0..P3 (µs) | Worst p99 / 666.67 µs |
 | :--- | ---: | :--- | :--- | :--- | ---: |
-| `MicroFftBackend` | 16,383 | BURST | `1.30 / 1.30 / 1.30 / 13.40` | `3.00 / 2.90 / 2.90 / 30.10` | 4.52% |
-| `MicroFftBackend` | 16,383 | SPREAD | `4.70 / 4.70 / 4.70 / 5.80` | `6.90 / 7.00 / 7.10 / 8.70` | 1.30% |
+| `MicroFft` | 16,383 | BURST | `1.30 / 1.30 / 1.30 / 13.40` | `3.00 / 2.90 / 2.90 / 30.10` | 4.52% |
+| `MicroFft` | 16,383 | SPREAD | `4.70 / 4.70 / 4.70 / 5.80` | `6.90 / 7.00 / 7.10 / 8.70` | 1.30% |
 | `SimdFixedFft(SSE2)` | 16,383 | BURST | `1.00 / 1.00 / 1.00 / 8.80` | `1.70 / 1.60 / 1.70 / 16.90` | 2.54% |
 | **`SimdFixedFft(SSE2)`** | **16,383** | **SPREAD** | **`3.20 / 3.20 / 3.20 / 2.50`** | **`5.20 / 5.10 / 4.90 / 4.00`** | **0.78%** |
 | `SimdFixedFft(AVX2)` | 16,383 | SPREAD | `3.20 / 3.20 / 3.20 / 2.60` | `5.20 / 5.00 / 5.20 / 4.20` | **0.78%** |
@@ -150,11 +150,11 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 | 16384 | 512 | 245,519.0 (`257200 ± 1600`) | 561,526.0 (`595900 ± 9400`) | 319,409.0 (`351100 ± 5000`) | 248,884.0 (`282200 ± 7000`) | **77,178.5** (`92000 ± 2800`) | 65,536 B |
 
 *Notes*:
-- `MicroFftBackend` gained ~2× on `rfft_inverse` after switching from a stack-allocated `N`-point complex IFFT to the zero-stack Hermitian real-FFT identity, while preserving `< 256 B` stack across all sizes.
-- `SimdFixedFft(AVX2)` (in this pre-PR #55 snapshot) outperformed `MicroFftBackend` across `N = 128..=8192` (up to `1.28×` at `N = 8192`) with `0 B` heap and a single `16,388 B` quarter-wave ROM. The historical `PhastFftBackend` column reached `3.18×–3.25×` at `N = 4096..16384` before PR #55's Stockham Radix-4/8 `SimdFixedFftBackend` surpassed it; `PhastFftBackend` and the `phastft` feature have since been removed.
+- `MicroFft` gained ~2× on `rfft_inverse` after switching from a stack-allocated `N`-point complex IFFT to the zero-stack Hermitian real-FFT identity, while preserving `< 256 B` stack across all sizes.
+- `SimdFixedFft(AVX2)` (in this pre-PR #55 snapshot) outperformed `MicroFft` across `N = 128..=8192` (up to `1.28×` at `N = 8192`) with `0 B` heap and a single `16,388 B` quarter-wave ROM. The historical `PhastFftBackend` column reached `3.18×–3.25×` at `N = 4096..16384` before PR #55's Stockham Radix-4/8 `SimdFft` surpassed it; `PhastFftBackend` and the `phastft` feature have since been removed.
 - Isolated CMAC calibration (`fft_backends_bench`): `CMAC AVX2` runs at `0.296–0.393 ns/bin` for `bins <= 1025` (L1 cache resident) and steps up to `0.479–0.488 ns/bin` for `bins = 2049..8193` (L1 cache boundary, matching Wefers Table 7.2); `DOT AVX2 (64 taps) = 0.234 ns/tap`, `DOT SSE2 = 0.240 ns/tap`, `DOT Scalar = 0.907 ns/tap`.
 
-### 7.2 16,384-Tap and 65,536-Tap NUPC vs Hybrid (32-Sample Host Blocks, `SimdFixedFftBackend`)
+### 7.2 16,384-Tap and 65,536-Tap NUPC vs Hybrid (32-Sample Host Blocks, `SimdFft`)
 
 #### SSE2 Baseline (`--features nonuniform`, `n = 4096`, `warmup = 512`, `k = 2`)
 
@@ -207,7 +207,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 | :--- | :---: | ---: | ---: | ---: | ---: |
 | `f32` `SimdFixedFft(AVX2)` | `512`–`16384` | `−60 dBFS` | `129.92`–`135.30 dB` | `195.38`–`201.80 dB` | — (24-bit significand) |
 | `f32` `SimdFixedFft(AVX2)` | `512`–`16384` | `−1 / 0 dBFS` | `129.41`–`135.25 dB` | `136.11`–`142.29 dB` | — (zero overshoot) |
-| `f32` `MicroFftBackend` | `512`–`16384` | `−60 / −1 / 0 dBFS` | `129.07`–`135.61 dB` | `194.56`–`200.95 dB` (`−60`) | — |
+| `f32` `MicroFft` | `512`–`16384` | `−60 / −1 / 0 dBFS` | `129.07`–`135.61 dB` | `194.56`–`200.95 dB` (`−60`) | — |
 | `f32` `PhastFftBackend` *(historical, removed)* | `512`–`16384` | `−60 / −1 / 0 dBFS` | `127.93`–`134.80 dB` | `195.80`–`200.28 dB` (`−60`) | — |
 | `Q1.15` `Partitioned` (`unity_imp`) | `64` (`6`) | `−1 dBFS` | `76.72 dB` | `77.72 dB` | `97.34 dB` (`−20.62 dB`) |
 | `Q1.15` `Partitioned` (`unity_imp`) | `128` (`7`) | `−1 dBFS` | `73.79 dB` | `74.79 dB` | `97.35 dB` (`−23.55 dB`) |
@@ -288,7 +288,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
   - `cargo +1.100.0 bench --bench nonuniform_bench --features "nonuniform std"` (AVX2+FMA) and `--features nonuniform` (SSE2)
   - `cargo +1.100.0 bench --bench optimizer_prediction_bench --features "nonuniform std"`
 - **Environment**: Same Linux x86-64 Intel Xeon 2.30 GHz container (`rustc 1.100.0`, `HOST_ONLY`, `DEVICE_VERIFIED = NO`).
-- **Bit-Exactness (`HOST_TESTED`)**: Staged `SimdFixedFftBackend` (`N64..=N16384`, both `Scalar` and `AVX2+FMA`), staged `fft_q15` BFP (`N64..=N2048`), and full multi-stage `NonUniformConvolver` are **bit-for-bit identical** (`to_bits()` equality) to monolithic execution while holding `SNR > 100 dB` against an independent `f64` oracle (`tests/time_distributed_fft.rs`).
+- **Bit-Exactness (`HOST_TESTED`)**: Staged `SimdFft` (`N64..=N16384`, both `Scalar` and `AVX2+FMA`), staged `fft_q15` BFP (`N64..=N2048`), and full multi-stage `NonUniformConvolver` are **bit-for-bit identical** (`to_bits()` equality) to monolithic execution while holding `SNR > 100 dB` against an independent `f64` oracle (`tests/time_distributed_fft.rs`).
 
 ### 9.1 Deterministic Operation-Count Flattening & Admission Bound Tightness (`HOST_TESTED`, exact under the crate's operation-count model)
 
@@ -347,8 +347,8 @@ Every sliding `H`-sample callback window across `lcm(B_max, H)` samples was trac
 
 - **AES17-style stimulus (`997 Hz @ 48 kHz`, $\ell_1 \le 0.85$ echo FIR, zero saturations, `deadline_misses == 0`, Annex 2 true peak asserted as in 7.3)**:
   - `default_profile` (`2,048` taps): **`91.13 dB`** SNR at `−1 dBFS`, **`32.37 dB`** SNR at `−60 dBFS`.
-  - `preset_esp32_c6_q15` (`4,096` taps): **`90.83 dB`** SNR at `−1 dBFS`, **`31.99 dB`** SNR at `−60 dBFS`.
-- **Workspace savings (`FixedQ15NonUniformConvolver`)**:
+  - `preset_esp32_c6_q31` (`4,096` taps): **`90.83 dB`** SNR at `−1 dBFS`, **`31.99 dB`** SNR at `−60 dBFS`.
+- **Workspace savings (`Q15NonUniformConvolver`)**:
   - High-offset `B = 1024 @ 8192` plan: `delay_i16` drops `21,184 → 5,248` `i16` (**`−75.2%`**), and eliminating the redundant shared `4 * max_fft` scratch saves an extra **`16.00 KiB`** at `N2048` because staged BFP FFT/IFFT runs in-place inside each stage's `8 * (B_s + 1) >= 4 * N_s` accumulator slice.
 
 ### 9.4 Honest Interpretation & Cache-Locality Tradeoff (`HOST_ONLY`)
