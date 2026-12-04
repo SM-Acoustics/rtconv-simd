@@ -192,9 +192,9 @@ fn c6_selection_is_within_the_regret_bound_of_the_measured_best() {
     for (taps, l) in keys {
         let hints = AutoHints::DEFAULT.with_callback_len(l);
         let name = match p.select_q31(taps, &hints) {
-            AutoEngine::FixedQ31Direct => "direct".to_string(),
-            AutoEngine::FixedQ31Hybrid { block_size } => format!("hybrid_{block_size}"),
-            AutoEngine::FixedQ31NonUniform => "nupc_preset".to_string(),
+            AutoEngine::Q31Direct => "direct".to_string(),
+            AutoEngine::Q31Hybrid { block_size } => format!("hybrid_{block_size}"),
+            AutoEngine::Q31NonUniform => "nupc_preset".to_string(),
             other => panic!("unexpected {other:?}"),
         };
         let measured: Vec<(&String, f64)> = rows
@@ -514,7 +514,7 @@ fn hybrid_worst_callback_for_non_multiple_l_ge_b_bounds_actual_steps() {
             if l < b {
                 continue;
             }
-            // Exact periodic trace of `FixedQ31HybridConvolver::process_block` /
+            // Exact periodic trace of `Q31HybridConvolver::process_block` /
             // `HybridConvolver::process_block` staging loop over a full period `b / gcd(l, b)`.
             let period = b / gcd(l, b);
             let mut tail_pos = 0usize;

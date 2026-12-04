@@ -1,9 +1,9 @@
-#![cfg(feature = "fixed-q15")]
+#![cfg(feature = "q15")]
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-use rtconv_simd::fixed::{f64_to_q15, q15_to_f64, round_sat_q15_from_i64};
-use rtconv_simd::{FixedQ15DirectConfig, FixedQ15DirectConvolver};
+use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64, round_sat_q15_from_i64};
+use rtconv_simd::{Q15DirectConfig, Q15DirectConvolver};
 
 struct Rng(u64);
 impl Rng {
@@ -57,10 +57,10 @@ fn test_q15_impulse_unity_attenuation_and_extreme_coeffs() {
     let mut input = [0i16; 16];
     input[0] = i16::MIN; // -1.0 -> (-1.0) * (-1.0) = +1.0 -> saturates to i16::MAX (32767)
 
-    let cfg = FixedQ15DirectConfig { max_ir_len: 8 };
-    let req = FixedQ15DirectConvolver::memory_requirements(cfg).unwrap();
+    let cfg = Q15DirectConfig { max_ir_len: 8 };
+    let req = Q15DirectConvolver::memory_requirements(cfg).unwrap();
     let mut ws = vec![0i16; req.total_i16];
-    let mut conv = FixedQ15DirectConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+    let mut conv = Q15DirectConvolver::prepare(&ir, cfg, &mut ws).unwrap();
     assert_eq!(conv.latency_samples(), 0);
 
     let mut out = [0i16; 16];
@@ -92,14 +92,14 @@ fn test_q15_rounding_boundaries_and_overflow_saturation() {
         f64_to_q15(-0.75),
         f64_to_q15(-0.75),
     ];
-    let cfg = FixedQ15DirectConfig { max_ir_len: 4 };
+    let cfg = Q15DirectConfig { max_ir_len: 4 };
     let mut ws = vec![
         0i16;
-        FixedQ15DirectConvolver::memory_requirements(cfg)
+        Q15DirectConvolver::memory_requirements(cfg)
             .unwrap()
             .total_i16
     ];
-    let mut conv = FixedQ15DirectConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+    let mut conv = Q15DirectConvolver::prepare(&ir, cfg, &mut ws).unwrap();
     let mut out = [0i16; 8];
     conv.process_block(&input, &mut out).unwrap();
     assert_eq!(out[3], i16::MAX);
@@ -121,14 +121,14 @@ fn test_q15_long_ir_noise_and_near_zero_against_f64_reference() {
         .collect();
 
     let expected = ref_convolve_q15_f64(&ir_q15, &input_q15);
-    let cfg = FixedQ15DirectConfig { max_ir_len: 512 };
+    let cfg = Q15DirectConfig { max_ir_len: 512 };
     let mut ws = vec![
         0i16;
-        FixedQ15DirectConvolver::memory_requirements(cfg)
+        Q15DirectConvolver::memory_requirements(cfg)
             .unwrap()
             .total_i16
     ];
-    let mut conv = FixedQ15DirectConvolver::prepare(&ir_q15, cfg, &mut ws).unwrap();
+    let mut conv = Q15DirectConvolver::prepare(&ir_q15, cfg, &mut ws).unwrap();
 
     let mut out1 = vec![0i16; input_q15.len()];
     conv.process_block(&input_q15, &mut out1).unwrap();

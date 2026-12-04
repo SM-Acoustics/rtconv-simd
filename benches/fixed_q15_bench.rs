@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Benchmark comparing FixedQ15DirectConvolver vs DirectConvolver (f32 scalar & SIMD).
+//! Benchmark comparing Q15DirectConvolver vs DirectConvolver (f32 scalar & SIMD).
 
-use rtconv_simd::fixed::f32_to_q15;
+use rtconv_simd::dsp::fixed::f32_to_q15;
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, FixedQ15DirectConfig, FixedQ15DirectConvolver, SimdBackend,
+    DirectConfig, DirectConvolver, Q15DirectConfig, Q15DirectConvolver, SimdBackend,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -54,10 +54,10 @@ fn main() {
         let f32_simd_us = t0.elapsed().as_nanos() as f64 / (iters as f64 * 1000.0);
 
         // Q15 direct
-        let qcfg = FixedQ15DirectConfig { max_ir_len: taps };
-        let qreq = FixedQ15DirectConvolver::memory_requirements(qcfg).unwrap();
+        let qcfg = Q15DirectConfig { max_ir_len: taps };
+        let qreq = Q15DirectConvolver::memory_requirements(qcfg).unwrap();
         let mut qws = vec![0i16; qreq.total_i16];
-        let mut qc = FixedQ15DirectConvolver::prepare(&ir_q15, qcfg, &mut qws).unwrap();
+        let mut qc = Q15DirectConvolver::prepare(&ir_q15, qcfg, &mut qws).unwrap();
         let t0 = Instant::now();
         for _ in 0..iters {
             qc.process_block(black_box(&in_q15), black_box(&mut out_q15))

@@ -10,10 +10,10 @@
 //! Note: Measured percentiles and observed maxima are empirical host observations,
 //! NOT formal WCET proofs.
 
-use rtconv_simd::fft::{FftBackend, FftSize, MicroFftBackend};
+use rtconv_simd::dsp::fft::{FftBackend, FftSize, MicroFft};
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-use rtconv_simd::simd_kernels::dot_product_simd;
-use rtconv_simd::simd_kernels::{cmac_fdl_scalar, cmac_fdl_simd, dot_product_scalar};
+use rtconv_simd::dsp::simd_kernels::dot_product_simd;
+use rtconv_simd::dsp::simd_kernels::{cmac_fdl_scalar, cmac_fdl_simd, dot_product_scalar};
 use rtconv_simd::{
     DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, UniformConfig,
     UniformConvolver,
@@ -272,7 +272,7 @@ fn main() {
         "{:<8} {:<10} {:<10} {:<10} {:<10} {:<14} {:<12}",
         "FFT N", "Med(us)", "p95(us)", "p99(us)", "Max(us)", "MaxAbsErr", "SNR(dB)"
     );
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
     for &size in &[FftSize::N64, FftSize::N128, FftSize::N256] {
         let n = size.len();
         let bins = size.spectrum_bins();

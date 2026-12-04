@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Q1.31 engine family (`fixed-q31`) against an exact `f64` convolution oracle.
+//! Q1.31 engine family (`q31`) against an exact `f64` convolution oracle.
 //!
 //! Every engine is fed Q1.31 noise at 0 dBFS and −40 dBFS through IRs with `‖h‖₁ <= 0.85` (no
 //! output clipping), with random host-block fragmentation where the API allows it, and must
@@ -10,9 +10,9 @@
 #![cfg(rtconv_q31)]
 
 use rtconv_simd::{
-    ClearancePolicy, CostModel, FixedQ31DirectConfig, FixedQ31DirectConvolver,
-    FixedQ31NonUniformConvolver, FixedQ31Symmetry, FixedQ31UniformConfig, FixedQ31UniformConvolver,
-    NonUniformPlan, OptimizerScratchCell, optimizer_scratch_len,
+    ClearancePolicy, CostModel, NonUniformPlan, OptimizerScratchCell, Q31DirectConfig,
+    Q31DirectConvolver, Q31NonUniformConvolver, Q31Symmetry, Q31UniformConfig, Q31UniformConvolver,
+    optimizer_scratch_len,
 };
 
 struct Rng(u64);
@@ -96,11 +96,11 @@ fn direct_oracle_with_fragmentation_and_type1_folding() {
     let mut rng = Rng(0xD1EC7);
     for &len in &[1usize, 2, 3, 17, 64, 255, 256, 600] {
         let h = ir_q31(&mut rng, len, 0.85);
-        let cfg = FixedQ31DirectConfig { max_ir_len: len };
-        let req = FixedQ31DirectConvolver::memory_requirements(cfg).unwrap();
+        let cfg = Q31DirectConfig { max_ir_len: len };
+        let req = Q31DirectConvolver::memory_requirements(cfg).unwrap();
         assert_eq!(req.total_i32, 3 * len);
         let mut ws = vec![0i32; req.total_i32];
-        let mut conv = FixedQ31DirectConvolver::prepare(&h, cfg, &mut ws).unwrap();
+        let mut conv = Q31DirectConvolver::prepare(&h, cfg, &mut ws).unwrap();
         for level in [0.0, -40.0] {
             conv.reset();
             let x = noise_q31(&mut rng, 3000, level);
@@ -142,14 +142,14 @@ fn type1_crossover_folding_is_bit_exact_with_128_macs() {
     for k in 0..m {
         h[n - 1 - k] = h[k];
     }
-    let cfg = FixedQ31DirectConfig { max_ir_len: n };
+    let cfg = Q31DirectConfig { max_ir_len: n };
     let mut ws_a = vec![0i32; 3 * n];
     let mut ws_b = vec![0i32; 3 * n];
-    let mut folded = FixedQ31DirectConvolver::prepare_folded(&h, cfg, &mut ws_a).unwrap();
-    let mut plain = FixedQ31DirectConvolver::prepare_unfolded(&h, cfg, &mut ws_b).unwrap();
-    assert_eq!(folded.capabilities().symmetry, FixedQ31Symmetry::TypeIEven);
+    let mut folded = Q31DirectConvolver::prepare_folded(&h, cfg, &mut ws_a).unwrap();
+    let mut plain = Q31DirectConvolver::prepare_unfolded(&h, cfg, &mut ws_b).unwrap();
+    assert_eq!(folded.capabilities().symmetry, Q31Symmetry::TypeIEven);
     assert_eq!(folded.capabilities().macs_per_sample, 128);
-    assert_eq!(plain.capabilities().symmetry, FixedQ31Symmetry::None);
+    assert_eq!(plain.capabilities().symmetry, Q31Symmetry::None);
     assert_eq!(plain.capabilities().macs_per_sample, 255);
     let mut rng = Rng(0x5EA5);
     let x = noise_q31(&mut rng, 6000, -0.5);
@@ -166,17 +166,17 @@ fn type1_crossover_folding_is_bit_exact_with_128_macs() {
     let mut asym = h.clone();
     asym[0] += 1;
     let mut ws = vec![0i32; 3 * n];
-    let c = FixedQ31DirectConvolver::prepare(&asym, cfg, &mut ws).unwrap();
-    assert_eq!(c.capabilities().symmetry, FixedQ31Symmetry::None);
+    let c = Q31DirectConvolver::prepare(&asym, cfg, &mut ws).unwrap();
+    assert_eq!(c.capabilities().symmetry, Q31Symmetry::None);
 }
 
 #[test]
 fn direct_saturates_symmetrically_and_handles_high_gain() {
     // +12 dB gain (‖h‖₁ = 4): products are pre-shifted, results still match the oracle.
     let h = vec![to_q31(0.999), to_q31(0.999), to_q31(0.999), to_q31(0.999)];
-    let cfg = FixedQ31DirectConfig { max_ir_len: 4 };
+    let cfg = Q31DirectConfig { max_ir_len: 4 };
     let mut ws = vec![0i32; 12];
-    let mut conv = FixedQ31DirectConvolver::prepare(&h, cfg, &mut ws).unwrap();
+    let mut conv = Q31DirectConvolver::prepare(&h, cfg, &mut ws).unwrap();
     assert!(conv.capabilities().product_shift > 0);
     let x = vec![to_q31(0.1); 8];
     let mut y = vec![0i32; 8];
@@ -195,8 +195,8 @@ fn direct_saturates_symmetrically_and_handles_high_gain() {
     assert!(y[3].abs() <= 2, "y[3]={}", y[3]);
     assert_eq!(conv.saturation_count(), 1);
     let mut ws = vec![0i32; 2];
-    assert!(FixedQ31DirectConvolver::prepare(&h, cfg, &mut ws).is_err());
-    assert!(FixedQ31DirectConvolver::prepare(&[], cfg, &mut [0i32; 12]).is_err());
+    assert!(Q31DirectConvolver::prepare(&h, cfg, &mut ws).is_err());
+    assert!(Q31DirectConvolver::prepare(&[], cfg, &mut [0i32; 12]).is_err());
 }
 
 #[test]
@@ -205,13 +205,13 @@ fn partitioned_oracle_all_block_sizes() {
     for &b in &[32usize, 64, 128, 256, 512, 1024] {
         let len = 3 * b + b / 3;
         let h = ir_q31(&mut rng, len, 0.85);
-        let cfg = FixedQ31UniformConfig {
+        let cfg = Q31UniformConfig {
             block_size: b,
             max_ir_len: len,
         };
-        let req = FixedQ31UniformConvolver::memory_requirements(cfg).unwrap();
+        let req = Q31UniformConvolver::memory_requirements(cfg).unwrap();
         let mut ws = vec![0i32; req.total_i32];
-        let mut conv = FixedQ31UniformConvolver::prepare(&h, cfg, &mut ws).unwrap();
+        let mut conv = Q31UniformConvolver::prepare(&h, cfg, &mut ws).unwrap();
         for level in [0.0, -40.0] {
             conv.reset();
             let x = noise_q31(&mut rng, 8 * b, level);
@@ -244,17 +244,17 @@ fn nonuniform_oracle_default_and_optimized_plans_fragmented() {
             len,
             64,
             max_b,
-            &CostModel::esp32_c6_q15_estimate(),
+            &CostModel::esp32_c6_q31_estimate(),
             ClearancePolicy::Strategy2,
             &mut sc,
         )
         .unwrap();
         plans.push(("optimized", opt));
         for (name, plan) in plans {
-            let req = FixedQ31NonUniformConvolver::memory_requirements(&plan).unwrap();
+            let req = Q31NonUniformConvolver::memory_requirements(&plan).unwrap();
             assert!(req.instance_bytes < 4096, "instance {}", req.instance_bytes);
             let mut ws = vec![0i32; req.total_i32];
-            let mut conv = FixedQ31NonUniformConvolver::prepare(&h, plan, &mut ws).unwrap();
+            let mut conv = Q31NonUniformConvolver::prepare(&h, plan, &mut ws).unwrap();
             assert_eq!(conv.latency_samples(), 0);
             for level in [0.0, -40.0] {
                 conv.reset();
@@ -294,11 +294,11 @@ fn type1_folding_is_exact_at_extremes() {
         -(big as i32) + 3,
         big as i32 - 7,
     ];
-    let cfg = FixedQ31DirectConfig { max_ir_len: 7 };
+    let cfg = Q31DirectConfig { max_ir_len: 7 };
     let (mut wa, mut wb) = (vec![0i32; 21], vec![0i32; 21]);
-    let mut folded = FixedQ31DirectConvolver::prepare_folded(&h, cfg, &mut wa).unwrap();
-    let mut plain = FixedQ31DirectConvolver::prepare_unfolded(&h, cfg, &mut wb).unwrap();
-    assert_eq!(folded.capabilities().symmetry, FixedQ31Symmetry::TypeIEven);
+    let mut folded = Q31DirectConvolver::prepare_folded(&h, cfg, &mut wa).unwrap();
+    let mut plain = Q31DirectConvolver::prepare_unfolded(&h, cfg, &mut wb).unwrap();
+    assert_eq!(folded.capabilities().symmetry, Q31Symmetry::TypeIEven);
     let mut rng = Rng(0xE77E);
     let pool = [
         i32::MIN,

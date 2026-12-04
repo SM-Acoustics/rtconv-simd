@@ -17,7 +17,7 @@
 //! 1. Input block `k >= 0` spans samples `[k * B_s, (k + 1) * B_s - 1]`. Its final sample
 //!    arrives at `t_avail(k) = (k + 1) * B_s - 1`, where `on_fdl_sample` triggers
 //!    `StartBlockAndCmac` (`samples_since_ready = 0`) — sample `1` of the execution span.
-//! 2. In [`crate::engine::nonuniform::NonUniformConvolver::process_sample`] (and `FixedQ15NonUniformConvolver`),
+//! 2. In [`crate::engine::nonuniform::NonUniformConvolver::process_sample`] (and `Q15NonUniformConvolver`),
 //!    the stage's delay ring is read at the start of sample `t` **before** `on_fdl_sample` runs.
 //!    Block `k`'s first output sample is read at global sample `n_due(k) = k * B_s + D_s`, so
 //!    the block's IFFT + delay-ring commit must complete no later than sample
@@ -205,7 +205,7 @@ impl CostModel {
     /// Host-calibrated `x86-64` SSE2 cost model in **nanoseconds** (`HOST_ONLY`, post-PR #55/#61).
     ///
     /// Calibrated from `benches/fft_backends_bench.rs` and `docs/measurements/auto_selection_ryzen2300u_sse2_v2.csv`
-    /// on AMD Ryzen 3 PRO 2300U (WSL2, pinned `cpu3`, `SimdFixedFftBackend(SSE2)` Stockham Radix-4/8,
+    /// on AMD Ryzen 3 PRO 2300U (WSL2, pinned `cpu3`, `SimdFft(SSE2)` Stockham Radix-4/8,
     /// `rustc 1.99.1`, `opt-level = 3`, `lto = "thin"`).
     /// Because `rtconv-simd` zeroes the spectral accumulator and runs `cmac_simd` for all `P`
     /// partitions, `t_cmul == t_cmac`.
@@ -232,7 +232,7 @@ impl CostModel {
     /// Host-calibrated `x86-64` AVX2+FMA cost model in **nanoseconds** (`HOST_ONLY`, post-PR #55/#61).
     ///
     /// Calibrated from `benches/fft_backends_bench.rs` and `docs/measurements/auto_selection_ryzen2300u_avx2.csv`
-    /// on AMD Ryzen 3 PRO 2300U (WSL2, pinned `cpu3`, `SimdFixedFftBackend(AVX2)` Stockham Radix-4/8,
+    /// on AMD Ryzen 3 PRO 2300U (WSL2, pinned `cpu3`, `SimdFft(AVX2)` Stockham Radix-4/8,
     /// `rustc 1.99.1`).
     pub const fn x86_avx2_calibrated() -> Self {
         let t_cmac = [
@@ -258,7 +258,7 @@ impl CostModel {
     ///
     /// Calibrated from `benches/fft_backends_bench.rs` and `docs/measurements/auto_selection_moto_g53_neon.csv`
     /// on Motorola Moto G53 5G (`SM4350-AC`, Cortex-A76 BIG `cpu7`, `schedutil` untouched,
-    /// `SimdFixedFftBackend(NEON)` Stockham Radix-4/8 + FMLS CMAC, `rustc 1.99.1`). Captures the
+    /// `SimdFft(NEON)` Stockham Radix-4/8 + FMLS CMAC, `rustc 1.99.1`). Captures the
     /// L1/L2 working-set step in `cmac_simd` between `bins = 2049` and `bins = 4097`.
     pub const fn aarch64_neon_calibrated() -> Self {
         let t_cmac = [
@@ -384,9 +384,9 @@ impl CostModel {
     /// model for ESP32-C6 (`riscv32imac-unknown-none-elf`, FPU-less).
     ///
     /// Captures the higher integer BFP per-stage scaling and `i64` workspace-packed CMAC cost.
-    /// When optimizing for `FixedQ15NonUniformConvolver`, pass `max_block_size = 1024` (`N2048`).
+    /// When optimizing for `Q15NonUniformConvolver`, pass `max_block_size = 1024` (`N2048`).
     /// Replace with measured on-device `mcycle` timings once Issue #24 runs on physical hardware.
-    pub const fn esp32_c6_q15_estimate() -> Self {
+    pub const fn esp32_c6_q31_estimate() -> Self {
         let mut t_fft = [0.0; 9];
         let mut t_ifft = [0.0; 9];
         let mut t_cmul = [0.0; 9];
@@ -1045,7 +1045,7 @@ impl NonUniformPlan {
     }
 
     /// Computes the globally optimal causal sample-time NUPC partition with an explicit upper cap
-    /// `max_block_size` (e.g. `1024` for [`crate::FixedQ15NonUniformConvolver`], whose FFT ceiling
+    /// `max_block_size` (e.g. `1024` for [`crate::Q15NonUniformConvolver`], whose FFT ceiling
     /// is `N2048`, or `8192` for [`crate::engine::nonuniform::NonUniformConvolver`]).
     ///
     /// Uses caller-provided `scratch` of at least
@@ -1484,11 +1484,11 @@ impl IntegerCostModel {
     }
 }
 
-/// [`CostModel::esp32_c6_q15_estimate`] as an exact [`IntegerCostModel`] (evaluated at compile
+/// [`CostModel::esp32_c6_q31_estimate`] as an exact [`IntegerCostModel`] (evaluated at compile
 /// time; the planner never touches `f64` at run time).
 #[cfg(all(feature = "auto", any(test, rtconv_q31)))]
-pub(crate) const ESP32_C6_Q15_INTEGER_MODEL: IntegerCostModel =
-    IntegerCostModel::from_integral(&CostModel::esp32_c6_q15_estimate());
+pub(crate) const ESP32_C6_FIXED_INTEGER_MODEL: IntegerCostModel =
+    IntegerCostModel::from_integral(&CostModel::esp32_c6_q31_estimate());
 
 /// Runs the fixed-point auto planner's Viterbi DP inside a caller `&mut [i32]` buffer with
 /// **integer arithmetic only** (`AutoConvolver` Q1.31 integration, `#![forbid(unsafe_code)]`,
@@ -2291,9 +2291,9 @@ pub fn preset_esp32_p4_f32(
 /// Pre-computed Strategy-2 NUPC plan for ESP32-C6 (`Q1.15/BFP`, `B_max <= 1024 / N2048`,
 /// `INFERRED / ESTIMATE`, `DEVICE_VERIFIED = NO`), requiring **0 B** of optimizer scratch RAM.
 ///
-/// Derived from [`CostModel::esp32_c6_q15_estimate`], strictly obeying `block_size <= 1024`
-/// for [`crate::FixedQ15NonUniformConvolver`].
-pub fn preset_esp32_c6_q15(
+/// Derived from [`CostModel::esp32_c6_q31_estimate`], strictly obeying `block_size <= 1024`
+/// for [`crate::Q15NonUniformConvolver`].
+pub fn preset_esp32_c6_q31(
     ir_len: usize,
     host_block_max: usize,
 ) -> Result<NonUniformPlan, ConvError> {
@@ -2355,7 +2355,7 @@ mod integer_planner_tests {
             64,
             max_b,
             fdl,
-            &ESP32_C6_Q15_INTEGER_MODEL,
+            &ESP32_C6_FIXED_INTEGER_MODEL,
             policy,
             &mut a,
         )
@@ -2365,7 +2365,7 @@ mod integer_planner_tests {
             64,
             max_b,
             fdl,
-            &CostModel::esp32_c6_q15_estimate(),
+            &CostModel::esp32_c6_q31_estimate(),
             policy,
             &mut b,
         )
@@ -2375,16 +2375,16 @@ mod integer_planner_tests {
 
     #[test]
     fn integer_model_is_exact_image_of_esp32_c6_estimate() {
-        let m = CostModel::esp32_c6_q15_estimate();
+        let m = CostModel::esp32_c6_q31_estimate();
         for (k, &b) in OPTIMIZER_BLOCK_SIZES.iter().enumerate() {
             let b = b as f64;
             let open = (m.t_fft[k] + m.t_cmul[k] + m.t_ifft[k] + m.t_add[k]) / b;
             let rep = m.t_cmac[k] / b;
-            assert_eq!(ESP32_C6_Q15_INTEGER_MODEL.open[k] as f64, open * 8192.0);
-            assert_eq!(ESP32_C6_Q15_INTEGER_MODEL.repeat[k] as f64, rep * 8192.0);
+            assert_eq!(ESP32_C6_FIXED_INTEGER_MODEL.open[k] as f64, open * 8192.0);
+            assert_eq!(ESP32_C6_FIXED_INTEGER_MODEL.repeat[k] as f64, rep * 8192.0);
         }
         assert_eq!(
-            ESP32_C6_Q15_INTEGER_MODEL.direct(1) as f64,
+            ESP32_C6_FIXED_INTEGER_MODEL.direct(1) as f64,
             m.t_direct_mac * 8192.0
         );
     }

@@ -6,8 +6,8 @@
 //! are typed, and the crossover helper loads one way per artifact channel.
 
 use rtconv_simd::{
-    ConvError, FftBackend, FftSize, MimoConfig, MimoConvolver, SimdBackend, SimdFixedFftBackend,
-    UniformConfig, UniformConvolver,
+    ConvError, FftBackend, FftSize, MimoConfig, MimoConvolver, SimdBackend, SimdFft, UniformConfig,
+    UniformConvolver,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -35,7 +35,7 @@ fn ir(rng: &mut Rng, n: usize) -> Vec<f32> {
 /// `FftBackend` that counts transforms and delegates to the SIMD backend.
 #[derive(Clone)]
 struct Counting {
-    inner: SimdFixedFftBackend,
+    inner: SimdFft,
     fwd: Rc<Cell<usize>>,
     inv: Rc<Cell<usize>>,
 }
@@ -43,7 +43,7 @@ struct Counting {
 impl Counting {
     fn new(backend: SimdBackend) -> Self {
         Self {
-            inner: SimdFixedFftBackend::new(backend),
+            inner: SimdFft::new(backend),
             fwd: Rc::new(Cell::new(0)),
             inv: Rc::new(Cell::new(0)),
         }
@@ -121,7 +121,7 @@ fn simo_matches_independent_instances_bit_exactly() {
             ir(&mut rng, block / 2 + 1),
         ];
         let max_ir_len = ways.iter().map(Vec::len).max().unwrap();
-        let fft = SimdFixedFftBackend::new(backend);
+        let fft = SimdFft::new(backend);
         let cfg = MimoConfig {
             block_size: block,
             inputs: 1,
@@ -144,7 +144,7 @@ fn simo_matches_independent_instances_bit_exactly() {
             let r = UniformConvolver::memory_requirements(c, &fft).unwrap();
             singles_ws.push(vec![0.0f32; r.total_f32]);
         }
-        let mut singles: Vec<UniformConvolver<'_, SimdFixedFftBackend>> = Vec::new();
+        let mut singles: Vec<UniformConvolver<'_, SimdFft>> = Vec::new();
         for (h, w) in ways.iter().zip(singles_ws.iter_mut()) {
             let c = UniformConfig {
                 block_size: block,
@@ -179,7 +179,7 @@ fn true_stereo_matches_the_exact_sum_of_its_paths() {
         [ir(&mut rng, 700), ir(&mut rng, 300)],
         [ir(&mut rng, 450), ir(&mut rng, 900)],
     ];
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = MimoConfig {
         block_size: block,
         inputs: 2,
@@ -264,7 +264,7 @@ fn transforms_are_shared_across_paths() {
 #[test]
 fn bad_paths_and_buffers_are_typed_errors() {
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = MimoConfig {
         block_size: 32,
         inputs: 2,
@@ -329,7 +329,7 @@ fn bad_paths_and_buffers_are_typed_errors() {
 #[test]
 fn reset_clears_the_history_but_keeps_the_filters() {
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = MimoConfig {
         block_size: 32,
         inputs: 1,
@@ -357,7 +357,7 @@ fn reset_clears_the_history_but_keeps_the_filters() {
 #[test]
 fn const_workspace_len_matches_the_checked_requirements() {
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     for (inputs, outputs, block, taps) in [(1usize, 3usize, 64usize, 1000usize), (2, 2, 128, 4096)]
     {
         let cfg = MimoConfig {
@@ -413,7 +413,7 @@ fn crossover_loads_one_way_per_artifact_channel() {
     use rtconv_simd::FirArtifact;
     use rtconv_simd::auto::crossover_from_artifact;
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let (bytes, filters) = wav_multichannel(3, 500);
     let artifact = FirArtifact::parse(&bytes).unwrap();
     let cfg = MimoConfig {

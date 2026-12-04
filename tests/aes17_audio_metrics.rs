@@ -35,8 +35,7 @@
 mod common;
 
 use rtconv_simd::{
-    FftBackend, FftSize, MicroFftBackend, SimdBackend, SimdFixedFftBackend, UniformConfig,
-    UniformConvolver,
+    FftBackend, FftSize, MicroFft, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
 };
 use std::f64::consts::PI;
 
@@ -53,7 +52,7 @@ fn sine_997hz_f64(len: usize, level_dbfs: f64) -> Vec<f64> {
 /// Builds a realistic causal decaying FIR whose L1 norm equals `target_l1 <= 1.0`
 /// (a sample-peak bound `|y| <= ||h||_1 |x|`; the true peak is then read with the Annex 2 meter)
 /// and whose gain at `997 Hz` is strongly non-zero (low-pass / resonant decay around 1 kHz).
-#[cfg(any(feature = "fixed-fft", rtconv_q31))]
+#[cfg(any(feature = "q15-fft", rtconv_q31))]
 fn make_l1_bounded_ir_f64(len: usize, target_l1: f64) -> Vec<f64> {
     let mut raw = vec![0.0f64; len];
     let w0 = 2.0 * PI * 997.0 / FS_HZ;
@@ -254,19 +253,16 @@ fn run_f32_aes17_for_backend<F: FftBackend + Clone>(label: &str, fft: F) {
 #[test]
 fn aes17_f32_large_ffts_simd_and_microfft() {
     let backend = SimdBackend::detect_or_baseline();
-    run_f32_aes17_for_backend("SimdFixedFft(Auto)", SimdFixedFftBackend::new(backend));
-    run_f32_aes17_for_backend(
-        "SimdFixedFft(Scalar)",
-        SimdFixedFftBackend::new(SimdBackend::scalar()),
-    );
-    run_f32_aes17_for_backend("MicroFftBackend", MicroFftBackend::new());
+    run_f32_aes17_for_backend("SimdFixedFft(Auto)", SimdFft::new(backend));
+    run_f32_aes17_for_backend("SimdFixedFft(Scalar)", SimdFft::new(SimdBackend::scalar()));
+    run_f32_aes17_for_backend("MicroFft", MicroFft::new());
 }
 
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 #[test]
 fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
-    use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
-    use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
+    use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
+    use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
 
     // Theoretical 16-bit signed (Q1.15, B = 15) quantization ceiling for a sine wave:
     // SNR_q = 6.02 * 15 + 10.8 - 20 * log10(sqrt(2)) = 90.3 + 10.8 - 3.01 = 98.09 dB (FS sine).
@@ -313,13 +309,13 @@ fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
                     .collect();
                 let (ceil_snr, _, ceil_dr, _) = aes17_metrics(&reference, &ideal_q15, skip);
 
-                let cfg = FixedQ15UniformConfig {
+                let cfg = Q15UniformConfig {
                     block_size: b,
                     max_ir_len: ir_use.len(),
                 };
-                let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
+                let req = Q15UniformConvolver::memory_requirements(cfg).unwrap();
                 let mut ws = vec![0i16; req.total_i16];
-                let mut conv = FixedQ15UniformConvolver::prepare(ir_use, cfg, &mut ws).unwrap();
+                let mut conv = Q15UniformConvolver::prepare(ir_use, cfg, &mut ws).unwrap();
 
                 let mut out_q15 = vec![0i16; total_samples];
                 for (ib, ob) in x_q15.chunks_exact(b).zip(out_q15.chunks_exact_mut(b)) {
@@ -377,12 +373,12 @@ fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
     }
 }
 
-#[cfg(feature = "fixed-nonuniform")]
+#[cfg(feature = "q15-nonuniform")]
 #[test]
 fn aes17_q15_nonuniform_with_n512_n1024_n2048_stages() {
-    use rtconv_simd::fixed::{f64_to_q15, q15_to_f64};
+    use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
     use rtconv_simd::{
-        FixedQ15NonUniformConvolver, NonUniformConfig, NonUniformPlan, NonUniformStageConfig,
+        NonUniformConfig, NonUniformPlan, NonUniformStageConfig, Q15NonUniformConvolver,
     };
 
     // Multi-stage Q1.15 NUPC plan exercising Direct + B=128 + B=256 (N512) + B=512 (N1024)
@@ -426,17 +422,17 @@ fn aes17_q15_nonuniform_with_n512_n1024_n2048_stages() {
     let ir_q15: Vec<i16> = ir_f64.iter().map(|&v| f64_to_q15(v)).collect();
     let ir_exact: Vec<f64> = ir_q15.iter().map(|&v| q15_to_f64(v)).collect();
 
-    let req = FixedQ15NonUniformConvolver::memory_requirements(&plan).unwrap();
+    let req = Q15NonUniformConvolver::memory_requirements(&plan).unwrap();
     // Verify per-stage i64 accumulators were moved out of the struct into caller workspace:
     // struct size must remain compact (< 4 KiB) even with N2048 stages.
     assert!(
         req.instance_bytes < 4096,
-        "FixedQ15NonUniformConvolver instance_bytes={} >= 4096",
+        "Q15NonUniformConvolver instance_bytes={} >= 4096",
         req.instance_bytes
     );
 
     let mut ws = vec![0i16; req.total_i16];
-    let mut conv = FixedQ15NonUniformConvolver::prepare(&ir_q15, plan, &mut ws).unwrap();
+    let mut conv = Q15NonUniformConvolver::prepare(&ir_q15, plan, &mut ws).unwrap();
 
     let total_samples = 8192usize;
     let skip = ir_len;
@@ -487,13 +483,13 @@ fn aes17_q15_nonuniform_with_n512_n1024_n2048_stages() {
 }
 
 /// AES17-style 997 Hz @ 48 kHz stimuli at −60 / −1 / 0 dBFS through every Q1.31 engine
-/// (`fixed-q31`): oracle-null DR and THD+N must be compatible with 24-bit audio (> 115 dB).
+/// (`q31`): oracle-null DR and THD+N must be compatible with 24-bit audio (> 115 dB).
 #[cfg(rtconv_q31)]
 #[test]
 fn aes17_q31_engines_dr_and_thdn_above_115_db() {
     use rtconv_simd::{
-        FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31NonUniformConvolver,
-        FixedQ31UniformConfig, FixedQ31UniformConvolver, NonUniformPlan,
+        NonUniformPlan, Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver,
+        Q31UniformConfig, Q31UniformConvolver,
     };
     const Q31: f64 = 2_147_483_648.0;
     let to_q31 = |v: f64| (v * Q31).round().clamp(-(i32::MAX as f64), i32::MAX as f64) as i32;
@@ -518,22 +514,22 @@ fn aes17_q31_engines_dr_and_thdn_above_115_db() {
             let mut y = vec![0i32; total];
             let sats = match engine {
                 "direct" => {
-                    let cfg = FixedQ31DirectConfig { max_ir_len: ir_len };
+                    let cfg = Q31DirectConfig { max_ir_len: ir_len };
                     let mut ws = vec![0i32; 3 * ir_len];
-                    let mut c = FixedQ31DirectConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+                    let mut c = Q31DirectConvolver::prepare(&ir, cfg, &mut ws).unwrap();
                     for (xi, yo) in x.chunks(64).zip(y.chunks_mut(64)) {
                         c.process_block(xi, yo).unwrap();
                     }
                     c.saturation_count()
                 }
                 "partitioned" => {
-                    let cfg = FixedQ31UniformConfig {
+                    let cfg = Q31UniformConfig {
                         block_size: 64,
                         max_ir_len: ir_len,
                     };
-                    let req = FixedQ31UniformConvolver::memory_requirements(cfg).unwrap();
+                    let req = Q31UniformConvolver::memory_requirements(cfg).unwrap();
                     let mut ws = vec![0i32; req.total_i32];
-                    let mut c = FixedQ31UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
+                    let mut c = Q31UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap();
                     for (xi, yo) in x.chunks(64).zip(y.chunks_mut(64)) {
                         c.process_block(xi, yo).unwrap();
                     }
@@ -541,9 +537,9 @@ fn aes17_q31_engines_dr_and_thdn_above_115_db() {
                 }
                 _ => {
                     let plan = NonUniformPlan::default_profile(ir_len, 64).unwrap();
-                    let req = FixedQ31NonUniformConvolver::memory_requirements(&plan).unwrap();
+                    let req = Q31NonUniformConvolver::memory_requirements(&plan).unwrap();
                     let mut ws = vec![0i32; req.total_i32];
-                    let mut c = FixedQ31NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap();
+                    let mut c = Q31NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap();
                     for (xi, yo) in x.chunks(64).zip(y.chunks_mut(64)) {
                         c.process_block(xi, yo).unwrap();
                     }

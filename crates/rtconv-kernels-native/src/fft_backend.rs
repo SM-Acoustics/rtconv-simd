@@ -19,7 +19,7 @@ use crate::setup::{Direction, Layout, Setup, simd_arch};
 ///   pffft's ordered layout is converted to and from it (one extra pass over the data).
 /// - `rfft_inverse` **is** normalized by `1 / N` (exact in `f32`, `N` being a power of two), unlike
 ///   the raw [`Setup::transform`].
-/// - Errors are the same `ConvError` values `MicroFftBackend` returns for the same bad lengths.
+/// - Errors are the same `ConvError` values `MicroFft` returns for the same bad lengths.
 /// - After [`NativeFft::new`], a transform neither allocates (C included, see `tests/no_c_alloc.rs`)
 ///   nor panics.
 ///

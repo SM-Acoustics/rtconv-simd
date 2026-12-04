@@ -578,7 +578,7 @@ impl SelectionProfile {
             // Unreachable: the direct engine is always admitted by an unbounded deadline.
             None => match domain {
                 Domain::F32 => AutoEngine::Direct,
-                Domain::Q31 => AutoEngine::FixedQ31Direct,
+                Domain::Q31 => AutoEngine::Q31Direct,
             },
         }
     }
@@ -651,9 +651,9 @@ impl SelectionProfile {
             (Domain::F32, Candidate::Direct) => AutoEngine::Direct,
             (Domain::F32, Candidate::Hybrid(b)) => AutoEngine::Hybrid { block_size: b },
             (Domain::F32, Candidate::NonUniform) => AutoEngine::NonUniform,
-            (Domain::Q31, Candidate::Direct) => AutoEngine::FixedQ31Direct,
-            (Domain::Q31, Candidate::Hybrid(b)) => AutoEngine::FixedQ31Hybrid { block_size: b },
-            (Domain::Q31, Candidate::NonUniform) => AutoEngine::FixedQ31NonUniform,
+            (Domain::Q31, Candidate::Direct) => AutoEngine::Q31Direct,
+            (Domain::Q31, Candidate::Hybrid(b)) => AutoEngine::Q31Hybrid { block_size: b },
+            (Domain::Q31, Candidate::NonUniform) => AutoEngine::Q31NonUniform,
         })
     }
 
@@ -752,7 +752,7 @@ const ESP32_C6_P_SCALE: [u64; 14] = [
 ];
 
 /// Q1.31 kernel costs of the ESP32-C6 in CPU cycles, per FDL block size. `fixed` is the cost of one
-/// `FixedQ31UniformConvolver` call without partitions (forward FFT, inverse FFT and the
+/// `Q31UniformConvolver` call without partitions (forward FFT, inverse FFT and the
 /// overlap-save copies) and `per_partition` that of one spectral multiply-accumulate, both
 /// measured on the board (`docs/ESP32C6-DEVICE-RUN-2.md`, linear fit over the partition count).
 /// Blocks of 512 and above are extrapolated (`N log N` for the transforms, linear for the

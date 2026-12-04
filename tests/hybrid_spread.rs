@@ -4,7 +4,7 @@
 //! State integrity and partial/variable block size tests for `HybridConvolver`
 //! time-distributed tail spreading (`BURST` vs `SPREAD`).
 
-use rtconv_simd::{ConvError, HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend};
+use rtconv_simd::{ConvError, HybridConfig, HybridConvolver, SimdBackend, SimdFft};
 
 fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
     let mut out = vec![0.0f32; input.len()];
@@ -22,7 +22,7 @@ fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
 fn test_set_tail_spreading_rejects_mid_cycle_transition() {
     let ir: Vec<f32> = (0..512).map(|k| (-0.01 * k as f32).exp() * 0.2).collect();
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,
@@ -70,7 +70,7 @@ fn test_hybrid_spread_arbitrary_and_partial_block_sizes() {
     let reference = ref_convolve_f64(&ir, &input);
 
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,

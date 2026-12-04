@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Zero-extra-scratch Stockham auto-sort Radix-4 / Radix-8 complex FFT passes
-//! for `SimdFixedFftBackend` (`#![no_std]`, `#![forbid(unsafe_code)]`).
+//! for `SimdFft` (`#![no_std]`, `#![forbid(unsafe_code)]`).
 //!
 //! References:
 //! - Takahashi (2019), *Fast Fourier Transform Algorithms for Parallel Computers* (auto-sort

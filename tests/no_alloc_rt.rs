@@ -19,8 +19,8 @@
 //! core code).
 
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, FilterBank, HybridConfig, HybridConvolver, MicroFftBackend,
-    SimdBackend, SimdFixedFftBackend, UniformConfig, UniformConvolver,
+    DirectConfig, DirectConvolver, FilterBank, HybridConfig, HybridConvolver, MicroFft,
+    SimdBackend, SimdFft, UniformConfig, UniformConvolver,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -92,7 +92,7 @@ fn verify_microfft_engines(backend: SimdBackend) {
     let ir = [0.25f32; 512];
     let input = [0.5f32; 128];
     let mut output = [0.0f32; 128];
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
 
     let d_cfg = DirectConfig { max_ir_len: 512 };
     let mut d_ws = vec![
@@ -248,7 +248,7 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
     let ir = [0.25f32; 1024];
     let input = [0.5f32; 128];
     let mut output = [0.0f32; 128];
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
 
     let p_cfg = UniformConfig {
         block_size: 128,
@@ -317,7 +317,7 @@ fn verify_nonuniform(backend: SimdBackend) {
     let ir = [0.25f32; 2048];
     let input = [0.5f32; 32];
     let mut output = [0.0f32; 32];
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let plan = NonUniformPlan::default_profile(2048, 32).unwrap();
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
@@ -340,20 +340,20 @@ fn verify_nonuniform(backend: SimdBackend) {
     });
 }
 
-#[cfg(feature = "fixed-q15")]
+#[cfg(feature = "q15")]
 fn verify_fixed_q15_direct() {
-    use rtconv_simd::{FixedQ15DirectConfig, FixedQ15DirectConvolver};
+    use rtconv_simd::{Q15DirectConfig, Q15DirectConvolver};
 
     let ir = [8192i16; 128];
     let input = [4096i16; 32];
     let mut output = [0i16; 32];
-    let cfg = FixedQ15DirectConfig { max_ir_len: 128 };
-    let req = FixedQ15DirectConvolver::memory_requirements(cfg).unwrap();
+    let cfg = Q15DirectConfig { max_ir_len: 128 };
+    let req = Q15DirectConvolver::memory_requirements(cfg).unwrap();
     let mut ws = vec![0i16; req.total_i16];
 
     let mut conv = None;
     assert_zero_alloc("fixed_q15_direct::prepare", || {
-        conv = Some(FixedQ15DirectConvolver::prepare(&ir, cfg, &mut ws).unwrap());
+        conv = Some(Q15DirectConvolver::prepare(&ir, cfg, &mut ws).unwrap());
     });
     let conv = conv.as_mut().unwrap();
     assert_zero_alloc("fixed_q15_direct::process_sample", || {
@@ -374,23 +374,23 @@ fn verify_fixed_q15_direct() {
     });
 }
 
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 fn verify_fixed_q15_partitioned() {
-    use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
+    use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
 
     let ir = [1024i16; 512];
     let input = [4096i16; 64];
     let mut output = [0i16; 64];
-    let cfg = FixedQ15UniformConfig {
+    let cfg = Q15UniformConfig {
         block_size: 64,
         max_ir_len: 512,
     };
-    let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
+    let req = Q15UniformConvolver::memory_requirements(cfg).unwrap();
     let mut ws = vec![0i16; req.total_i16];
 
     let mut conv = None;
     assert_zero_alloc("fixed_q15_partitioned::prepare", || {
-        conv = Some(FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap());
+        conv = Some(Q15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap());
     });
     let conv = conv.as_mut().unwrap();
     assert_zero_alloc("fixed_q15_partitioned::process_block", || {
@@ -406,20 +406,20 @@ fn verify_fixed_q15_partitioned() {
     });
 }
 
-#[cfg(feature = "fixed-nonuniform")]
+#[cfg(feature = "q15-nonuniform")]
 fn verify_fixed_q15_nonuniform() {
-    use rtconv_simd::{FixedQ15NonUniformConvolver, NonUniformPlan};
+    use rtconv_simd::{NonUniformPlan, Q15NonUniformConvolver};
 
     let ir = [512i16; 1024];
     let input = [4096i16; 32];
     let mut output = [0i16; 32];
     let plan = NonUniformPlan::default_profile(1024, 32).unwrap();
-    let req = FixedQ15NonUniformConvolver::memory_requirements(&plan).unwrap();
+    let req = Q15NonUniformConvolver::memory_requirements(&plan).unwrap();
     let mut ws = vec![0i16; req.total_i16];
 
     let mut conv = None;
     assert_zero_alloc("fixed_q15_nonuniform::prepare", || {
-        conv = Some(FixedQ15NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap());
+        conv = Some(Q15NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap());
     });
     let conv = conv.as_mut().unwrap();
     assert_zero_alloc("fixed_q15_nonuniform::process_block", || {
@@ -471,7 +471,7 @@ fn verify_auto() {
     wav.extend_from_slice(&data);
 
     // Native domain of the build: f32-domain stereo pair with an FPU, Q1.31 without one (and
-    // under `native-q31`).
+    // under `auto-q31`).
     let mut wss = vec![NativeElem::default(); 2 * workspace_len(taps)];
     let in_f = [0.25f32; 37];
     let mut out_f = [0.0f32; 37];
@@ -500,7 +500,7 @@ fn verify_auto() {
 fn verify_fixed_fft_q31() {
     use rtconv_simd::FftSize;
     use rtconv_simd::dsp::fixed::fft_q31::{
-        FixedQ31StagedFftState, fft_q31_staged_steps, irfft_q31_bfp_step_with_scratch,
+        Q31StagedFftState, fft_q31_staged_steps, irfft_q31_bfp_step_with_scratch,
         irfft_q31_bfp_with_scratch, irfft_q31_scratch_len_i32, rfft_q31_bfp_step_with_scratch,
         rfft_q31_bfp_with_scratch, rfft_q31_scratch_len_i32,
     };
@@ -530,7 +530,7 @@ fn verify_fixed_fft_q31() {
 
         assert_zero_alloc("fixed_fft_q31::staged_steps", || {
             let steps = fft_q31_staged_steps(size);
-            let mut fstate = FixedQ31StagedFftState::new();
+            let mut fstate = Q31StagedFftState::new();
             let mut exp = 0i32;
             for step in 0..steps {
                 let t_in: &[i32] = if step == 0 { &x } else { &[] };
@@ -553,7 +553,7 @@ fn verify_fixed_fft_q31() {
                     exp = e;
                 }
             }
-            let mut istate = FixedQ31StagedFftState::new();
+            let mut istate = Q31StagedFftState::new();
             let mut sats = 0u64;
             for step in 0..steps {
                 let (sr, si): (&[i32], &[i32]) = if step == 0 { (&re, &im) } else { (&[], &[]) };
@@ -581,8 +581,8 @@ fn verify_fixed_fft_q31() {
 #[cfg(rtconv_q31)]
 fn verify_fixed_q31() {
     use rtconv_simd::{
-        FixedQ31DirectConfig, FixedQ31DirectConvolver, FixedQ31NonUniformConvolver,
-        FixedQ31UniformConfig, FixedQ31UniformConvolver, NonUniformPlan,
+        NonUniformPlan, Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver,
+        Q31UniformConfig, Q31UniformConvolver,
     };
 
     // 255-tap Type I symmetric crossover-like FIR (folded path) + plain direct.
@@ -594,11 +594,11 @@ fn verify_fixed_q31() {
     }
     let input = [1 << 28; 64];
     let mut output = [0i32; 64];
-    let cfg = FixedQ31DirectConfig { max_ir_len: 255 };
+    let cfg = Q31DirectConfig { max_ir_len: 255 };
     let mut ws = vec![0i32; 3 * 255];
     let mut conv = None;
     assert_zero_alloc("fixed_q31_direct::prepare", || {
-        conv = Some(FixedQ31DirectConvolver::prepare(&sym, cfg, &mut ws).unwrap());
+        conv = Some(Q31DirectConvolver::prepare(&sym, cfg, &mut ws).unwrap());
     });
     let conv = conv.as_mut().unwrap();
     assert_zero_alloc("fixed_q31_direct::process_block", || {
@@ -611,15 +611,15 @@ fn verify_fixed_q31() {
     assert_zero_alloc("fixed_q31_direct::reset", || conv.reset());
 
     let ir = [1i32 << 20; 1024];
-    let pcfg = FixedQ31UniformConfig {
+    let pcfg = Q31UniformConfig {
         block_size: 64,
         max_ir_len: 1024,
     };
-    let preq = FixedQ31UniformConvolver::memory_requirements(pcfg).unwrap();
+    let preq = Q31UniformConvolver::memory_requirements(pcfg).unwrap();
     let mut pws = vec![0i32; preq.total_i32];
     let mut pconv = None;
     assert_zero_alloc("fixed_q31_partitioned::prepare", || {
-        pconv = Some(FixedQ31UniformConvolver::prepare(&ir, pcfg, &mut pws).unwrap());
+        pconv = Some(Q31UniformConvolver::prepare(&ir, pcfg, &mut pws).unwrap());
     });
     let pconv = pconv.as_mut().unwrap();
     assert_zero_alloc("fixed_q31_partitioned::process_block", || {
@@ -631,12 +631,12 @@ fn verify_fixed_q31() {
     assert_zero_alloc("fixed_q31_partitioned::reset", || pconv.reset());
 
     let plan = NonUniformPlan::default_profile(2048, 64).unwrap();
-    let req = FixedQ31NonUniformConvolver::memory_requirements(&plan).unwrap();
+    let req = Q31NonUniformConvolver::memory_requirements(&plan).unwrap();
     let ir2 = [1i32 << 19; 2048];
     let mut nws = vec![0i32; req.total_i32];
     let mut nconv = None;
     assert_zero_alloc("fixed_q31_nonuniform::prepare", || {
-        nconv = Some(FixedQ31NonUniformConvolver::prepare(&ir2, plan, &mut nws).unwrap());
+        nconv = Some(Q31NonUniformConvolver::prepare(&ir2, plan, &mut nws).unwrap());
     });
     let nconv = nconv.as_mut().unwrap();
     assert_zero_alloc("fixed_q31_nonuniform::process_block", || {
@@ -674,7 +674,7 @@ fn verify_fixed_q31() {
         assert_eq!(
             matches!(
                 a.info().engine,
-                rtconv_simd::auto::AutoEngine::FixedQ31Hybrid { .. }
+                rtconv_simd::auto::AutoEngine::Q31Hybrid { .. }
             ),
             hybrid,
             "{:?}",
@@ -697,8 +697,8 @@ fn verify_fixed_q31() {
 fn verify_large_ffts_f32(backend: SimdBackend) {
     use rtconv_simd::{FftBackend, FftSize};
 
-    let micro = MicroFftBackend::new();
-    let simd = SimdFixedFftBackend::new(backend);
+    let micro = MicroFft::new();
+    let simd = SimdFft::new(backend);
 
     for &size in &[
         FftSize::N512,
@@ -841,15 +841,15 @@ fn verify_large_ffts_f32(backend: SimdBackend) {
     }
 }
 
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 fn verify_large_ffts_q15() {
     use rtconv_simd::FftSize;
-    use rtconv_simd::fixed::{
-        FixedStagedFftState, fixed_fft_scratch_len_i32, fixed_fft_staged_steps,
+    use rtconv_simd::dsp::fixed::{
+        Q15StagedFftState, fixed_fft_scratch_len_i32, fixed_fft_staged_steps,
         irfft_q15_bfp_step_with_scratch, irfft_q15_bfp_with_scratch,
         rfft_q15_bfp_step_with_scratch, rfft_q15_bfp_with_scratch,
     };
-    use rtconv_simd::{FixedQ15UniformConfig, FixedQ15UniformConvolver};
+    use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
 
     for &size in &[FftSize::N512, FftSize::N1024, FftSize::N2048] {
         let n = size.len();
@@ -866,7 +866,7 @@ fn verify_large_ffts_q15() {
         });
         assert_zero_alloc("fixed_fft_large::staged_steps", || {
             let steps = fixed_fft_staged_steps(size);
-            let mut fstate = FixedStagedFftState::new();
+            let mut fstate = Q15StagedFftState::new();
             let mut exp = 0i8;
             for step in 0..steps {
                 let t_in: &[i16] = if step == 0 { &x } else { &[] };
@@ -884,7 +884,7 @@ fn verify_large_ffts_q15() {
                     exp = e;
                 }
             }
-            let mut istate = FixedStagedFftState::new();
+            let mut istate = Q15StagedFftState::new();
             let mut sats = 0u64;
             for step in 0..steps {
                 let t_out: &mut [i16] = if step + 1 == steps { &mut out } else { &mut [] };
@@ -910,15 +910,15 @@ fn verify_large_ffts_q15() {
     let ir = vec![64i16; 2048];
     let input = vec![4096i16; 1024];
     let mut output = vec![0i16; 1024];
-    let cfg = FixedQ15UniformConfig {
+    let cfg = Q15UniformConfig {
         block_size: 1024,
         max_ir_len: 2048,
     };
-    let req = FixedQ15UniformConvolver::memory_requirements(cfg).unwrap();
+    let req = Q15UniformConvolver::memory_requirements(cfg).unwrap();
     let mut ws = vec![0i16; req.total_i16];
     let mut conv = None;
     assert_zero_alloc("fixed_q15_partitioned_n2048::prepare", || {
-        conv = Some(FixedQ15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap());
+        conv = Some(Q15UniformConvolver::prepare(&ir, cfg, &mut ws).unwrap());
     });
     let conv = conv.as_mut().unwrap();
     assert_zero_alloc("fixed_q15_partitioned_n2048::process_block", || {
@@ -927,10 +927,10 @@ fn verify_large_ffts_q15() {
     });
     assert_zero_alloc("fixed_q15_partitioned_n2048::reset", || conv.reset());
 
-    #[cfg(feature = "fixed-nonuniform")]
+    #[cfg(feature = "q15-nonuniform")]
     {
         use rtconv_simd::{
-            FixedQ15NonUniformConvolver, NonUniformConfig, NonUniformPlan, NonUniformStageConfig,
+            NonUniformConfig, NonUniformPlan, NonUniformStageConfig, Q15NonUniformConvolver,
         };
         let stages = [
             NonUniformStageConfig {
@@ -965,13 +965,13 @@ fn verify_large_ffts_q15() {
             stages: &stages,
         })
         .unwrap();
-        let req = FixedQ15NonUniformConvolver::memory_requirements(&plan).unwrap();
+        let req = Q15NonUniformConvolver::memory_requirements(&plan).unwrap();
         let mut ws = vec![0i16; req.total_i16];
         let in_64 = [4096i16; 64];
         let mut out_64 = [0i16; 64];
         let mut nu = None;
         assert_zero_alloc("fixed_q15_nonuniform_n2048::prepare", || {
-            nu = Some(FixedQ15NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap());
+            nu = Some(Q15NonUniformConvolver::prepare(&ir, plan, &mut ws).unwrap());
         });
         let nu = nu.as_mut().unwrap();
         assert_zero_alloc("fixed_q15_nonuniform_n2048::process_block", || {
@@ -985,10 +985,11 @@ fn verify_large_ffts_q15() {
 
 #[cfg(feature = "nonuniform")]
 fn verify_nupc_optimizer(backend: SimdBackend) {
-    use rtconv_simd::nonuniform::{
-        BlockModePolicy, ClearancePolicy, CostModel, NonUniformConvolver, NonUniformPlan,
-        OptimizerScratchCell, block_mode_scratch_len, optimize_block_mode, optimizer_scratch_len,
-        preset_esp32_c6_q15, preset_esp32_p4_f32,
+    use rtconv_simd::NonUniformConvolver;
+    use rtconv_simd::plan::{
+        BlockModePolicy, ClearancePolicy, CostModel, NonUniformPlan, OptimizerScratchCell,
+        block_mode_scratch_len, optimize_block_mode, optimizer_scratch_len, preset_esp32_c6_q31,
+        preset_esp32_p4_f32,
     };
 
     let model = CostModel::for_backend_f32(backend);
@@ -1023,11 +1024,11 @@ fn verify_nupc_optimizer(backend: SimdBackend) {
     // Zero-scratch MCU presets
     assert_zero_alloc("nupc_optimizer::mcu_presets", || {
         black_box(preset_esp32_p4_f32(16_384, 64).unwrap());
-        black_box(preset_esp32_c6_q15(16_384, 64).unwrap());
+        black_box(preset_esp32_c6_q31(16_384, 64).unwrap());
     });
 
     // Prepare + process optimized NUPC plan with zero heap allocation
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let req = NonUniformConvolver::memory_requirements(&opt_plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let ir = vec![0.01f32; ir_len];
@@ -1088,13 +1089,13 @@ fn main() {
     verify_nonuniform(backend);
     #[cfg(feature = "nonuniform")]
     verify_nupc_optimizer(backend);
-    #[cfg(feature = "fixed-q15")]
+    #[cfg(feature = "q15")]
     verify_fixed_q15_direct();
-    #[cfg(feature = "fixed-fft")]
+    #[cfg(feature = "q15-fft")]
     verify_fixed_q15_partitioned();
-    #[cfg(feature = "fixed-fft")]
+    #[cfg(feature = "q15-fft")]
     verify_large_ffts_q15();
-    #[cfg(feature = "fixed-nonuniform")]
+    #[cfg(feature = "q15-nonuniform")]
     verify_fixed_q15_nonuniform();
     #[cfg(rtconv_fft_q31)]
     verify_fixed_fft_q31();

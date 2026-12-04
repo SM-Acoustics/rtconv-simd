@@ -5,8 +5,7 @@
 
 use rtconv_simd::{
     ConvError, DirectConfig, DirectConvolver, EngineKind, FftBackend, FftSize, HybridConfig,
-    HybridConvolver, MicroFftBackend, SimdBackend, SimdFixedFftBackend, UniformConfig,
-    UniformConvolver,
+    HybridConvolver, MicroFft, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
 };
 
 #[test]
@@ -25,7 +24,7 @@ fn test_capabilities_distinguish_scalar_vs_simd_and_fft_simd() {
     assert!(!dcaps.fft_is_simd);
     assert_eq!(dcaps.latency_samples, 0);
 
-    let micro = MicroFftBackend::new();
+    let micro = MicroFft::new();
     assert!(!micro.is_simd_accelerated());
     assert_eq!(micro.scratch_len_f32(FftSize::N64), 64);
     for size in FftSize::ALL {
@@ -47,13 +46,13 @@ fn test_capabilities_distinguish_scalar_vs_simd_and_fft_simd() {
     assert_eq!(pcaps.block_size, Some(32));
     assert_eq!(pcaps.fft_size, Some(64));
 
-    let fixed_sc = SimdFixedFftBackend::new(scalar);
+    let fixed_sc = SimdFft::new(scalar);
     assert!(!fixed_sc.is_simd_accelerated());
     assert_eq!(fixed_sc.scratch_len_f32(FftSize::N64), 64);
     #[cfg(feature = "compact-fft-rom")]
-    assert_eq!(SimdFixedFftBackend::rom_table_bytes(), 16_388);
+    assert_eq!(SimdFft::rom_table_bytes(), 16_388);
     #[cfg(not(feature = "compact-fft-rom"))]
-    assert_eq!(SimdFixedFftBackend::rom_table_bytes(), 65_504);
+    assert_eq!(SimdFft::rom_table_bytes(), 65_504);
     for size in FftSize::ALL {
         assert!(fixed_sc.supports_size(size));
         assert_eq!(fixed_sc.scratch_len_f32(size), size.len());
@@ -83,7 +82,7 @@ fn test_checked_arithmetic_overflow_fails_cleanly() {
     .unwrap_err();
     assert_eq!(err, ConvError::ArithmeticOverflow);
 
-    let fft = MicroFftBackend::new();
+    let fft = MicroFft::new();
     let err = UniformConvolver::memory_requirements(
         UniformConfig {
             block_size: 64,

@@ -37,7 +37,7 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_println::println;
 use rtconv_simd::auto::{AutoConvolver, AutoStereoConvolver, NATIVE_DOMAIN, NumericDomain};
 use rtconv_simd::{
-    FixedQ15NonUniformConvolver, FixedQ31DirectConfig, FixedQ31DirectConvolver, preset_esp32_c6_q15,
+    Q15NonUniformConvolver, Q31DirectConfig, Q31DirectConvolver, preset_esp32_c6_q31,
 };
 use scenarios::{
     BLOCK, Clock, EXPECTED, LONG_TAPS, MEDIUM_TAPS, Outcome, SCENARIOS, WS_I16_WORDS, WS_I32_WORDS,
@@ -174,7 +174,7 @@ fn run_all(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &mut Sum
 fn domain_label(d: NumericDomain) -> &'static str {
     match d {
         NumericDomain::Float32 => "f32",
-        NumericDomain::FixedQ31 => "q31",
+        NumericDomain::Q31 => "q31",
     }
 }
 
@@ -321,9 +321,9 @@ fn stack_reports(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &m
     } else {
         report_stack(summary, "auto_q31_2048", None, false);
     }
-    // Manual Q1.15 NUPC: FixedQ15NonUniformConvolver::process_block, 2,048 taps.
-    if let Ok(plan) = preset_esp32_c6_q15(LONG_TAPS, BLOCK)
-        && let Ok(mut c) = FixedQ15NonUniformConvolver::prepare_q31_with(
+    // Manual Q1.15 NUPC: Q15NonUniformConvolver::process_block, 2,048 taps.
+    if let Ok(plan) = preset_esp32_c6_q31(LONG_TAPS, BLOCK)
+        && let Ok(mut c) = Q15NonUniformConvolver::prepare_q31_with(
             LONG_TAPS,
             |k| scenarios::rephase_tap(LONG_TAPS, k),
             plan,
@@ -337,11 +337,11 @@ fn stack_reports(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &m
         report_stack(summary, "nupc_q15_2048", None, false);
     }
     // 255-tap Type I crossover, folded.
-    let cfg = FixedQ31DirectConfig {
+    let cfg = Q31DirectConfig {
         max_ir_len: XOVER_TAPS,
     };
     if let Ok(mut c) =
-        FixedQ31DirectConvolver::prepare_with(XOVER_TAPS, scenarios::type1_tap, cfg, &mut *ws32)
+        Q31DirectConvolver::prepare_with(XOVER_TAPS, scenarios::type1_tap, cfg, &mut *ws32)
     {
         let (b, ok) = measure_blocks(|| c.process_block(&x32, &mut y32).is_ok());
         report_stack(summary, "q31_direct_255_default", b, ok);

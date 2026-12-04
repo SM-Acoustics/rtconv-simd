@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Allocation-free, `no_std` FFT backend abstraction (`FftBackend`) and
-//! primary [`MicroFftBackend`] powered by `microfft 0.6.0`.
+//! primary [`MicroFft`] powered by `microfft 0.6.0`.
 //!
 //! Spectra are represented in split-complex (SoA) non-redundant format:
 //! - `spec_re` and `spec_im` each have length `N / 2 + 1` (`FftSize::spectrum_bins()`).
@@ -121,8 +121,8 @@ impl FftSize {
 
 /// Core `no_std`, allocation-free FFT backend abstraction.
 ///
-/// Designed so embedded and desktop targets use [`MicroFftBackend`] or
-/// [`crate::dsp::simd_fft::SimdFixedFftBackend`] with zero `std`/`alloc`, while external crates
+/// Designed so embedded and desktop targets use [`MicroFft`] or
+/// [`crate::dsp::simd_fft::SimdFft`] with zero `std`/`alloc`, while external crates
 /// (such as `rtconv-kernels-native`) can plug in custom FFT backends without altering the core
 /// convolver algorithms.
 pub trait FftBackend {
@@ -244,10 +244,10 @@ pub trait FftBackend {
 /// This computes the inverse transform via an `N/2`-point inner CFFT (halving work compared
 /// to `microfft::inverse::ifft_*`) while keeping peak stack usage minimal (`O(log N)` frames).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct MicroFftBackend;
+pub struct MicroFft;
 
-impl MicroFftBackend {
-    /// Creates a new `MicroFftBackend` instance.
+impl MicroFft {
+    /// Creates a new `MicroFft` instance.
     #[inline]
     pub const fn new() -> Self {
         Self
@@ -343,7 +343,7 @@ macro_rules! dispatch_microfft_inverse {
     };
 }
 
-impl FftBackend for MicroFftBackend {
+impl FftBackend for MicroFft {
     #[inline]
     fn name(&self) -> &'static str {
         "microfft-0.6.0 (radix-2 scalar)"

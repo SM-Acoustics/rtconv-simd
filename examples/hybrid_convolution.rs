@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Zero-latency hybrid FIR convolution with time-distributed FDL tail spreading.
+//! Zero-latency hybrid FIR convolution (`HybridConvolver`) with FDL tail spreading (`SPREAD`)
+//! and `SimdFft`.
+//!
+//! Run with: `cargo run --example hybrid_convolution`
 
-use rtconv_simd::{HybridConfig, HybridConvolver, SimdBackend, SimdFixedFftBackend};
+use rtconv_simd::{HybridConfig, HybridConvolver, SimdBackend, SimdFft};
 
 fn main() {
     let ir: Vec<f32> = (0..1024)
@@ -11,7 +14,7 @@ fn main() {
         .collect();
 
     let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFixedFftBackend::new(backend);
+    let fft = SimdFft::new(backend);
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,
@@ -28,8 +31,12 @@ fn main() {
     let mut output = [0.0f32; 32];
     input[0] = 1.0;
     conv.process_block(&input, &mut output).expect("block 0");
+    assert_eq!(conv.latency_samples(), 0);
+    assert!((output[0] - ir[0]).abs() < 1e-6);
+
     println!(
-        "HybridConvolver (latency={} smp, spread={}, mem={} B) first 4: {:?}",
+        "HybridConvolver (backend={}, latency={} smp, spread={}, mem={} B) first 4: {:?}",
+        backend.name(),
         conv.latency_samples(),
         conv.tail_spreading(),
         req.total_bytes,

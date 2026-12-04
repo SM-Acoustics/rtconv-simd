@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Without the `approx-q31-direct` feature nothing changes: a Type I filter that the cost model
+//! Without the `q31-approx-direct` feature nothing changes: a Type I filter that the cost model
 //! sends to the direct engine (up to about 230 taps on the ESP32-C6 profile) still runs the exact
 //! engine, bit for bit; past that length the hybrid takes over (`tests/auto_convolver.rs`).
-#![cfg(all(feature = "auto", rtconv_q31, not(feature = "approx-q31-direct")))]
+#![cfg(all(feature = "auto", rtconv_q31, not(feature = "q31-approx-direct")))]
 
 use rtconv_simd::auto::{AutoConvolver, AutoEngine, engine_len_q31};
-use rtconv_simd::{FixedQ31DirectConfig, FixedQ31DirectConvolver};
+use rtconv_simd::{Q31DirectConfig, Q31DirectConvolver};
 
 #[test]
 fn type1_filter_stays_on_the_exact_engine_by_default() {
@@ -27,12 +27,12 @@ fn type1_filter_stays_on_the_exact_engine_by_default() {
         .collect();
     let mut ws = vec![0i32; engine_len_q31(TAPS)];
     let mut c = AutoConvolver::prepare_q31_domain(TAPS, |i| h[i], 0, &mut ws).unwrap();
-    assert_eq!(c.info().engine, AutoEngine::FixedQ31Direct);
+    assert_eq!(c.info().engine, AutoEngine::Q31Direct);
     let mut y = vec![0i32; x.len()];
     c.process_i32(&x, &mut y).unwrap();
     let mut we = vec![0i32; 3 * TAPS];
-    let cfg = FixedQ31DirectConfig { max_ir_len: TAPS };
-    let mut e = FixedQ31DirectConvolver::prepare_unfolded(&h, cfg, &mut we).unwrap();
+    let cfg = Q31DirectConfig { max_ir_len: TAPS };
+    let mut e = Q31DirectConvolver::prepare_unfolded(&h, cfg, &mut we).unwrap();
     let mut want = vec![0i32; x.len()];
     e.process_block(&x, &mut want).unwrap();
     assert_eq!(y, want, "default build must stay bit-exact");

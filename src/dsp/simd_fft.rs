@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Embedded `#![no_std]`, zero-allocation SIMD FFT backend (`SimdFixedFftBackend`)
+//! Embedded `#![no_std]`, zero-allocation SIMD FFT backend (`SimdFft`)
 //! for `N = 64 ..= 16384` using `fearless_simd 1.3.0`.
 //!
 //! ## Design
@@ -40,12 +40,12 @@ use fearless_simd_macros::simd;
 
 /// Allocation-free, `#![no_std]` SIMD FFT backend supporting `N = 64 ..= 16384`.
 #[derive(Clone, Copy, Debug)]
-pub struct SimdFixedFftBackend {
+pub struct SimdFft {
     backend: SimdBackend,
 }
 
-impl SimdFixedFftBackend {
-    /// Creates a new `SimdFixedFftBackend` bound to a pre-validated [`SimdBackend`].
+impl SimdFft {
+    /// Creates a new `SimdFft` bound to a pre-validated [`SimdBackend`].
     #[inline]
     pub const fn new(backend: SimdBackend) -> Self {
         Self { backend }
@@ -1450,13 +1450,13 @@ fn rfft_inverse_simd_impl<S: Simd>(
     stockham_r4_final_inv_interleave_simd(simd, sc_re, sc_im, time_out, m);
 }
 
-impl FftBackend for SimdFixedFftBackend {
+impl FftBackend for SimdFft {
     #[inline]
     fn name(&self) -> &'static str {
         if self.backend.is_scalar() || self.backend.level().is_fallback() {
-            "simd_fixed_fft (no_std scalar)"
+            "simd_fft (no_std scalar)"
         } else {
-            "simd_fixed_fft (no_std fearless_simd 1.3)"
+            "simd_fft (no_std fearless_simd 1.3)"
         }
     }
 

@@ -6,7 +6,7 @@
 
 pub mod f32;
 pub mod mimo;
-#[cfg(feature = "fixed-fft")]
+#[cfg(feature = "q15-fft")]
 pub mod q15;
 #[cfg(rtconv_q31)]
 pub mod q31;

@@ -5,7 +5,7 @@
 //! mono/stereo, raw `.bin` float auto-detection, explicit raw integers, text/CSV variants, and
 //! negative cases. Fixtures are synthesized byte-for-byte from the RIFF specification.
 
-use rtconv_simd::artifact::{
+use rtconv_simd::formats::artifact::{
     ArtifactError, Container, FirArtifact, RawFloatPolicy, SampleEncoding,
 };
 

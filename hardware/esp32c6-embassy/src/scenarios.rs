@@ -14,9 +14,8 @@
 
 use rtconv_simd::auto::{AutoConvolver, AutoEngine};
 use rtconv_simd::{
-    ConvError, FixedQ15NonUniformConvolver, FixedQ31ApproxDirectConfig,
-    FixedQ31ApproxDirectConvolver, FixedQ31DirectConfig, FixedQ31DirectConvolver,
-    FixedQ31NonUniformConvolver, preset_esp32_c6_q15,
+    ConvError, Q15NonUniformConvolver, Q31ApproxDirectConfig, Q31ApproxDirectConvolver,
+    Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver, preset_esp32_c6_q31,
 };
 
 /// Samples per processing block (`1.333 ms` at 48 kHz).
@@ -231,13 +230,13 @@ pub enum Scenario {
     /// `AutoConvolver` from a 2,048-tap PCM32 WAV, `i32` workspace (FPU-less default domain),
     /// `process_i32`.
     AutoQ31Long,
-    /// Case A: 255-tap Type I in `FixedQ31DirectConvolver`, folded.
+    /// Case A: 255-tap Type I in `Q31DirectConvolver`, folded.
     XoverQ31Folded,
     /// Case A: same filter, unfolded (must hash identically to the folded run).
     XoverQ31Unfolded,
-    /// Case B: 1,024 taps, `FixedQ31NonUniformConvolver`, `preset_esp32_c6_q15(1024, 64)`.
+    /// Case B: 1,024 taps, `Q31NonUniformConvolver`, `preset_esp32_c6_q31(1024, 64)`.
     NupcQ31Medium,
-    /// Case B: 1,024 taps, `FixedQ15NonUniformConvolver` (manual), same plan.
+    /// Case B: 1,024 taps, `Q15NonUniformConvolver` (manual), same plan.
     NupcQ15Medium,
     /// Case B: 2,048 taps, Q1.31.
     NupcQ31Long,
@@ -290,8 +289,8 @@ pub const WS_I32_WORDS: usize = max(
     rtconv_simd::auto::workspace_len_q31(LONG_TAPS),
     2 * rtconv_simd::auto::workspace_len_q31(MEDIUM_TAPS),
 );
-/// Words of the shared `i16` workspace for the manual `FixedQ15NonUniformConvolver` scenarios
-/// (`preset_esp32_c6_q15(2048, 64)` needs `13,174` words).
+/// Words of the shared `i16` workspace for the manual `Q15NonUniformConvolver` scenarios
+/// (`preset_esp32_c6_q31(2048, 64)` needs `13,174` words).
 pub const WS_I16_WORDS: usize = 13_312;
 
 const fn max(a: usize, b: usize) -> usize {
@@ -313,7 +312,7 @@ pub fn run<C: Clock>(
             let mut c = AutoConvolver::from_bytes(wav, 0, ws32)?;
             // 2,048 taps at 64-sample blocks: the cost model of the C6 (measured) picks the
             // hybrid with `B = 64` (346k cycles per block against the NUPC's 462k).
-            if c.info().engine != (AutoEngine::FixedQ31Hybrid { block_size: 64 }) {
+            if c.info().engine != (AutoEngine::Q31Hybrid { block_size: 64 }) {
                 return Err(ConvError::InvalidStateTransition);
             }
             let mut out = drive_q31(clock, seed, |x, y| c.process_i32(x, y))?;
@@ -321,7 +320,7 @@ pub fn run<C: Clock>(
             Ok(out)
         }
         Scenario::XoverQ31Folded | Scenario::XoverQ31Unfolded => {
-            let cfg = FixedQ31DirectConfig {
+            let cfg = Q31DirectConfig {
                 max_ir_len: XOVER_TAPS,
             };
             // Same seed for both runs: folded and unfolded must produce identical output.
@@ -331,9 +330,9 @@ pub fn run<C: Clock>(
                 *h = type1_tap(k);
             }
             let mut c = if scenario == Scenario::XoverQ31Folded {
-                FixedQ31DirectConvolver::prepare_folded(ir, cfg, ws)?
+                Q31DirectConvolver::prepare_folded(ir, cfg, ws)?
             } else {
-                FixedQ31DirectConvolver::prepare_unfolded(ir, cfg, ws)?
+                Q31DirectConvolver::prepare_unfolded(ir, cfg, ws)?
             };
             let mut out = drive_q31(clock, seed, |x, y| c.process_block(x, y))?;
             out.saturations += c.saturation_count();
@@ -345,8 +344,8 @@ pub fn run<C: Clock>(
             } else {
                 LONG_TAPS
             };
-            let plan = preset_esp32_c6_q15(len, BLOCK)?;
-            let mut c = FixedQ31NonUniformConvolver::prepare_with(
+            let plan = preset_esp32_c6_q31(len, BLOCK)?;
+            let mut c = Q31NonUniformConvolver::prepare_with(
                 len,
                 |k| rephase_tap(len, k),
                 plan,
@@ -363,8 +362,8 @@ pub fn run<C: Clock>(
             } else {
                 LONG_TAPS
             };
-            let plan = preset_esp32_c6_q15(len, BLOCK)?;
-            let mut c = FixedQ15NonUniformConvolver::prepare_q31_with(
+            let plan = preset_esp32_c6_q31(len, BLOCK)?;
+            let mut c = Q15NonUniformConvolver::prepare_q31_with(
                 len,
                 |k| rephase_tap(len, k),
                 plan,
@@ -387,10 +386,10 @@ pub fn run_approx<C: Clock>(clock: &C, ws32: &mut [i32]) -> Result<Outcome, Conv
     for (k, h) in ir.iter_mut().enumerate() {
         *h = type1_tap(k);
     }
-    let cfg = FixedQ31ApproxDirectConfig {
+    let cfg = Q31ApproxDirectConfig {
         max_ir_len: XOVER_TAPS,
     };
-    let mut c = FixedQ31ApproxDirectConvolver::prepare(ir, cfg, ws)?;
+    let mut c = Q31ApproxDirectConvolver::prepare(ir, cfg, ws)?;
     let mut out = drive_q31(clock, Scenario::XoverQ31Folded.seed(), |x, y| {
         c.process_block(x, y)
     })?;
@@ -398,11 +397,11 @@ pub fn run_approx<C: Clock>(clock: &C, ws32: &mut [i32]) -> Result<Outcome, Conv
     Ok(out)
 }
 
-/// The same crossover through `AutoConvolver::from_bytes` with the `approx-q31-direct` feature:
+/// The same crossover through `AutoConvolver::from_bytes` with the `q31-approx-direct` feature:
 /// a 255-tap Type I WAV artifact must make the automatic layer pick the approximate engine
 /// (the production dispatch path), with the same filter and noise as [`run_approx`]. The artifact loader applies no gain shift to it, so the output hash must equal
 /// [`EXPECTED_APPROX`].
-#[cfg(feature = "approx-q31-direct")]
+#[cfg(feature = "q31-approx-direct")]
 #[allow(dead_code)]
 pub fn run_auto_approx<C: Clock>(
     clock: &C,
@@ -412,7 +411,7 @@ pub fn run_auto_approx<C: Clock>(
     let bytes = &mut wav[..wav_bytes(XOVER_TAPS)];
     write_type1_wav(bytes);
     let mut c = AutoConvolver::from_bytes(bytes, 0, ws32)?;
-    if c.info().engine != AutoEngine::FixedQ31ApproxDirect {
+    if c.info().engine != AutoEngine::Q31ApproxDirect {
         return Err(ConvError::InvalidStateTransition);
     }
     let mut out = drive_q31(clock, Scenario::XoverQ31Folded.seed(), |x, y| {
@@ -428,7 +427,7 @@ pub const EXPECTED_APPROX: u64 = 0xef9a_5399_0c2b_e59b;
 /// Output hashes computed on the host (`tests/esp32c6_device_scenarios.rs` asserts them), in
 /// the order of [`SCENARIOS`]. The device must reproduce every one.
 pub const EXPECTED: [u64; 7] = [
-    0xd5a049248c1516a2, // auto_q31_2048_i32 (FixedQ31Hybrid B = 64, selected by the C6 cost model)
+    0xd5a049248c1516a2, // auto_q31_2048_i32 (Q31Hybrid B = 64, selected by the C6 cost model)
     0xdb93a6d007741614, // xover_q31_255_folded
     0xdb93a6d007741614, // xover_q31_255_unfolded (identical by construction)
     0x7ede4d4e3bc3f867, // nupc_q31_1024

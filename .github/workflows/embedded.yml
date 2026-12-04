@@ -37,16 +37,16 @@ jobs:
         run: cargo build --release --lib --no-default-features --target ${{ matrix.target }}
       - name: Default features (auto + NUPC; Q1.31 on FPU-less targets, no Q1.15)
         run: cargo build --release --lib --target ${{ matrix.target }}
-      - name: Public Q1.31 BFP real FFT standalone (fixed-fft-q31)
-        run: cargo build --release --lib --no-default-features --features fixed-fft-q31 --target ${{ matrix.target }}
-      - name: Legacy manual Q1.15 stack without auto
-        run: cargo build --release --lib --no-default-features --features fixed-nonuniform --target ${{ matrix.target }}
-      - name: Q1.31 engines and native Q1.31 auto domain
+      - name: Public Q1.31 BFP real FFT standalone (q31-fft)
+        run: cargo build --release --lib --no-default-features --features q31-fft --target ${{ matrix.target }}
+      - name: Opt-in manual Q1.15 stack without auto (q15-nonuniform)
+        run: cargo build --release --lib --no-default-features --features q15-nonuniform --target ${{ matrix.target }}
+      - name: Q1.31 engines and forced Q1.31 auto domain (q31 / auto-q31)
         run: |
-          cargo build --release --lib --no-default-features --features fixed-q31 --target ${{ matrix.target }}
-          cargo build --release --lib --features native-q31 --target ${{ matrix.target }}
-      - name: Opt-in approximate Q1.31 auto selection (approx-q31-direct)
-        run: cargo build --release --lib --no-default-features --features approx-q31-direct --target ${{ matrix.target }}
+          cargo build --release --lib --no-default-features --features q31 --target ${{ matrix.target }}
+          cargo build --release --lib --features auto-q31 --target ${{ matrix.target }}
+      - name: Opt-in approximate Q1.31 auto selection (q31-approx-direct)
+        run: cargo build --release --lib --no-default-features --features q31-approx-direct --target ${{ matrix.target }}
 
   esp32c6-harness:
     name: ESP32-C6 bare-metal harness (compile-only)
@@ -72,18 +72,18 @@ jobs:
         run: |
           host="$(rustc -vV | sed -n 's/^host: //p')"
           bin="$(rustc --print sysroot)/lib/rustlib/$host/bin"
-          GUARD_LABEL="default, Q1.31 auto" EXTRA_FORBIDDEN="FixedQ15 fft_q15" \
+          GUARD_LABEL="default, Q1.31 auto" EXTRA_FORBIDDEN="Q15Direct Q15Uniform Q15NonUniform fft_q15" \
             LLVM_NM="$bin/llvm-nm" LLVM_SIZE="$bin/llvm-size" \
             scripts/check-no-fpu-binary.sh \
             hardware/esp32c6/target/riscv32imac-unknown-none-elf/release/rtconv-esp32c6-harness 81196
-      # Legacy manual Q1.15 engines (`fixed-nonuniform`): same guard and budget, no Q1.31 engine
+      # Opt-in manual Q1.15 engines (`q15-nonuniform`): same guard and budget, no Q1.31 engine
       # and no AutoConvolver linked.
       - name: Build manual Q1.15 engines and guard them (no Q1.31 engine, no soft-float, budget)
         run: |
           (cd hardware/esp32c6 && cargo build --release --no-default-features --features manual-q15)
           host="$(rustc -vV | sed -n 's/^host: //p')"
           bin="$(rustc --print sysroot)/lib/rustlib/$host/bin"
-          GUARD_LABEL="manual-q15" EXTRA_FORBIDDEN="FixedQ31 q31_nonuniform q31_direct AutoConvolver" \
+          GUARD_LABEL="manual-q15" EXTRA_FORBIDDEN="Q31Direct Q31Uniform Q31Hybrid Q31NonUniform q31_nonuniform q31_direct AutoConvolver" \
             LLVM_NM="$bin/llvm-nm" LLVM_SIZE="$bin/llvm-size" \
             scripts/check-no-fpu-binary.sh \
             hardware/esp32c6/target/riscv32imac-unknown-none-elf/release/rtconv-esp32c6-harness 81196
@@ -94,7 +94,7 @@ jobs:
         run: cargo build --release --locked
       - name: Build the firmware with the approximate auto dispatch (compile check only)
         working-directory: hardware/esp32c6-embassy
-        run: cargo build --release --locked --features approx-q31-direct
+        run: cargo build --release --locked --features q31-approx-direct
       - name: Build the firmware with the engine x taps cycle sweep (compile check only)
         working-directory: hardware/esp32c6-embassy
         run: cargo build --release --locked --features sweep
