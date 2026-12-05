@@ -134,7 +134,7 @@ Typed errors (`ArtifactError`) cover truncation, unsupported formats, non-finite
 | `q31` | `Q31DirectConvolver` (FIR Type I folding), `Q31UniformConvolver`, `Q31HybridConvolver`, `Q31NonUniformConvolver`, `AutoElem for i32`; implies `nonuniform` and `q31-fft` (zero Q1.15 dependency) | No |
 | `auto-q31` | Forces the Q1.31 auto domain on any target (already the FPU-less default) | No |
 | `q31-approx-direct` | **Opt-in, not bit-exact**: in the Q1.31 domain `AutoConvolver` runs the approximate `Q31ApproxDirect` engine (about 2.7x faster on the ESP32-C6) for Type I filters up to 256 taps that it accepts; reported in `info().engine`. Features unify across a dependency graph, so a library should not enable it for its users ([docs](./docs/Q31-APPROX-DIRECT.md)) | No |
-| `compact-fft-rom` | Replaces `SimdFft`'s default `65,504 B` contiguous per-stage twiddle ROM with a `16,388 B` quarter-wave ROM for Flash-constrained FPU MCUs | No |
+| `compact-fft-rom` | Replaces `SimdFft`'s default `163,616 B` twiddle ROM (`65,504 B` `W^1` + `98,112 B` packed `TW_R4_PKT`) with a `16,388 B` quarter-wave ROM for Flash-constrained FPU MCUs | No |
 | `nonuniform` | `NonUniformConvolver`, `NonUniformPlan`, `NonUniformBudget`, `NonUniformScheduler` | No |
 | `q15` | *(Legacy opt-in)* `Q15DirectConvolver` and Q1.15 helpers (manual use only) | No |
 | `q15-fft` | *(Legacy opt-in)* BFP `rfft_q15_bfp_with_scratch` / `irfft_q15_bfp_with_scratch` (`N64..=N2048`, `1,026 B` ROM) and `Q15UniformConvolver` (manual use only) | No |
@@ -208,7 +208,7 @@ More: [`examples/`](./examples) (`auto_from_artifact`, `deadline_admission`, `di
 | Backend | Crate / Feature | Precision | Supported `N` | SIMD transform | External scratch | ROM / Peak stack |
 | :--- | :--- | :--- | :--- | :---: | :--- | :--- |
 | **`MicroFft`** | `rtconv-simd` (core) | `f32` | `64..=16384` | No (radix-2 + Hermitian inverse) | `N` `f32` (`256 B`–`64 KiB`) | `16,380 B` ROM / `< 256 B` stack |
-| **`SimdFft`** | `rtconv-simd` (core) | `f32` | `64..=16384` | Yes (`fearless_simd`, Stockham Radix-4/8; scalar on RISC-V) | `N` `f32` (`256 B`–`64 KiB`) | `65,504 B` ROM (`16,388 B` with `compact-fft-rom`) / `< 256 B` stack |
+| **`SimdFft`** | `rtconv-simd` (core) | `f32` | `64..=16384` | Yes (`fearless_simd`, Stockham Radix-4/8; scalar on RISC-V) | `N` `f32` (`256 B`–`64 KiB`) | `163,616 B` ROM (`16,388 B` with `compact-fft-rom`) / `< 256 B` stack |
 | **`fft_q31` (BFP-32 real-packed)** | `rtconv-simd` (`q31-fft`) | Q1.31 `i32` mantissa + `i32` exp | `64..=2048` | No (FPU-free `i32×i32→i64` butterflies) | `N + 2` fwd / `2N + 2` inv `i32` | `2,052 B` ROM / `< 512 B` stack |
 | **`fft_q15` (BFP radix-2)** | `rtconv-simd` (`q15-fft`, opt-in) | Q1.15 mantissa + `i8` exp | `64..=2048` | No (FPU-free `i32` butterflies) | `2N` `i32` / `4N` `i16` (`in ws`) | `1,026 B` ROM / `< 512 B` stack (engines) |
 | **`NativeFft`** | `rtconv-kernels-native` (`native-kernels`, opt-in workspace crate) | `f32` | `64..=16384` | Yes (vendored `pffft v1.3.2`, x86-64 SSE + AArch64/NEON) | `2N + 3` `f32` | ~128 KB setup (`malloc`) / 0 allocs in audio callback (`Linux glibc` verified on x86-64 & `ubuntu-24.04-arm`) |

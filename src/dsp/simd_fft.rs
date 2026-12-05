@@ -78,8 +78,9 @@ impl SimdFft {
         self.backend
     }
 
-    /// Exact read-only twiddle table size in bytes (`65,504 B` contiguous per-stage ROM by
-    /// default; `16,388 B` single quarter-wave ROM under `compact-fft-rom`; `0 B` bit-reversal ROM).
+    /// Exact read-only twiddle table size in bytes (`163,616 B` by default: `65,504 B` `W^1` +
+    /// `98,112 B` packed `TW_R4_PKT`; `16,388 B` single quarter-wave ROM under `compact-fft-rom`;
+    /// `0 B` bit-reversal ROM).
     #[inline]
     pub const fn rom_table_bytes() -> usize {
         rtfft::SimdFft::rom_table_bytes()

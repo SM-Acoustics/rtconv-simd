@@ -93,7 +93,7 @@ q15-fft = ["q15"]
 # Legacy opt-in Q1.15/BFP Non-Uniform Partitioned Convolver (reuses NUPC scheduler; manual use).
 q15-nonuniform = ["nonuniform", "q15-fft"]
 # Compact 16,388 B quarter-wave twiddle ROM for `SimdFft` on Flash-constrained FPU
-# MCUs, replacing the default 65,504 B contiguous per-stage twiddle tables used for unit-stride
+# MCUs, replacing the default 163,616 B twiddle tables (65,504 B W^1 + 98,112 B packed TW_R4_PKT)
 # SIMD loads.
 compact-fft-rom = ["rtfft/compact-fft-rom"]
 
@@ -101,7 +101,7 @@ compact-fft-rom = ["rtfft/compact-fft-rom"]
 fearless_simd = { version = "1.3.0", default-features = false, features = ["force_support_fallback", "libm"] }
 fearless_simd_macros = "0.1.0"
 microfft = { version = "0.6.0", default-features = false, features = ["size-16384"] }
-rtfft = { git = "https://github.com/SM-Acoustics/rtfft-rs", rev = "390bc4ef007bfbc1fdc394ce2b307e6cd4ac4eff", default-features = false }
+rtfft = { git = "https://github.com/SM-Acoustics/rtfft-rs", rev = "471033b9f55a76d0fea51af1e52d05a4b5fda9e8", default-features = false }
 
 [profile.release]
 opt-level = 3

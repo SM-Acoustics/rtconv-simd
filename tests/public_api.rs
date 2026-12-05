@@ -52,7 +52,7 @@ fn test_capabilities_distinguish_scalar_vs_simd_and_fft_simd() {
     #[cfg(feature = "compact-fft-rom")]
     assert_eq!(SimdFft::rom_table_bytes(), 16_388);
     #[cfg(not(feature = "compact-fft-rom"))]
-    assert_eq!(SimdFft::rom_table_bytes(), 65_504);
+    assert_eq!(SimdFft::rom_table_bytes(), 163_616);
     for size in FftSize::ALL {
         assert!(fixed_sc.supports_size(size));
         assert_eq!(fixed_sc.scratch_len_f32(size), size.len());

@@ -15,7 +15,7 @@ SPDX-License-Identifier: MPL-2.0
 ## Backend Architecture
 
 1. **`MicroFft`** ([`microfft 0.6.0`](https://docs.rs/microfft/0.6.0), `features = ["size-16384"]`): `#![no_std]` scalar radix-2 RFFT (`N/2` CFFT) for `N = 64..=16384` (`16,380 B` sine ROM) and zero-stack Hermitian real-FFT inverse (`rfft` on time-reversed real-symmetric input inside the caller's `N`-float external scratch; `< 256 B` peak stack).
-2. **`SimdFft`** ([`fearless_simd 1.3.0`](https://docs.rs/fearless_simd/1.3.0)): `#![no_std]` split-complex SoA FFT for `N = 64..=16384` running an `N/2`-point CFFT for **both** R2C and C2R: zero-extra-scratch Stockham auto-sort Radix-4/8 with vectorized R2C/C2R untangling and fused output interleaving for monolithic transforms, plus cache-friendly SIMD in-place DIT stages (`log2(N) - 1` steps, `0 B` extra RAM) for staged NUPC transforms. Uses contiguous per-stage `f64`-derived IEEE 754 RNE `static` ROM (`65,504 B`, or `16,388 B` quarter-wave ROM under `compact-fft-rom`) with `0 B` bit-reversal ROM.
+2. **`SimdFft`** ([`fearless_simd 1.3.0`](https://docs.rs/fearless_simd/1.3.0)): `#![no_std]` split-complex SoA FFT for `N = 64..=16384` running an `N/2`-point CFFT for **both** R2C and C2R: zero-extra-scratch Stockham auto-sort Radix-4/8 with vectorized R2C/C2R untangling and fused output interleaving for monolithic transforms, plus cache-friendly SIMD in-place DIT stages (`log2(N) - 1` steps, `0 B` extra RAM) for staged NUPC transforms. Backed by the external `rtfft` crate (`AoSoA-4` Stockham + 64 B-aligned `f64`-derived IEEE 754 RNE `static` ROM: `163,616 B` default, or `16,388 B` quarter-wave ROM under `compact-fft-rom`) with `0 B` bit-reversal ROM.
 
 ## Disassembly Verification (`PROVEN`, `HOST_ONLY`)
 
