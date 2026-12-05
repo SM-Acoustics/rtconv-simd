@@ -33,13 +33,13 @@ All core convolvers operate exclusively inside a single caller-owned workspace s
 
 | Backend | Supported `N` | Twiddle / Bitrev ROM (`.rodata`) | External Scratch | Peak Stack |
 | :--- | :--- | ---: | :--- | :--- |
-| **`SimdFft`** (`f32`) | `64..=16384` | **`65,504 B`** contiguous per-stage ROM (`16,388 B` under `compact-fft-rom`, `0 B` bitrev ROM) | `N` `f32` (`256 B`–`64.00 KiB`); `0 B` extra for staged | `< 256 B` |
+| **`SimdFft`** (`f32`) | `64..=16384` | **`163,616 B`** default `rtfft` ROM (`65,504 B` `W^1` + `98,112 B` packed `TW_R4_PKT`; `16,388 B` under `compact-fft-rom`, `0 B` bitrev ROM) | `N` `f32` (`256 B`–`64.00 KiB`); `0 B` extra for staged | `< 256 B` |
 | **`MicroFft`** (`f32`) | `64..=16384` | **`16,380 B`** (`microfft 0.6.0` `size-16384` sine table) | `N` `f32` (`256 B`–`64.00 KiB`) | `< 256 B` |
 | **`fft_q15` (`*_with_scratch`, public stand-alone API)** | `64..=2048` | **`1,026 B`** (`[i16; 513]` quarter-wave, `0 B` bitrev ROM) | `2 * N` `i32` (`512 B`–`16.00 KiB`) | `< 256 B` |
 | **`fft_q31` core (`Q15*` engines, issue #23)** | `64..=2048` | **`2,052 B`** (`[i32; 513]` Q1.31 quarter-wave) | forward `N + 2`, inverse `2 * N + 2` `i32` words (in the engine workspace) | `288 B` partitioned / `464 B` NUPC callback chain (static, RV32IMAC) |
 | **`fft_q15` (legacy `rfft_q15_bfp`)** | `64..=256` only | shares the `1,026 B` ROM (`N > 256` → `UnsupportedFftSize`) | `0 B` | `~2 KiB` (`[i32; 256] × 2`) |
 
-- **`SimdFft` twiddles**: generated in `f64` and rounded to `f32` under IEEE 754 round-to-nearest-even in `build.rs`. By default stored as contiguous per-stage first-quadrant cosine/sine tables (`TW_W1_COS` / `TW_W1_SIN`, `65,504 B`) for unit-stride SIMD loads; enabling `compact-fft-rom` switches to a single strided quarter-wave cosine table (`TW_COS_Q: [f32; 4097]`, `16,388 B`) for Flash-constrained FPU MCUs. Monolithic Stockham transforms need no bit-reversal; staged in-place DIT computes bit-reversal with `usize::reverse_bits()`.
+- **`SimdFft` twiddles**: generated in `f64` and rounded to `f32` under IEEE 754 round-to-nearest-even in `build.rs`. Owned by the external `rtfft` crate (`163,616 B` by default: 64 B-aligned `TW_W1_COS`/`TW_W1_SIN` `65,504 B` + packed Radix-4 `TW_R4_PKT` `98,112 B`); enabling `compact-fft-rom` switches to a single strided quarter-wave cosine table (`TW_COS_Q: [f32; 4097]`, `16,388 B`) for Flash-constrained FPU MCUs. Monolithic Stockham transforms need no bit-reversal; staged in-place DIT computes bit-reversal with `usize::reverse_bits()`.
 - **`MicroFft` zero-stack inverse**: uses the Hermitian real-FFT identity (`rfft` on time-reversed real-symmetric input inside the caller's `N`-float scratch), eliminating the `[f32; N]` and `[Complex32; N]` stack arrays that previously overflowed MCU stacks for large `N`.
 - **`Q15UniformConvolver` & `Q15NonUniformConvolver` peak stack**: **`< 512 B`** across all sizes `N64..=N2048` (both `i64` spectral accumulators and FFT `re`/`im` work arrays live in the caller `&mut [i16]` workspace).
 
