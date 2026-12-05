@@ -101,7 +101,7 @@ compact-fft-rom = ["rtfft/compact-fft-rom"]
 fearless_simd = { version = "1.3.0", default-features = false, features = ["force_support_fallback", "libm"] }
 fearless_simd_macros = "0.1.0"
 microfft = { version = "0.6.0", default-features = false, features = ["size-16384"] }
-rtfft = { git = "https://github.com/SM-Acoustics/rtfft-rs", rev = "471033b9f55a76d0fea51af1e52d05a4b5fda9e8", default-features = false }
+rtfft = { git = "https://github.com/SM-Acoustics/rtfft-rs", rev = "55b1fca0aae3e44937fa5eea4dbe8db2094b14a6", default-features = false }
 
 [profile.release]
 opt-level = 3

@@ -107,7 +107,7 @@ dependencies = [
 [[package]]
 name = "rtfft"
 version = "0.1.0"
-source = "git+https://github.com/SM-Acoustics/rtfft-rs?rev=471033b9f55a76d0fea51af1e52d05a4b5fda9e8#471033b9f55a76d0fea51af1e52d05a4b5fda9e8"
+source = "git+https://github.com/SM-Acoustics/rtfft-rs?rev=55b1fca0aae3e44937fa5eea4dbe8db2094b14a6#55b1fca0aae3e44937fa5eea4dbe8db2094b14a6"
 dependencies = [
  "fearless_simd",
  "fearless_simd_macros",
