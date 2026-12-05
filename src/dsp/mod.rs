@@ -18,6 +18,4 @@ pub mod fft;
 #[cfg(any(feature = "q15", rtconv_fft_q31))]
 pub mod fixed;
 pub mod simd_fft;
-mod simd_fft_stockham;
-mod simd_fft_tables;
 pub mod simd_kernels;
