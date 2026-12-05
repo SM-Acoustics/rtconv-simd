@@ -61,7 +61,7 @@ default = ["auto"]
 auto = ["nonuniform"]
 # Enables runtime CPU feature detection (`Level::new()`) via `fearless_simd/std`.
 # Core DSP processing never uses `std` or `alloc`.
-std = ["fearless_simd/std"]
+std = ["fearless_simd/std", "rtfft/std"]
 # Non-uniform partitioned convolution (NUPC) engine (`#![no_std]`, zero-alloc).
 nonuniform = []
 # Public 32-bit-mantissa Q1.31 / Block-Floating-Point real FFT (`dsp::fixed::fft_q31`,
@@ -95,12 +95,13 @@ q15-nonuniform = ["nonuniform", "q15-fft"]
 # Compact 16,388 B quarter-wave twiddle ROM for `SimdFft` on Flash-constrained FPU
 # MCUs, replacing the default 65,504 B contiguous per-stage twiddle tables used for unit-stride
 # SIMD loads.
-compact-fft-rom = []
+compact-fft-rom = ["rtfft/compact-fft-rom"]
 
 [dependencies]
 fearless_simd = { version = "1.3.0", default-features = false, features = ["force_support_fallback", "libm"] }
 fearless_simd_macros = "0.1.0"
 microfft = { version = "0.6.0", default-features = false, features = ["size-16384"] }
+rtfft = { git = "https://github.com/SM-Acoustics/rtfft-rs", rev = "390bc4ef007bfbc1fdc394ce2b307e6cd4ac4eff", default-features = false }
 
 [profile.release]
 opt-level = 3
