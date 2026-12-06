@@ -27,7 +27,7 @@ All core convolvers operate exclusively inside a single caller-owned workspace s
   - Plans/configs with `B > 1024` (`N > 2048`) are rejected explicitly with `ConvError::UnsupportedFftSize`.
 - **`Q15NonUniformConvolver`** (`feature = "q15-nonuniform"`, FDL `B ∈ {32..=1024}`):
   - `Q15NonUniformMemoryRequirements` breaks down `state_i16` (`2 * L_0` direct + single shared Q1.15 input history ring `max_s(max(2 * B_s, D_s + 1))`), `spectral_i16` (BFP spectra, exponents, and per-stage `i64` accumulators packed as `8 * bins = 4 * N + 8` `i16` words, which also host the in-place staged 32-bit-mantissa FFT (`2 * N + 4`) and IFFT (`4 * N + 4`, after normalizing the accumulators in place)), `delay_i16` (power-of-two `2 * B_s` Q1.23 output rings = `4 * B_s` `i16` words per FDL stage, summed before a single convergent RNE rounding), `scratch_i16` (`max_fft`, the shared overlap-save window — **zero separate FFT scratch and, since issue #23, no 16-bit spectrum scratch**), `total_i16`, `total_bytes`, and **`instance_bytes`**.
-  - Because per-stage `i64` accumulators and staged BFP FFT/IFFT work arrays live in the caller `&mut [i16]` workspace, `instance_bytes` stays compact (**`< 4 KiB`**, down from `~16.5 KiB` in `0.2.0`) even with `N2048` stages, and is still counted by `NonUniformBudget` memory admission.
+  - Because per-stage `i64` accumulators and staged BFP FFT/IFFT work arrays live in the caller `&mut [i16]` workspace, `instance_bytes` stays compact (**`< 4 KiB`**, down from `~16.5 KiB` previously) even with `N2048` stages, and is still counted by `NonUniformBudget` memory admission.
 
 ## ROM, External Scratch, and Peak Stack by FFT Backend
 

@@ -65,7 +65,7 @@ jobs:
         run: cargo build --release
       # Issue #32: the FPU-less build must not link the f32 auto path, legacy Q1.15 engines,
       # core's decimal-to-float tables or any soft-float routine, and .text + .rodata stays
-      # <= the size of the pre-publication 0.2.0 milestone (81,196 B).
+      # <= the 81,196 B baseline size budget.
       # The default build runs the Q1.31 auto path (FPU-less default; the harness asserts the
       # native domain at compile time). Sizes are written to the job summary.
       - name: FPU-less binary guard (forbidden symbols, no Q1.15, soft-float, size budget)

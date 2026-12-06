@@ -12,7 +12,7 @@
 #   - any symbol containing one of the space-separated substrings in $EXTRA_FORBIDDEN
 #     (e.g. `Q31Direct Q31Uniform Q31Hybrid Q31NonUniform` for manual-q15, or
 #     `Q15Direct Q15Uniform Q15NonUniform fft_q15` for auto-q31),
-#   - or more than BUDGET bytes of .text + .rodata (default 81,196 B = the pre-publication 0.2.0 milestone;
+#   - or more than BUDGET bytes of .text + .rodata (default 81,196 B baseline size budget;
 #     `none` reports the sizes without a budget, e.g. for the opt-in benchmark build).
 # Writes the section sizes (llvm-size -A) to $GITHUB_STEP_SUMMARY when set.
 #
