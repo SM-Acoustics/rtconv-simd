@@ -7,7 +7,7 @@
 //! reverse-indexed circular buffer so both the impulse response and history
 //! segments are traversed in forward unit-stride order for SIMD dot products.
 
-use crate::dsp::backend::SimdBackend;
+use crate::dsp::backend::Backend;
 use crate::dsp::simd_kernels::{
     copy_flush_tiny, dot_product_scalar, dot_two_segments_simd, fir_block_scalar, fir_block_simd,
     flush_tiny,
@@ -25,7 +25,7 @@ pub struct DirectConfig {
 
 /// Checked memory requirements for [`DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DirectMemoryRequirements {
+pub struct DirectMemoryReq {
     /// Elements reserved for impulse response coefficients.
     pub ir_len: usize,
     /// Elements reserved for the circular sample history buffer.
@@ -42,14 +42,17 @@ pub struct DirectConvolver<'a> {
     history: &'a mut [f32],
     ir_len: usize,
     write_pos: usize,
-    backend: SimdBackend,
+    backend: Backend,
 }
 
 impl<'a> DirectConvolver<'a> {
+    /// Required `&mut [f32]` workspace length (`2 * max_ir_len`) for `max_ir_len`.
+    pub fn workspace_len(max_ir_len: usize) -> Result<usize, ConvError> {
+        Ok(Self::memory_requirements(DirectConfig { max_ir_len })?.total_f32)
+    }
+
     /// Computes workspace requirements using checked arithmetic.
-    pub fn memory_requirements(
-        config: DirectConfig,
-    ) -> Result<DirectMemoryRequirements, ConvError> {
+    pub fn memory_requirements(config: DirectConfig) -> Result<DirectMemoryReq, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -61,12 +64,21 @@ impl<'a> DirectConvolver<'a> {
         let total_bytes = total_f32
             .checked_mul(core::mem::size_of::<f32>())
             .ok_or(ConvError::ArithmeticOverflow)?;
-        Ok(DirectMemoryRequirements {
+        Ok(DirectMemoryReq {
             ir_len,
             history_len,
             total_f32,
             total_bytes,
         })
+    }
+
+    /// Convenience constructor using [`Backend::auto()`] and [`DirectConfig { max_ir_len }`].
+    pub fn prepare_auto(
+        ir: &[f32],
+        max_ir_len: usize,
+        workspace: &'a mut [f32],
+    ) -> Result<Self, ConvError> {
+        Self::prepare(ir, DirectConfig { max_ir_len }, workspace, Backend::auto())
     }
 
     /// Validates inputs and initializes a `DirectConvolver` inside caller-owned `workspace`.
@@ -77,7 +89,7 @@ impl<'a> DirectConvolver<'a> {
         ir: &[f32],
         config: DirectConfig,
         workspace: &'a mut [f32],
-        backend: SimdBackend,
+        backend: Backend,
     ) -> Result<Self, ConvError> {
         let req = Self::memory_requirements(config)?;
         if ir.is_empty() {
@@ -174,6 +186,17 @@ impl<'a> DirectConvolver<'a> {
                 input,
                 output,
             );
+        }
+        Ok(())
+    }
+
+    /// Processes a slice in place (`buf.len()` samples, `<= 256 B` stack scratch, zero heap).
+    pub fn process_block_in_place(&mut self, buf: &mut [f32]) -> Result<(), ConvError> {
+        let mut tmp = [0.0f32; 64];
+        for chunk in buf.chunks_mut(64) {
+            let n = chunk.len();
+            tmp[..n].copy_from_slice(chunk);
+            self.process_block(&tmp[..n], chunk)?;
         }
         Ok(())
     }

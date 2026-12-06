@@ -8,7 +8,7 @@
 //!
 //! ## Choosing a backend
 //! [`select`] turns a [`BackendChoice`] (`Scalar`, `RustSimd`, `Native`, `Auto`) into the
-//! `SimdBackend` and `FftBackend` that the generic engines of `rtconv_simd` take, at setup time.
+//! SIMD `Backend` and `FftEngine` that the generic engines of `rtconv_simd` take, at setup time.
 //! The `Auto` rule is on [`BackendChoice`]: it never picks `Native`.
 //!
 //! ## What is, and is not, promised

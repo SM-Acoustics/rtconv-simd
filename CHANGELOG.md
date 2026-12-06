@@ -14,10 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The crate has never been published before (no release tags). Pre-publication commits prior to 2026-11-25 were under `MIT OR Apache-2.0`; this entire first release is numbered `0.1.0` under `MPL-2.0` (see `docs/LICENSING.md`).
 
-### Changed
-- **Synchronized `rtfft` dependency to modularized `main` (`d4b436f717ac82359701d17dc55186798b65795a`)**: pulls in `pass0_r8` x86 register-spill reduction (PR #5), scalar Radix-4 twiddle tiling across `kt >= 2` blocks (PR #6), AVX2 AoSoA-8 vs AoSoA-4+FMA A/B benchmark isolation (PR #7), and modularization of `rtfft` into cohesive `tables/`, `arch_policy`, and `engines/{scalar,aosoa,soa_wide,staged}/` modules (PR #8) with `SimdFft::rom_table_bytes()` unchanged (`163,616 B` default / `16,388 B` `compact-fft-rom`).
+### Added
+- **Human-ergonomic pre-1.0 public API & zero-alloc in-place processing:**
+  - Concise automatic-layer names at crate root: `Convolver`, `StereoConvolver`, `Workspace` (implementing `AsRef<[T]>` / `AsMut<[T]>`), `Hints`, `Objective`, `ConvolverInfo`, `Domain`, `SelectedEngine`, and `workspace_len` / `prepare_auto` / `prepare_auto_with` (replacing verbose `Auto*` / `NumericDomain` prefixes).
+  - Decoupled, concise FFT and FIR artifact names: `fft::{Backend, FftEngine, RtFft, RtFftPlan, MicroFft}` (with `FftSize`), `Fir` / `FirError` (with `Convolver::from_fir` / `from_fir_with`), `TailMode::{Burst, Spread}` in `HybridConvolver::prepare_with_tail_mode`, and `*MemoryReq` across all engine config/memory structs.
+  - Organized crate namespaces into cohesive submodules (`fft`, `q31`, `q15`, `nonuniform`) while keeping the primary `f32` and `auto` workflow concise at crate root.
+  - Zero-allocation in-place processing (`process_in_place`, `process_f32_in_place`, `process_i16_in_place`, `process_i32_in_place`) on `Convolver`, `StereoConvolver`, `DirectConvolver`, `UniformConvolver`, and `HybridConvolver` (verified bit-identical to out-of-place processing in `tests/in_place_equivalence.rs` and 0-alloc in `tests/no_alloc_rt.rs`).
+- **Institutional code-quality guardrails (`scripts/agentic_guard.py`):** enforces the `<= 500` LoC per-`.rs`-file anti-monolith limit, SPDX `MPL-2.0` headers, and zero internal leaks in CI with self-tests.
 
-### Changed (pre-1.0 breaking API & feature rename)
+### Changed
+- **Synchronized `rtfft` dependency to cleaned `main` (`aed8514c2cc0eaed0572901dfc48c12542970426`):** pulls in `pass0_r8` x86 register-spill reduction (PR #5), scalar Radix-4 twiddle tiling across `kt >= 2` blocks (PR #6), AVX2 AoSoA-8 vs AoSoA-4+FMA A/B benchmark isolation (PR #7), and modularization of `rtfft` into cohesive `tables/`, `arch_policy`, and `engines/{scalar,aosoa,soa_wide,staged}/` modules (PR #8) with `RtFft::rom_table_bytes()` unchanged (`163,616 B` default / `16,388 B` `compact-fft-rom`).
+- **Modularized oversized source modules (`<= 450` LoC/file):** split `src/auto/`, `src/formats/artifact/`, `src/dsp/simd_kernels/`, `src/dsp/fft/`, `src/engine/uniform/{f32,mimo}/`, `src/engine/nonuniform/{stages,q15,q31}/`, and `src/plan/{spec,optimizer}/` into cohesive single-responsibility files with zero behavioral change.
+
+### Changed (earlier pre-1.0 cleanups)
 - **Clean unambiguous pre-1.0 naming (zero `Fixed` in public types/features; `Native` reserved for FFI crates):**
   - FFT backends & staged state: `SimdFixedFftBackend` → `SimdFft`, `MicroFftBackend` → `MicroFft`, `FixedQ31StagedFftState` → `Q31StagedFftState`, `FixedStagedFftState` → `Q15StagedFftState`.
   - Fixed-point engines (plus `*Config`, `*Capabilities`, `*MemoryRequirements`): `FixedQ31*` → `Q31*` (`FixedQ31Symmetry` → `Q31Symmetry`), `FixedQ15*` → `Q15*`.

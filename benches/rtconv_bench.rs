@@ -10,12 +10,12 @@
 //! Note: Measured percentiles and observed maxima are empirical host observations,
 //! NOT formal WCET proofs.
 
-use rtconv_simd::dsp::fft::{FftBackend, FftSize, MicroFft};
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 use rtconv_simd::dsp::simd_kernels::dot_product_simd;
 use rtconv_simd::dsp::simd_kernels::{cmac_fdl_scalar, cmac_fdl_simd, dot_product_scalar};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft};
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, UniformConfig,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, TailMode, UniformConfig,
     UniformConvolver,
 };
 use std::hint::black_box;
@@ -66,18 +66,18 @@ fn make_signal(len: usize, seed: u64) -> Vec<f32> {
 }
 
 fn main() {
-    let best = SimdBackend::detect_or_baseline();
-    let scalar = SimdBackend::scalar();
+    let best = Backend::auto();
+    let scalar = Backend::scalar();
     println!("=== RTConv SIMD Benchmark Suite ===");
     println!("Detected best SIMD backend: {}", best.name());
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
         println!(
             "Available x86 backends: SSE2={}, SSE4.2={}, AVX2={}, AVX512={}",
-            SimdBackend::try_sse2().is_ok(),
-            SimdBackend::try_sse4_2().is_ok(),
-            SimdBackend::try_avx2().is_ok(),
-            SimdBackend::try_avx512().is_ok(),
+            Backend::try_sse2().is_ok(),
+            Backend::try_sse4_2().is_ok(),
+            Backend::try_avx2().is_ok(),
+            Backend::try_avx512().is_ok(),
         );
     }
     println!();
@@ -109,7 +109,7 @@ fn main() {
         let sc_ns = s_sc.median_us * 1000.0 / reps as f64;
 
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        let sse2_ns = if let Ok(sse2) = SimdBackend::try_sse2() {
+        let sse2_ns = if let Ok(sse2) = Backend::try_sse2() {
             let st = measure_us(
                 || {
                     let mut acc = 0.0f32;
@@ -129,7 +129,7 @@ fn main() {
         let sse2_ns = f64::NAN;
 
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        let avx2_ns = if let Ok(avx2) = SimdBackend::try_avx2() {
+        let avx2_ns = if let Ok(avx2) = Backend::try_avx2() {
             let st = measure_us(
                 || {
                     let mut acc = 0.0f32;
@@ -196,7 +196,7 @@ fn main() {
         );
 
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        let sse2_us = if let Ok(sse2) = SimdBackend::try_sse2() {
+        let sse2_us = if let Ok(sse2) = Backend::try_sse2() {
             measure_us(
                 || {
                     acc_re.fill(0.0);
@@ -225,7 +225,7 @@ fn main() {
         let sse2_us = f64::NAN;
 
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        let avx2_us = if let Ok(avx2) = SimdBackend::try_avx2() {
+        let avx2_us = if let Ok(avx2) = Backend::try_avx2() {
             measure_us(
                 || {
                     acc_re.fill(0.0);
@@ -476,6 +476,7 @@ fn main() {
             head_len: tail_b,
             tail_block_size: tail_b,
             max_ir_len: ir_len,
+            tail_mode: TailMode::Burst,
         };
         let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
 

@@ -3,11 +3,11 @@
 
 //! Transforms and kernels the engines are built on; no algorithmic policy lives here.
 //!
-//! - [`backend`]: [`backend::SimdBackend`], the SIMD level chosen once at preparation time.
-//! - [`fft`]: the [`fft::FftBackend`] contract and the portable `microfft` backend.
-//! - [`simd_fft`]: the `no_std` SIMD real FFT (`N64..=N16384`) over `fearless_simd`.
+//! - [`backend`]: [`backend::Backend`], the SIMD level chosen once at preparation time.
+//! - [`fft`]: the [`fft::FftEngine`] contract and the portable `microfft` backend.
+//! - [`simd_fft`]: the `no_std` SIMD real FFT (`N64..=N16384`) backed by `rtfft` ([`simd_fft::RtFft`]).
 //! - [`simd_kernels`]: dot-product and complex multiply-accumulate kernels (scalar and SIMD).
-//! - [`fixed`] (features `q31-fft`, `q31`, `q15`, `q15-fft`, or FPU-less
+//! - `fixed` (features `q31-fft`, `q31`, `q15`, `q15-fft`, or FPU-less
 //!   `auto`): the Q1.31 / BFP-32 and opt-in Q1.15 fixed-point transform cores.
 //!
 //! Capability selection (SIMD level, FPU) comes from the target (`cfg`, build script) or from

@@ -7,7 +7,7 @@
 //! returns `None` instead: "no configuration is predicted to fit".
 #![cfg(feature = "auto")]
 
-use rtconv_simd::auto::{AutoHints, AutoObjective, COST_SCALE, SelectionProfile};
+use rtconv_simd::auto::{COST_SCALE, Hints, Objective, SelectionProfile};
 
 const PROFILES: [SelectionProfile; 6] = [
     SelectionProfile::X86_SSE2,
@@ -29,8 +29,8 @@ fn an_unbounded_deadline_gives_the_plain_selection() {
     for p in PROFILES {
         for taps in TAPS {
             for l in CALLBACKS {
-                for objective in [AutoObjective::MeanLoad, AutoObjective::WorstCallback] {
-                    let hints = AutoHints::DEFAULT
+                for objective in [Objective::MeanLoad, Objective::WorstCallback] {
+                    let hints = Hints::DEFAULT
                         .with_callback_len(l)
                         .with_objective(objective);
                     assert_eq!(
@@ -55,9 +55,9 @@ fn an_unbounded_deadline_gives_the_plain_selection() {
 /// predicted worst callback inside the deadline, and a tight enough deadline gives `None`.
 #[test]
 fn the_deadline_is_monotone_and_honored_by_the_prediction() {
-    let hints = AutoHints::DEFAULT
+    let hints = Hints::DEFAULT
         .with_callback_len(64)
-        .with_objective(AutoObjective::WorstCallback);
+        .with_objective(Objective::WorstCallback);
     for p in PROFILES {
         for taps in TAPS {
             let mut feasible_before = false;
@@ -91,13 +91,13 @@ fn the_deadline_is_monotone_and_honored_by_the_prediction() {
     for taps in [256usize, 1024, 4096] {
         let d = 400_000u64;
         if let Some(engine) = p.select_f32_within(taps, &hints, d) {
-            use rtconv_simd::auto::AutoEngine;
+            use rtconv_simd::auto::SelectedEngine;
             let worst = match engine {
-                AutoEngine::Direct => p.direct(taps, 64).worst,
-                AutoEngine::Hybrid { block_size } => {
+                SelectedEngine::Direct => p.direct(taps, 64).worst,
+                SelectedEngine::Hybrid { block_size } => {
                     p.hybrid(taps, block_size, 64, true).unwrap().worst
                 }
-                AutoEngine::NonUniform => p.nupc(taps, 64).unwrap().worst,
+                SelectedEngine::NonUniform => p.nupc(taps, 64).unwrap().worst,
                 other => panic!("unexpected {other:?}"),
             };
             assert!(
@@ -116,9 +116,9 @@ fn the_deadline_is_monotone_and_honored_by_the_prediction() {
 fn the_c6_refuses_a_filter_it_cannot_run_in_real_time() {
     let p = SelectionProfile::ESP32_C6_Q31;
     let budget = 160_000_000u64 * 64 / 48_000;
-    let hints = AutoHints::DEFAULT
+    let hints = Hints::DEFAULT
         .with_callback_len(64)
-        .with_objective(AutoObjective::WorstCallback);
+        .with_objective(Objective::WorstCallback);
     assert!(p.select_q31_within(128, &hints, budget).is_some());
     assert!(
         p.select_q31_within(4096, &hints, budget).is_none(),
@@ -138,15 +138,15 @@ fn selection_profile_apis_are_overflow_free_and_enforce_auto_max_taps() {
     use rtconv_simd::auto::AUTO_MAX_TAPS;
 
     let extreme_hints = [
-        AutoHints::DEFAULT,
-        AutoHints::DEFAULT.with_callback_len(0),
-        AutoHints::DEFAULT.with_callback_len(usize::MAX),
-        AutoHints::DEFAULT
+        Hints::DEFAULT,
+        Hints::DEFAULT.with_callback_len(0),
+        Hints::DEFAULT.with_callback_len(usize::MAX),
+        Hints::DEFAULT
             .with_callback_len(0)
-            .with_objective(AutoObjective::MeanLoad),
-        AutoHints::DEFAULT
+            .with_objective(Objective::MeanLoad),
+        Hints::DEFAULT
             .with_callback_len(usize::MAX)
-            .with_objective(AutoObjective::MeanLoad),
+            .with_objective(Objective::MeanLoad),
     ];
     let extreme_taps = [0usize, 1, AUTO_MAX_TAPS, AUTO_MAX_TAPS + 1, usize::MAX];
     let extreme_deadlines = [0u64, 1, 100_000, u64::MAX - 1, u64::MAX];
@@ -202,7 +202,7 @@ fn selection_profile_apis_are_overflow_free_and_enforce_auto_max_taps() {
     extreme.kernels.ifft = [u64::MAX / 2; 9];
     extreme.kernels.cmul = [u64::MAX / 2; 9];
     extreme.kernels.cmac = [u64::MAX / 2; 9];
-    let hints = AutoHints::DEFAULT.with_callback_len(64);
+    let hints = Hints::DEFAULT.with_callback_len(64);
     assert_eq!(extreme.direct(100, 64).worst, u64::MAX);
     assert_eq!(
         extreme.select_f32_within(100, &hints, u64::MAX - 1),

@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Safe `#![no_std]` `FftBackend` over `espressif/esp-dsp` v1.8.2 `f32` radix-2 and radix-4 FFTs.
+//! Safe `#![no_std]` `FftEngine` over `espressif/esp-dsp` v1.8.2 `f32` radix-2 and radix-4 FFTs.
 
 use crate::tables::{TW_R2_BITREV, TW_R4_LINEAR, TW_R4_TABLE_SIZE, TW_REAL_Q};
 use core::ffi::c_int;
 use rtconv_kernels_esp_dsp_sys as ffi;
-use rtconv_simd::{ConvError, FftBackend, FftSize};
+use rtconv_simd::ConvError;
+use rtconv_simd::fft::{FftEngine, FftSize};
 
-/// `#![no_std]`, zero-allocation `FftBackend` powered by `espressif/esp-dsp` v1.8.2.
+/// `#![no_std]`, zero-allocation `FftEngine` powered by `espressif/esp-dsp` v1.8.2.
 ///
 /// Supports all `FftSize` values (`N64..=N16384`) with `scratch_len_f32(size) == size.len() + 3`
 /// (3 words of internal padding so the caller slice is aligned to 16 bytes for `fc32_t`) and
@@ -157,7 +158,7 @@ fn complex_fft_in_place(buf: &mut [f32], m: usize) -> Result<bool, ConvError> {
     }
 }
 
-impl FftBackend for EspDspFft {
+impl FftEngine for EspDspFft {
     fn name(&self) -> &'static str {
         #[cfg(feature = "esp-dsp-pie")]
         {

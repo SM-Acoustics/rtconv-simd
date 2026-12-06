@@ -20,7 +20,7 @@ native-kernels = ["dep:rtconv-kernels-native-sys", "rtconv-kernels-native-sys/pf
 c-asserts = ["rtconv-kernels-native-sys?/c-asserts"]
 
 [dependencies]
-# Pure Rust: the `FftBackend` contract and the Rust backends to choose from. `std` for run-time
+# Pure Rust: the `FftEngine` contract and the Rust backends to choose from. `std` for run-time
 # CPU detection.
 rtconv-simd = { path = "../..", default-features = false, features = ["std"] }
 rtconv-kernels-native-sys = { path = "../rtconv-kernels-native-sys", optional = true }

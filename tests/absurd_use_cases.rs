@@ -14,13 +14,14 @@
 #![cfg(feature = "auto")]
 
 use rtconv_simd::auto::{
-    AUTO_MAX_TAPS, AutoConvolver, AutoHints, NativeElem, engine_len_f32, engine_len_f32_with,
+    AUTO_MAX_TAPS, Convolver, Hints, NativeElem, engine_len_f32, engine_len_f32_with,
     engine_len_q31, select_f32, select_f32_with, select_q31, stereo_workspace_len, workspace_len,
     workspace_len_f32, workspace_len_q31,
 };
+use rtconv_simd::fft::{Backend, RtFft};
 use rtconv_simd::{
-    ArtifactError, ConvError, DirectConfig, DirectConvolver, FirArtifact, HybridConfig,
-    HybridConvolver, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
+    ConvError, DirectConfig, DirectConvolver, Fir, FirError, HybridConfig, HybridConvolver,
+    UniformConfig, UniformConvolver,
 };
 
 struct Rng(u64);
@@ -36,8 +37,8 @@ impl Rng {
     }
 }
 
-fn backend() -> SimdBackend {
-    SimdBackend::detect_or_baseline()
+fn backend() -> Backend {
+    Backend::detect_or_baseline()
 }
 
 /// A `DirectConvolver` for `ir` in the workspace `ws` (sized here).
@@ -60,9 +61,9 @@ fn direct<'a>(ir: &[f32], ws: &'a mut Vec<f32>) -> Result<DirectConvolver<'a>, C
 #[test]
 fn sizing_and_selection_never_overflow_on_absurd_lengths() {
     let hints = [
-        AutoHints::DEFAULT,
-        AutoHints::DEFAULT.with_callback_len(1),
-        AutoHints::DEFAULT.with_callback_len(8192),
+        Hints::DEFAULT,
+        Hints::DEFAULT.with_callback_len(1),
+        Hints::DEFAULT.with_callback_len(8192),
     ];
     let lengths = [
         0usize,
@@ -108,7 +109,7 @@ fn sizing_and_selection_never_overflow_on_absurd_lengths() {
 /// Configurations no one should send are typed errors, never a panic or a huge allocation.
 #[test]
 fn absurd_configurations_are_typed_errors() {
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     for block_size in [
         0usize,
         1,
@@ -148,6 +149,7 @@ fn absurd_configurations_are_typed_errors() {
         head_len: 64,
         tail_block_size: 128,
         max_ir_len: 1024,
+        tail_mode: rtconv_simd::TailMode::Burst,
     };
     assert_eq!(
         HybridConvolver::memory_requirements(hybrid, &fft).err(),
@@ -160,6 +162,7 @@ fn absurd_configurations_are_typed_errors() {
         head_len: 64,
         tail_block_size: 64,
         max_ir_len: usize::MAX,
+        tail_mode: rtconv_simd::TailMode::Burst,
     };
     assert!(HybridConvolver::memory_requirements(hybrid, &fft).is_err());
 }
@@ -173,13 +176,13 @@ fn one_element_short_workspace_is_a_typed_error() {
     #[cfg(not(rtconv_no_fpu))]
     {
         let mut ws = vec![0.0f32; need - 1];
-        match AutoConvolver::prepare_f32(&ir, &mut ws) {
+        match Convolver::prepare_f32(&ir, &mut ws) {
             Err(ConvError::WorkspaceTooSmall { .. }) => {}
             other => panic!("expected WorkspaceTooSmall, got {:?}", other.map(|_| ())),
         }
     }
     let _ = need;
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     let cfg = UniformConfig {
         block_size: 64,
         max_ir_len: ir.len(),
@@ -198,7 +201,7 @@ fn one_element_short_workspace_is_a_typed_error() {
 
 #[test]
 fn empty_and_non_finite_filters_are_refused_by_every_engine() {
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     let mut ws = vec![0.0f32; 1 << 16];
     let ucfg = UniformConfig {
         block_size: 64,
@@ -208,6 +211,7 @@ fn empty_and_non_finite_filters_are_refused_by_every_engine() {
         head_len: 64,
         tail_block_size: 64,
         max_ir_len: 256,
+        tail_mode: rtconv_simd::TailMode::Burst,
     };
     let dcfg = DirectConfig { max_ir_len: 256 };
     assert_eq!(
@@ -250,7 +254,7 @@ fn empty_and_non_finite_filters_are_refused_by_every_engine() {
 /// An all-zero filter and a one-tap filter, through every engine: exact zeros, and a gain.
 #[test]
 fn all_zero_and_one_tap_filters_behave_exactly() {
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     let mut rng = Rng(0x1234_5678_9ABC_DEF1);
     let x: Vec<f32> = (0..256).map(|_| rng.next_f32() * 2.0).collect();
     for (label, ir, gain) in [
@@ -280,6 +284,7 @@ fn all_zero_and_one_tap_filters_behave_exactly() {
             head_len: 64,
             tail_block_size: 64,
             max_ir_len: ir.len().max(64),
+            tail_mode: rtconv_simd::TailMode::Burst,
         };
         let req = HybridConvolver::memory_requirements(hcfg, &fft).unwrap();
         let mut wsh = vec![0.0f32; req.total_f32];
@@ -321,7 +326,7 @@ fn largest_finite_coefficients_overflow_to_infinity_without_panicking() {
         &y[..4]
     );
 
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     let cfg = UniformConfig {
         block_size: 64,
         max_ir_len: 64,
@@ -344,7 +349,7 @@ fn largest_finite_coefficients_overflow_to_infinity_without_panicking() {
 /// once. A caller that cannot trust its input must sanitize it before the engine.
 #[test]
 fn a_non_finite_sample_poisons_a_bounded_window_and_then_heals() {
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     let b = 64usize;
     let ir: Vec<f32> = (0..4 * b).map(|k| 0.9f32.powi(k as i32 / 8)).collect(); // P = 4
     for poison in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -399,7 +404,7 @@ fn a_non_finite_sample_poisons_a_bounded_window_and_then_heals() {
 /// to exact zeros; no engine ever outputs a subnormal.
 #[test]
 fn subnormal_storms_are_flushed_and_never_reach_the_output() {
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     let tiny = [1e-40f32, 5e-45, 1e-30, 1e-19];
     for &t in &tiny {
         assert!(t.abs() < rtconv_simd::dsp::simd_kernels::DENORMAL_GUARD);
@@ -433,6 +438,7 @@ fn subnormal_storms_are_flushed_and_never_reach_the_output() {
         head_len: 64,
         tail_block_size: 64,
         max_ir_len: ir.len(),
+        tail_mode: rtconv_simd::TailMode::Burst,
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
@@ -462,7 +468,7 @@ fn subnormal_storms_are_flushed_and_never_reach_the_output() {
 /// stream exactly where it was. Zero-length slices are refused, not silently accepted.
 #[test]
 fn a_refused_call_leaves_the_stream_intact() {
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     let mut rng = Rng(0xFEED_FACE_CAFE_BEEF);
     let ir: Vec<f32> = (0..300).map(|_| rng.next_f32() * 0.2).collect();
     let cfg = UniformConfig {
@@ -491,7 +497,7 @@ fn a_refused_call_leaves_the_stream_intact() {
 /// hybrid engines) gets the same output as one big call.
 #[test]
 fn one_sample_callbacks_equal_one_big_call() {
-    let fft = SimdFft::new(backend());
+    let fft = RtFft::new(backend());
     let mut rng = Rng(0x0DDB_A11C_0FFE_E123);
     let ir: Vec<f32> = (0..500).map(|_| rng.next_f32() * 0.1).collect();
     let x: Vec<f32> = (0..1024).map(|_| rng.next_f32()).collect();
@@ -499,6 +505,7 @@ fn one_sample_callbacks_equal_one_big_call() {
         head_len: 64,
         tail_block_size: 64,
         max_ir_len: ir.len(),
+        tail_mode: rtconv_simd::TailMode::Burst,
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let (mut w1, mut w2) = (vec![0.0f32; req.total_f32], vec![0.0f32; req.total_f32]);
@@ -637,7 +644,7 @@ fn hostile_artifacts_are_typed_errors_never_panics() {
 
     let (mut ok, mut err) = (0usize, 0usize);
     for (label, bytes) in &cases {
-        match FirArtifact::parse(bytes) {
+        match Fir::parse(bytes) {
             Ok(a) => {
                 ok += 1;
                 let frames = a.frames();
@@ -658,11 +665,11 @@ fn hostile_artifacts_are_typed_errors_never_panics() {
                 }
                 // Through the automatic layer with a deliberately small workspace.
                 let mut ws = vec![NativeElem::default(); 4096];
-                let _ = AutoConvolver::from_artifact::<NativeElem>(&a, 0, &mut ws);
+                let _ = Convolver::from_fir::<NativeElem>(&a, 0, &mut ws);
             }
             Err(e) => {
                 err += 1;
-                let _: ArtifactError = e;
+                let _: FirError = e;
             }
         }
     }

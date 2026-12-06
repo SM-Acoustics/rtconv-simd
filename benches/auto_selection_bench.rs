@@ -5,9 +5,9 @@
 //!
 //! For every `(taps, callback length)` of a grid it times each candidate engine
 //! (`Direct`, `Hybrid(B)` with tail spreading, cost-optimized `NonUniform`) and
-//! `AutoConvolver::prepare_f32` itself, then prints one CSV row per candidate and a regret table:
+//! `Convolver::prepare_f32` itself, then prints one CSV row per candidate and a regret table:
 //! `regret = auto / best - 1` for the mean and for the p99 callback. A negative or zero regret
-//! means `AutoConvolver` picked the best candidate of the grid point.
+//! means `Convolver` picked the best candidate of the grid point.
 //!
 //! The timer overhead (two `Instant::now()` around an empty callback) is measured once and
 //! subtracted from every sample, so the numbers are the cost of the call itself.
@@ -31,11 +31,13 @@
 /// `auto-q31`); elsewhere the bench has nothing to measure.
 #[cfg(not(rtconv_no_fpu))]
 mod bench {
-    use rtconv_simd::auto::{AutoConvolver, AutoHints, engine_len_f32_with};
-    use rtconv_simd::plan::{ClearancePolicy, CostModel, OptimizerScratchCell};
+    use rtconv_simd::auto::engine_len_f32_with;
+    use rtconv_simd::fft::{Backend, RtFft};
+    use rtconv_simd::nonuniform::{
+        ClearancePolicy, CostModel, NonUniformConvolver, NonUniformPlan, OptimizerScratchCell,
+    };
     use rtconv_simd::{
-        DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, NonUniformConvolver,
-        NonUniformPlan, SimdBackend, SimdFft,
+        Convolver, DirectConfig, DirectConvolver, Hints, HybridConfig, HybridConvolver, TailMode,
     };
     use std::hint::black_box;
     use std::time::Instant;
@@ -163,7 +165,7 @@ mod bench {
         cb: usize,
         runs: usize,
         ovh: f64,
-        backend: SimdBackend,
+        backend: Backend,
         rows: &mut Vec<Row>,
     ) {
         let ir = make_ir(taps);
@@ -181,9 +183,9 @@ mod bench {
 
         // auto (told the callback length of the row)
         {
-            let hints = AutoHints::DEFAULT.with_callback_len(cb);
+            let hints = Hints::DEFAULT.with_callback_len(cb);
             let mut ws = vec![0.0f32; engine_len_f32_with(taps, &hints)];
-            match AutoConvolver::prepare_f32_with(&ir, &mut ws, &hints) {
+            match Convolver::prepare_f32_with(&ir, &mut ws, &hints) {
                 Ok(mut a) => {
                     let eng = format!("{:?}", a.info().engine).replace(' ', "");
                     if a.process_f32(&input, &mut out).is_ok() {
@@ -232,19 +234,18 @@ mod bench {
             if b >= taps || (b < 128 && taps >= 32_768) {
                 continue;
             }
-            let fft = SimdFft::new(backend);
+            let fft = RtFft::new(backend);
             let cfg = HybridConfig {
                 head_len: b,
                 tail_block_size: b,
                 max_ir_len: taps,
+                tail_mode: TailMode::Spread,
             };
             let Ok(req) = HybridConvolver::memory_requirements(cfg, &fft) else {
                 continue;
             };
             let mut ws = vec![0.0f32; req.total_f32];
-            let Ok(mut h) =
-                HybridConvolver::prepare_with_tail_spreading(&ir, cfg, &mut ws, backend, fft, true)
-            else {
+            let Ok(mut h) = HybridConvolver::prepare(&ir, cfg, &mut ws, backend, fft) else {
                 continue;
             };
             let r: Vec<Stats> = (0..runs)
@@ -262,7 +263,7 @@ mod bench {
 
         // NonUniform, cost-optimized for this backend and callback length
         if taps > 128 {
-            let fft = SimdFft::new(backend);
+            let fft = RtFft::new(backend);
             let model = CostModel::for_backend_f32(backend);
             let max_block = {
                 let cap = (taps / 4).clamp(32, 8192);
@@ -317,7 +318,7 @@ mod bench {
             .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
             .unwrap_or_else(|| if quick { TAPS_QUICK } else { TAPS_FULL }.to_vec());
 
-        let backend = SimdBackend::detect_or_baseline();
+        let backend = Backend::auto();
         println!(
             "# rtconv-simd auto_selection_bench; HOST_ONLY; backend={}",
             backend.name()
@@ -350,7 +351,7 @@ mod bench {
         }
 
         println!("#");
-        println!("# regret of AutoConvolver (auto / best candidate - 1); 'best' is per statistic");
+        println!("# regret of Convolver (auto / best candidate - 1); 'best' is per statistic");
         println!("# taps,callback,auto_engine,tmean_regret_pct,best_tmean,p99_regret_pct,best_p99");
         for &cb in &lens {
             for &taps in &grid {

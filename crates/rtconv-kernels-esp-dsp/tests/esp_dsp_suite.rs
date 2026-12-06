@@ -10,10 +10,11 @@
 
 use core::f64::consts::PI;
 use rtconv_kernels_esp_dsp::{ESP_DSP_COMPILED, EspDspFft, dotprod_f32};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft};
+use rtconv_simd::nonuniform::{NonUniformConvolver, NonUniformPlan};
 use rtconv_simd::{
-    ConvError, FftBackend, FftSize, FilterBank, HybridConfig, HybridConvolver, MicroFft,
-    MimoConfig, MimoConvolver, NonUniformConvolver, NonUniformPlan, SimdBackend, UniformConfig,
-    UniformConvolver,
+    ConvError, FilterBank, HybridConfig, HybridConvolver, MimoConfig, MimoConvolver, TailMode,
+    UniformConfig, UniformConvolver,
 };
 
 fn random_signal(seed: u64, len: usize) -> Vec<f32> {
@@ -313,7 +314,7 @@ fn negative_bad_lengths_and_short_scratch_leave_outputs_untouched() {
 
 #[test]
 fn convolution_engines_e2e_match_f64_reference() {
-    let simd = SimdBackend::detect_or_baseline();
+    let simd = Backend::detect_or_baseline();
     let fft = EspDspFft::new();
 
     // 1. UniformConvolver across both radix-2 (B=32 -> N64, B=128 -> N256) and radix-4 (B=64 -> N128, B=256 -> N512)
@@ -345,12 +346,15 @@ fn convolution_engines_e2e_match_f64_reference() {
             head_len: 128,
             tail_block_size: 128,
             max_ir_len: 1500,
+            tail_mode: if spread {
+                TailMode::Spread
+            } else {
+                TailMode::Burst
+            },
         };
         let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
-        let mut conv =
-            HybridConvolver::prepare_with_tail_spreading(&ir, cfg, &mut ws, simd, fft, spread)
-                .unwrap();
+        let mut conv = HybridConvolver::prepare(&ir, cfg, &mut ws, simd, fft).unwrap();
         let mut out = vec![0.0f32; input.len()];
         for (ib, ob) in input.chunks(32).zip(out.chunks_mut(32)) {
             conv.process_block(ib, ob).unwrap();

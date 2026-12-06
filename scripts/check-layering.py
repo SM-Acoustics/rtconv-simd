@@ -36,7 +36,7 @@ ALLOWED = {
     "error": set(),
 }
 # (from, to): reason. `ConvError::Artifact` makes the core error type know the file-format layer.
-DEBT = {("error", "formats"): "ConvError::Artifact(ArtifactError); see docs/ARCHITECTURE.md, phase 2"}
+DEBT = {("error", "formats"): "ConvError::Artifact(FirError); see docs/ARCHITECTURE.md, phase 2"}
 
 
 def layer_of(path):
@@ -88,7 +88,7 @@ def self_test():
     assert scan(bad_legacy)[0], "legacy-path import not rejected"
     hidden = {"src/dsp/fft.rs": "// use crate::engine::x;\n#[cfg(test)]\nmod t { use crate::engine::y; }"}
     assert scan(hidden)[0] == [], "comments and test modules must be ignored"
-    debt = {"src/error.rs": "use crate::formats::artifact::ArtifactError;"}
+    debt = {"src/error.rs": "use crate::formats::artifact::FirError;"}
     problems, debts = scan(debt)
     assert problems == [] and debts == {("error", "formats")}, "known debt not tracked"
     print("check-layering self-test: 6 PASS")

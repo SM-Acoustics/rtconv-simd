@@ -12,7 +12,7 @@
 //! and its saturation counter must equal the oracle's.
 #![cfg(rtconv_q31)]
 
-use rtconv_simd::{Q31DirectConfig, Q31DirectConvolver};
+use rtconv_simd::q31::{Q31DirectConfig, Q31DirectConvolver};
 
 struct Rng(u64);
 impl Rng {

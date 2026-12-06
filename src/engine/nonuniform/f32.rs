@@ -7,34 +7,49 @@ use super::stages::{
     WorkspaceLayout, direct_stage_process_sample, fdl_stage_run_cmac, fdl_stage_run_ifft_steps,
     fdl_stage_run_rfft_steps,
 };
-use crate::dsp::backend::SimdBackend;
-use crate::dsp::fft::FftBackend;
-use crate::dsp::fft::FftSize;
+use crate::dsp::backend::Backend;
+use crate::dsp::fft::{FftEngine, FftSize};
+use crate::dsp::simd_fft::RtFft;
 use crate::error::ConvError;
 use crate::plan::{
-    BudgetVerdict, NonUniformBudget, NonUniformCapabilities, NonUniformMemoryRequirements,
-    NonUniformPlan, NonUniformScheduler, NonUniformStageKind, StageWorkItem,
-    compute_f32_memory_requirements,
+    BudgetVerdict, NonUniformBudget, NonUniformCapabilities, NonUniformMemoryReq, NonUniformPlan,
+    NonUniformScheduler, NonUniformStageKind, StageWorkItem, compute_f32_memory_requirements,
 };
 
 /// Zero-latency, caller-allocated Non-Uniform Partitioned Convolver (`f32`).
-pub struct NonUniformConvolver<'a, F: FftBackend> {
+pub struct NonUniformConvolver<'a, F: FftEngine = RtFft> {
     plan: NonUniformPlan,
     layout: WorkspaceLayout,
     scheduler: NonUniformScheduler,
     workspace: &'a mut [f32],
-    backend: SimdBackend,
+    backend: Backend,
     fft: F,
     active_ir_len: usize,
     budget_verdict: BudgetVerdict,
 }
 
-impl<'a, F: FftBackend> NonUniformConvolver<'a, F> {
+impl<'a> NonUniformConvolver<'a, RtFft> {
+    /// Required `&mut [f32]` workspace elements for `plan` using [`RtFft`].
+    pub fn workspace_len(plan: &NonUniformPlan) -> Result<usize, ConvError> {
+        Ok(Self::memory_requirements(plan, &RtFft::auto())?.total_f32)
+    }
+
+    /// Initializes [`NonUniformConvolver`] with [`Backend::auto()`] and [`RtFft::auto()`].
+    pub fn prepare_auto(
+        ir: &[f32],
+        plan: NonUniformPlan,
+        workspace: &'a mut [f32],
+    ) -> Result<Self, ConvError> {
+        Self::prepare(ir, plan, workspace, Backend::auto(), RtFft::auto())
+    }
+}
+
+impl<'a, F: FftEngine> NonUniformConvolver<'a, F> {
     /// Calculates the exact caller-supplied workspace size required for `plan` and `fft`.
     pub fn memory_requirements(
         plan: &NonUniformPlan,
         fft: &F,
-    ) -> Result<NonUniformMemoryRequirements, ConvError> {
+    ) -> Result<NonUniformMemoryReq, ConvError> {
         compute_f32_memory_requirements(plan, fft)
     }
 
@@ -47,7 +62,7 @@ impl<'a, F: FftBackend> NonUniformConvolver<'a, F> {
         ir: &[f32],
         plan: NonUniformPlan,
         workspace: &'a mut [f32],
-        backend: SimdBackend,
+        backend: Backend,
         fft: F,
     ) -> Result<Self, ConvError> {
         Self::prepare_with_budget(ir, plan, None, workspace, backend, fft)
@@ -60,7 +75,7 @@ impl<'a, F: FftBackend> NonUniformConvolver<'a, F> {
         plan: NonUniformPlan,
         budget: Option<NonUniformBudget>,
         workspace: &'a mut [f32],
-        backend: SimdBackend,
+        backend: Backend,
         fft: F,
     ) -> Result<Self, ConvError> {
         if ir.is_empty() {
@@ -189,6 +204,14 @@ impl<'a, F: FftBackend> NonUniformConvolver<'a, F> {
         }
         for (&x, y_out) in input.iter().zip(output.iter_mut()) {
             *y_out = self.process_sample_inner(x)?;
+        }
+        Ok(())
+    }
+
+    /// Processes an arbitrary-length buffer in place (`0 B` extra stack, zero heap).
+    pub fn process_block_in_place(&mut self, buf: &mut [f32]) -> Result<(), ConvError> {
+        for sample in buf.iter_mut() {
+            *sample = self.process_sample_inner(*sample)?;
         }
         Ok(())
     }

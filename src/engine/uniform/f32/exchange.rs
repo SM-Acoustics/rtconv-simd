@@ -38,7 +38,7 @@
 //! prepare the engine with a filter zero-padded to the longest length you will need.
 
 use super::{UniformConfig, UniformConvolver};
-use crate::dsp::fft::{FftBackend, FftSize};
+use crate::dsp::fft::{FftEngine, FftSize};
 use crate::dsp::simd_kernels::{
     cmac_fdl_scalar, cmac_fdl_simd, copy_flush_tiny, flush_tiny_in_place,
 };
@@ -71,10 +71,7 @@ pub struct FilterBank<'a> {
 
 impl<'a> FilterBank<'a> {
     /// `f32` elements of caller workspace a bank for `config` needs.
-    pub fn workspace_len<F: FftBackend>(
-        config: UniformConfig,
-        fft: &F,
-    ) -> Result<usize, ConvError> {
+    pub fn workspace_len<F: FftEngine>(config: UniformConfig, fft: &F) -> Result<usize, ConvError> {
         let req = UniformConvolver::<F>::memory_requirements(config, fft)?;
         let n = req.fft_size.len();
         req.ir_spectra_f32
@@ -85,7 +82,7 @@ impl<'a> FilterBank<'a> {
     }
 
     /// Creates an empty bank (not ready) in `workspace`; `config` must be the engine's.
-    pub fn new<F: FftBackend>(
+    pub fn new<F: FftEngine>(
         config: UniformConfig,
         workspace: &'a mut [f32],
         fft: &F,
@@ -128,7 +125,7 @@ impl<'a> FilterBank<'a> {
     /// Transforms `ir` into the bank (Class B: runs FFTs, never allocates). On error the bank is
     /// left not ready. `fft` may be a separate instance from the engine's, so this can run on
     /// another thread.
-    pub fn prepare<F: FftBackend>(&mut self, ir: &[f32], fft: &F) -> Result<(), ConvError> {
+    pub fn prepare<F: FftEngine>(&mut self, ir: &[f32], fft: &F) -> Result<(), ConvError> {
         self.ready = false;
         let b = self.block_size;
         if ir.is_empty() {
@@ -207,7 +204,7 @@ fn crossfade_spectra(y0_re: &mut [f32], y0_im: &mut [f32], y1_re: &[f32], y1_im:
     }
 }
 
-impl<'a, F: FftBackend> UniformConvolver<'a, F> {
+impl<'a, F: FftEngine> UniformConvolver<'a, F> {
     /// Processes one block while exchanging the filter for the one in `next`.
     ///
     /// The output is `(1 − g)·y0 + g·y1` with `y0` the old filter's and `y1` the new filter's

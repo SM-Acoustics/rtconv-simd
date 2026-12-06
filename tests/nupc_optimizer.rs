@@ -17,16 +17,17 @@
 //!    (`-60 dBFS` & `-1 dBFS`) verification for optimized `f32` and `Q1.15` NUPC plans.
 #![cfg(feature = "nonuniform")]
 
+use rtconv_simd::fft::{Backend, RtFft};
 use rtconv_simd::plan::{
     BlockModePolicy, ClearancePolicy, CostModel, NonUniformConfig, NonUniformPlan,
     NonUniformScheduler, NonUniformStageConfig, NonUniformStageKind, OPTIMIZER_BLOCK_SIZES,
     OptimizerScratchCell, StageWorkItem, block_mode_scratch_len, optimize_block_mode,
     optimizer_scratch_len, preset_esp32_c6_q31, preset_esp32_p4_f32,
 };
-use rtconv_simd::{ConvError, NonUniformConvolver, SimdBackend, SimdFft};
+use rtconv_simd::{ConvError, NonUniformConvolver};
 
 #[cfg(feature = "q15-nonuniform")]
-use rtconv_simd::Q15NonUniformConvolver;
+use rtconv_simd::q15::Q15NonUniformConvolver;
 
 fn optimize_helper(
     ir_len: usize,
@@ -34,7 +35,7 @@ fn optimize_helper(
     max_block_size: usize,
     model: &CostModel,
     policy: ClearancePolicy,
-) -> (NonUniformPlan, rtconv_simd::OptimizationReport) {
+) -> (NonUniformPlan, rtconv_simd::nonuniform::OptimizationReport) {
     let sc_len = optimizer_scratch_len(ir_len, max_block_size);
     let mut sc = vec![OptimizerScratchCell::ZERO; sc_len];
     NonUniformPlan::optimize_with_max_block_size(
@@ -265,7 +266,9 @@ fn brute_force_best_cost(
             }
             return;
         }
-        if level_idx >= levels.len() || stages_used >= rtconv_simd::MAX_OPTIMIZER_FDL_STAGES {
+        if level_idx >= levels.len()
+            || stages_used >= rtconv_simd::nonuniform::MAX_OPTIMIZER_FDL_STAGES
+        {
             return;
         }
 
@@ -487,12 +490,11 @@ fn sample_time_clearance_c_equals_1_boundary_check() {
         ir[0] = 0.5;
         ir[d_valid] = 0.25;
         ir[d_valid + b] = -0.125;
-        let fft = SimdFft::new(SimdBackend::scalar());
+        let fft = RtFft::new(Backend::scalar());
         let req = NonUniformConvolver::memory_requirements(&plan_valid, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
         let mut conv =
-            NonUniformConvolver::prepare(&ir, plan_valid, &mut ws, SimdBackend::scalar(), fft)
-                .unwrap();
+            NonUniformConvolver::prepare(&ir, plan_valid, &mut ws, Backend::scalar(), fft).unwrap();
         let mut out = vec![0.0f32; d_valid + 3 * b];
         for (i, y) in out.iter_mut().enumerate() {
             *y = conv.process_sample(if i == 0 { 1.0 } else { 0.0 }).unwrap();
@@ -827,8 +829,8 @@ fn aes17_residual_db(reference: &[f64], actual: &[f64]) -> f64 {
 
 #[test]
 fn f32_optimized_plans_match_f64_oracle_and_aes17() {
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::detect_or_baseline();
+    let fft = RtFft::new(backend);
     let model = CostModel::for_backend_f32(backend);
 
     // 1. Broadband oracle verification for 4k, 16k, and 64k optimized plans.

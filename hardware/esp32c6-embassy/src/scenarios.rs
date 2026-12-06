@@ -12,11 +12,13 @@
 //!
 //! The optional [`Clock`] times every block call; the host passes [`NoClock`].
 
-use rtconv_simd::auto::{AutoConvolver, AutoEngine};
-use rtconv_simd::{
-    ConvError, Q15NonUniformConvolver, Q31ApproxDirectConfig, Q31ApproxDirectConvolver,
-    Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver, preset_esp32_c6_q31,
+use rtconv_simd::nonuniform::preset_esp32_c6_q31;
+use rtconv_simd::q15::Q15NonUniformConvolver;
+use rtconv_simd::q31::{
+    Q31ApproxDirectConfig, Q31ApproxDirectConvolver, Q31DirectConfig, Q31DirectConvolver,
+    Q31NonUniformConvolver,
 };
+use rtconv_simd::{ConvError, Convolver, SelectedEngine};
 
 /// Samples per processing block (`1.333 ms` at 48 kHz).
 pub const BLOCK: usize = 64;
@@ -227,7 +229,7 @@ pub fn drive_q15<C: Clock>(
 /// Scenario identifiers, in execution order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
-    /// `AutoConvolver` from a 2,048-tap PCM32 WAV, `i32` workspace (FPU-less default domain),
+    /// `Convolver` from a 2,048-tap PCM32 WAV, `i32` workspace (FPU-less default domain),
     /// `process_i32`.
     AutoQ31Long,
     /// Case A: 255-tap Type I in `Q31DirectConvolver`, folded.
@@ -309,10 +311,10 @@ pub fn run<C: Clock>(
     match scenario {
         Scenario::AutoQ31Long => {
             write_rephase_wav(LONG_TAPS, wav);
-            let mut c = AutoConvolver::from_bytes(wav, 0, ws32)?;
+            let mut c = Convolver::from_bytes(wav, 0, ws32)?;
             // 2,048 taps at 64-sample blocks: the cost model of the C6 (measured) picks the
             // hybrid with `B = 64` (346k cycles per block against the NUPC's 462k).
-            if c.info().engine != (AutoEngine::Q31Hybrid { block_size: 64 }) {
+            if c.info().engine != (SelectedEngine::Q31Hybrid { block_size: 64 }) {
                 return Err(ConvError::InvalidStateTransition);
             }
             let mut out = drive_q31(clock, seed, |x, y| c.process_i32(x, y))?;
@@ -397,7 +399,7 @@ pub fn run_approx<C: Clock>(clock: &C, ws32: &mut [i32]) -> Result<Outcome, Conv
     Ok(out)
 }
 
-/// The same crossover through `AutoConvolver::from_bytes` with the `q31-approx-direct` feature:
+/// The same crossover through `Convolver::from_bytes` with the `q31-approx-direct` feature:
 /// a 255-tap Type I WAV artifact must make the automatic layer pick the approximate engine
 /// (the production dispatch path), with the same filter and noise as [`run_approx`]. The artifact loader applies no gain shift to it, so the output hash must equal
 /// [`EXPECTED_APPROX`].
@@ -410,8 +412,8 @@ pub fn run_auto_approx<C: Clock>(
 ) -> Result<Outcome, ConvError> {
     let bytes = &mut wav[..wav_bytes(XOVER_TAPS)];
     write_type1_wav(bytes);
-    let mut c = AutoConvolver::from_bytes(bytes, 0, ws32)?;
-    if c.info().engine != AutoEngine::Q31ApproxDirect {
+    let mut c = Convolver::from_bytes(bytes, 0, ws32)?;
+    if c.info().engine != SelectedEngine::Q31ApproxDirect {
         return Err(ConvError::InvalidStateTransition);
     }
     let mut out = drive_q31(clock, Scenario::XoverQ31Folded.seed(), |x, y| {

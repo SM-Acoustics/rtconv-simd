@@ -4,7 +4,7 @@
 //! Standalone `#![no_std]` ESP32-C6 (`riscv32imac-unknown-none-elf`) synthetic DSP harness.
 //!
 //! - **Default (`auto-q31`)**: exercises `Q31DirectConvolver`, `Q31UniformConvolver`,
-//!   and the zero-configuration `AutoConvolver` loading a raw `f32` `.bin` FIR artifact in its
+//!   and the zero-configuration `Convolver` loading a raw `f32` `.bin` FIR artifact in its
 //!   native Q1.31 domain (`Q31HybridConvolver` at 300 taps, `process_i32`), with zero Q1.15
 //!   and zero soft-float symbols linked (guarded in CI).
 //! - **`manual-q15`** (`--no-default-features --features manual-q15`): exercises the opt-in
@@ -25,20 +25,23 @@ pub mod bench;
 
 use core::panic::PanicInfo;
 #[cfg(feature = "auto-q31")]
-use rtconv_simd::auto::{
-    AutoConvolver, AutoEngine, AutoWorkspace, HAS_HARDWARE_FPU, NATIVE_DOMAIN, NumericDomain,
-    workspace_len,
-};
-#[cfg(feature = "soft-float-baseline")]
-use rtconv_simd::{DirectConfig, DirectConvolver, SimdBackend};
-#[cfg(feature = "manual-q15")]
-use rtconv_simd::{
-    Q15DirectConfig, Q15DirectConvolver, Q15NonUniformConvolver,
-    Q15UniformConfig, Q15UniformConvolver, preset_esp32_c6_q31,
+use rtconv_simd::auto::{HAS_HARDWARE_FPU, NATIVE_DOMAIN, workspace_len};
+#[cfg(feature = "auto-q31")]
+use rtconv_simd::q31::{
+    Q31DirectConfig, Q31DirectConvolver, Q31UniformConfig, Q31UniformConvolver,
 };
 #[cfg(feature = "auto-q31")]
-use rtconv_simd::{
-    Q31DirectConfig, Q31DirectConvolver, Q31UniformConfig, Q31UniformConvolver,
+use rtconv_simd::{Convolver, Domain, SelectedEngine, Workspace};
+#[cfg(feature = "soft-float-baseline")]
+use rtconv_simd::fft::Backend;
+#[cfg(feature = "soft-float-baseline")]
+use rtconv_simd::{DirectConfig, DirectConvolver};
+#[cfg(feature = "manual-q15")]
+use rtconv_simd::nonuniform::preset_esp32_c6_q31;
+#[cfg(feature = "manual-q15")]
+use rtconv_simd::q15::{
+    Q15DirectConfig, Q15DirectConvolver, Q15NonUniformConvolver, Q15UniformConfig,
+    Q15UniformConvolver,
 };
 
 /// Taps of the embedded synthetic FIR artifact (past the direct engine in Q1.31: about 230
@@ -49,7 +52,7 @@ const FIR_TAPS: usize = 300;
 // The default build must measure the Q1.31 auto path (the FPU-less default); a wrong domain
 // fails the build instead of silently measuring another path.
 #[cfg(feature = "auto-q31")]
-const _: () = assert!(matches!(NATIVE_DOMAIN, NumericDomain::Q31));
+const _: () = assert!(matches!(NATIVE_DOMAIN, Domain::Q31));
 
 /// Raw little-endian `f32` mono FIR (rePhase `.bin` layout) built at compile time:
 /// `h[0] = 0.5`, `h[200] = -0.25`, zeros elsewhere.
@@ -86,7 +89,7 @@ pub struct HarnessReport {
     pub fdl_sats: u64,
     /// Total samples processed per engine.
     pub samples_processed: usize,
-    /// `true` if the long-FIR workload (`AutoConvolver` Q1.31 in default builds, or manual
+    /// `true` if the long-FIR workload (`Convolver` Q1.31 in default builds, or manual
     /// `Q15NonUniformConvolver` under `manual-q15`) reproduced the impulse response.
     pub auto_ok: bool,
 }
@@ -173,12 +176,12 @@ fn run_auto_q31_suite(
         *impulse_ok = false;
     }
 
-    // 3. Zero-configuration AutoConvolver from the embedded raw f32 artifact, native Q1.31 domain.
+    // 3. Zero-configuration Convolver from the embedded raw f32 artifact, native Q1.31 domain.
     *auto_ok &= !HAS_HARDWARE_FPU;
-    let mut ws = AutoWorkspace::<{ workspace_len(FIR_TAPS) }>::new();
-    match AutoConvolver::from_bytes(&FIR_BIN, 0, ws.as_mut_slice()) {
+    let mut ws = Workspace::<{ workspace_len(FIR_TAPS) }>::new();
+    match Convolver::from_bytes(&FIR_BIN, 0, ws.as_mut_slice()) {
         Ok(mut conv) => {
-            *auto_ok &= conv.info().engine == AutoEngine::Q31Hybrid { block_size: 32 };
+            *auto_ok &= conv.info().engine == SelectedEngine::Q31Hybrid { block_size: 32 };
             let mut x = [0i32; 32];
             let mut y = [0i32; 32];
             x[0] = 1 << 30;
@@ -290,7 +293,7 @@ fn soft_float_baseline(impulse_ok: &mut bool) {
     let mut out_f32 = [0.0f32; 32];
     let dcfg = DirectConfig { max_ir_len: 64 };
     let mut dws = [0.0f32; 128];
-    match DirectConvolver::prepare(&ir_f32, dcfg, &mut dws, SimdBackend::baseline()) {
+    match DirectConvolver::prepare(&ir_f32, dcfg, &mut dws, Backend::baseline()) {
         Ok(mut dconv) => {
             if dconv.process_block(&in_f32, &mut out_f32).is_err()
                 || (out_f32[0] - 0.25).abs() > 1e-5

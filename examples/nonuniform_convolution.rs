@@ -3,17 +3,17 @@
 
 //! Zero-latency non-uniform partitioned convolution (NUPC) using the zero-allocation Viterbi
 //! partition optimizer (`NonUniformPlan::optimize` in `OptimizerScratchCell`), admission
-//! checking (`NonUniformBudget`), and `NonUniformConvolver` with `SimdFft`.
+//! checking (`NonUniformBudget`), and `NonUniformConvolver` with `RtFft`.
 //!
 //! Run with: `cargo run --release --example nonuniform_convolution --features nonuniform`
 
 #[cfg(feature = "nonuniform")]
 fn main() {
-    use rtconv_simd::plan::{
-        ClearancePolicy, CostModel, NonUniformBudget, NonUniformPlan, OptimizerScratchCell,
-        optimizer_scratch_len,
+    use rtconv_simd::fft::{Backend, RtFft};
+    use rtconv_simd::nonuniform::{
+        ClearancePolicy, CostModel, NonUniformBudget, NonUniformConvolver, NonUniformPlan,
+        OptimizerScratchCell, optimizer_scratch_len,
     };
-    use rtconv_simd::{NonUniformConvolver, SimdBackend, SimdFft};
 
     const IR_LEN: usize = 16_384;
     const HOST_BLOCK: usize = 64;
@@ -29,7 +29,7 @@ fn main() {
         .collect();
 
     // 1. Optimize partition schedule with zero heap allocation inside caller-owned scratch.
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::auto();
     let model = CostModel::for_backend_f32(backend);
     let mut scratch = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(IR_LEN, 8192)];
     let (plan, report) = NonUniformPlan::optimize(
@@ -42,7 +42,7 @@ fn main() {
     .expect("optimize");
 
     // 2. Size workspace and verify real-time operation/RAM budget.
-    let fft = SimdFft::new(backend);
+    let fft = RtFft::new(backend);
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).expect("requirements");
     let budget = NonUniformBudget {
         sample_rate_hz: 48_000,

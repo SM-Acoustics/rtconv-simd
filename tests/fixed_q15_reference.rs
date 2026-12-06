@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64, round_sat_q15_from_i64};
-use rtconv_simd::{Q15DirectConfig, Q15DirectConvolver};
+use rtconv_simd::q15::{Q15DirectConfig, Q15DirectConvolver};
 
 struct Rng(u64);
 impl Rng {

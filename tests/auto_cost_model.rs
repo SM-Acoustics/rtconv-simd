@@ -20,7 +20,7 @@
 //!   + `_holdout.csv` (`DEVICE_VERIFIED`, Motorola Moto G53 5G BIG `cpu7`, post-PR #55/#61).
 #![cfg(feature = "auto")]
 
-use rtconv_simd::auto::{AutoEngine, AutoHints, AutoObjective, SelectionProfile};
+use rtconv_simd::auto::{Hints, Objective, SelectedEngine, SelectionProfile};
 use std::collections::HashMap;
 
 const DEVICE_REPORT: &str =
@@ -190,11 +190,11 @@ fn c6_selection_is_within_the_regret_bound_of_the_measured_best() {
     keys.dedup();
     let (mut regrets, mut skipped) = (Vec::new(), 0);
     for (taps, l) in keys {
-        let hints = AutoHints::DEFAULT.with_callback_len(l);
+        let hints = Hints::DEFAULT.with_callback_len(l);
         let name = match p.select_q31(taps, &hints) {
-            AutoEngine::Q31Direct => "direct".to_string(),
-            AutoEngine::Q31Hybrid { block_size } => format!("hybrid_{block_size}"),
-            AutoEngine::Q31NonUniform => "nupc_preset".to_string(),
+            SelectedEngine::Q31Direct => "direct".to_string(),
+            SelectedEngine::Q31Hybrid { block_size } => format!("hybrid_{block_size}"),
+            SelectedEngine::Q31NonUniform => "nupc_preset".to_string(),
             other => panic!("unexpected {other:?}"),
         };
         let measured: Vec<(&String, f64)> = rows
@@ -267,10 +267,10 @@ fn host_profile_predicts_the_measured_direct_means() {
 }
 
 /// Measured value of `engine` at a grid point: the non-uniform candidate is the better of the
-/// bench's optimizer plan and the plan `AutoConvolver` itself built, when it did.
+/// bench's optimizer plan and the plan `Convolver` itself built, when it did.
 fn host_value(
     rows: &Measured,
-    engine: &AutoEngine,
+    engine: &SelectedEngine,
     taps: usize,
     l: usize,
     worst: bool,
@@ -280,9 +280,9 @@ fn host_value(
             .map(|v| if worst { v.1 } else { v.0 })
     };
     match engine {
-        AutoEngine::Direct => pick("Direct"),
-        AutoEngine::Hybrid { block_size } => pick(&format!("Hybrid({block_size})")),
-        AutoEngine::NonUniform => match (pick("NonUniform"), pick("auto:NonUniform")) {
+        SelectedEngine::Direct => pick("Direct"),
+        SelectedEngine::Hybrid { block_size } => pick(&format!("Hybrid({block_size})")),
+        SelectedEngine::NonUniform => match (pick("NonUniform"), pick("auto:NonUniform")) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         },
@@ -290,23 +290,23 @@ fn host_value(
     }
 }
 
-fn host_regrets(objective: AutoObjective) -> Vec<(f64, usize, usize, AutoEngine)> {
+fn host_regrets(objective: Objective) -> Vec<(f64, usize, usize, SelectedEngine)> {
     profile_regrets_in(SelectionProfile::X86_SSE2, &host_rows(), objective)
 }
 
 fn host_regrets_in(
     rows: &Measured,
-    objective: AutoObjective,
-) -> Vec<(f64, usize, usize, AutoEngine)> {
+    objective: Objective,
+) -> Vec<(f64, usize, usize, SelectedEngine)> {
     profile_regrets_in(SelectionProfile::X86_SSE2, rows, objective)
 }
 
 fn profile_regrets_in(
     p: SelectionProfile,
     rows: &Measured,
-    objective: AutoObjective,
-) -> Vec<(f64, usize, usize, AutoEngine)> {
-    let worst = objective == AutoObjective::WorstCallback;
+    objective: Objective,
+) -> Vec<(f64, usize, usize, SelectedEngine)> {
+    let worst = objective == Objective::WorstCallback;
     let mut keys: Vec<(usize, usize)> = rows.keys().map(|(_, t, l)| (*t, *l)).collect();
     keys.sort_unstable();
     keys.dedup();
@@ -315,7 +315,7 @@ fn profile_regrets_in(
         if taps < 32 {
             continue;
         }
-        let hints = AutoHints::DEFAULT
+        let hints = Hints::DEFAULT
             .with_callback_len(l)
             .with_objective(objective);
         let chosen = p.select_f32(taps, &hints);
@@ -323,9 +323,12 @@ fn profile_regrets_in(
             continue;
         };
         let mut best = f64::INFINITY;
-        let candidates = std::iter::once(AutoEngine::Direct)
-            .chain([32usize, 64, 128, 256, 512, 1024].map(|b| AutoEngine::Hybrid { block_size: b }))
-            .chain(std::iter::once(AutoEngine::NonUniform));
+        let candidates = std::iter::once(SelectedEngine::Direct)
+            .chain(
+                [32usize, 64, 128, 256, 512, 1024]
+                    .map(|b| SelectedEngine::Hybrid { block_size: b }),
+            )
+            .chain(std::iter::once(SelectedEngine::NonUniform));
         for cand in candidates {
             if let Some(v) = host_value(rows, &cand, taps, l, worst) {
                 best = best.min(v);
@@ -340,7 +343,7 @@ fn profile_regrets_in(
 /// of the grid points and within 25 % at every one.
 #[test]
 fn host_mean_objective_is_within_the_regret_bound() {
-    let r = host_regrets(AutoObjective::MeanLoad);
+    let r = host_regrets(Objective::MeanLoad);
     assert!(r.len() >= 70, "{} points", r.len());
     let within10 = r.iter().filter(|x| x.0 <= 1.10).count() as f64 / r.len() as f64;
     let max = r.iter().map(|x| x.0).fold(0.0, f64::max);
@@ -358,7 +361,7 @@ fn host_mean_objective_is_within_the_regret_bound() {
 /// four points in five are within 10 %.
 #[test]
 fn host_worst_objective_is_within_the_regret_bound() {
-    let r = host_regrets(AutoObjective::WorstCallback);
+    let r = host_regrets(Objective::WorstCallback);
     assert!(r.len() >= 70, "{} points", r.len());
     let mut sorted: Vec<f64> = r.iter().map(|x| x.0).collect();
     sorted.sort_by(f64::total_cmp);
@@ -417,11 +420,11 @@ fn p4_selection_is_within_the_regret_bound_of_the_measured_best() {
     keys.dedup();
     let (mut mean_regret, mut worst_regret) = (Vec::new(), Vec::new());
     for (taps, l) in keys {
-        let hints = AutoHints::DEFAULT.with_callback_len(l);
+        let hints = Hints::DEFAULT.with_callback_len(l);
         let name = match p.select_f32(taps, &hints) {
-            AutoEngine::Direct => "direct".to_string(),
-            AutoEngine::Hybrid { block_size } => format!("hybrid_{block_size}"),
-            AutoEngine::NonUniform => "nupc_preset".to_string(),
+            SelectedEngine::Direct => "direct".to_string(),
+            SelectedEngine::Hybrid { block_size } => format!("hybrid_{block_size}"),
+            SelectedEngine::NonUniform => "nupc_preset".to_string(),
             other => panic!("unexpected {other:?}"),
         };
         let measured: Vec<(&String, (f64, f64))> = rows
@@ -469,7 +472,7 @@ fn host_holdout_points_are_inside_the_regret_bound() {
             .all(|(_, t, l)| !fit.contains_key(&("Direct".to_string(), *t, *l)) || *t < 32),
         "a hold-out point is also a fitting point"
     );
-    let r = host_regrets_in(&rows, AutoObjective::MeanLoad);
+    let r = host_regrets_in(&rows, Objective::MeanLoad);
     assert!(r.len() >= 20, "{} hold-out points", r.len());
     let within10 = r.iter().filter(|x| x.0 <= 1.10).count() as f64 / r.len() as f64;
     let max = r.iter().map(|x| x.0).fold(0.0, f64::max);
@@ -485,7 +488,7 @@ fn host_holdout_points_are_inside_the_regret_bound() {
     }
     // The bounds of the fitted grid (`host_mean_objective_is_within_the_regret_bound`). Measured
     // out of sample: 24 of 24 points within 10 %, max regret 1.053 (fitted grid: 98.7 % within
-    // 10 %, max 1.155). The end-to-end `AutoConvolver` rows of the same run, which carry the
+    // 10 %, max 1.155). The end-to-end `Convolver` rows of the same run, which carry the
     // engine's own overhead, are at most 12.7 % above the best candidate (23 of 24 within 10 %).
     assert!(max <= 1.25, "max regret {max:.3}: {r:?}");
     assert!(within10 >= 0.95, "within 10 %: {within10:.3}: {r:?}");
@@ -576,13 +579,13 @@ fn hybrid_worst_callback_for_non_multiple_l_ge_b_bounds_actual_steps() {
     }
 }
 
-/// Adversarial review R2 (finding F13): hold-out validation for `AutoObjective::WorstCallback`
+/// Adversarial review R2 (finding F13): hold-out validation for `Objective::WorstCallback`
 /// on `docs/measurements/auto_selection_ryzen2300u_sse2_holdout.csv` (using the same p99 metric
 /// and bounds as the fitted-grid test `host_worst_objective_is_within_the_regret_bound`).
 #[test]
 fn host_holdout_worst_callback_is_within_the_regret_bound() {
     let rows = host_rows_from(HOST_HOLDOUT_CSV);
-    let r = host_regrets_in(&rows, AutoObjective::WorstCallback);
+    let r = host_regrets_in(&rows, Objective::WorstCallback);
     assert!(r.len() >= 20, "{} hold-out points", r.len());
     let mut sorted: Vec<f64> = r.iter().map(|x| x.0).collect();
     sorted.sort_by(f64::total_cmp);
@@ -656,7 +659,7 @@ fn avx2_profile_predicts_measured_means_and_regret_bounds() {
         // single-run p99 bounds on the 24-point hold-out while median regret remains 1.000.
         ("avx2 hold-out", &holdout, 20usize, 0.70f64),
     ] {
-        let rm = profile_regrets_in(p, rows, AutoObjective::MeanLoad);
+        let rm = profile_regrets_in(p, rows, Objective::MeanLoad);
         assert!(rm.len() >= min_pts, "{label}: {} mean points", rm.len());
         let within10_m = rm.iter().filter(|x| x.0 <= 1.10).count() as f64 / rm.len() as f64;
         let max_m = rm.iter().map(|x| x.0).fold(0.0, f64::max);
@@ -670,7 +673,7 @@ fn avx2_profile_predicts_measured_means_and_regret_bounds() {
         );
         assert!(max_m <= 1.25, "{label} mean max regret {max_m:.3}: {rm:?}");
 
-        let rw = profile_regrets_in(p, rows, AutoObjective::WorstCallback);
+        let rw = profile_regrets_in(p, rows, Objective::WorstCallback);
         assert!(rw.len() >= min_pts, "{label}: {} worst points", rw.len());
         let mut sorted: Vec<f64> = rw.iter().map(|x| x.0).collect();
         sorted.sort_by(f64::total_cmp);
@@ -734,7 +737,7 @@ fn neon_profile_predicts_measured_means_and_regret_bounds() {
     );
 
     for (label, rows, min_pts) in [("neon fit", &fit, 60usize), ("neon hold-out", &holdout, 20)] {
-        let rm = profile_regrets_in(p, rows, AutoObjective::MeanLoad);
+        let rm = profile_regrets_in(p, rows, Objective::MeanLoad);
         assert!(rm.len() >= min_pts, "{label}: {} mean points", rm.len());
         let within10_m = rm.iter().filter(|x| x.0 <= 1.10).count() as f64 / rm.len() as f64;
         let max_m = rm.iter().map(|x| x.0).fold(0.0, f64::max);
@@ -748,7 +751,7 @@ fn neon_profile_predicts_measured_means_and_regret_bounds() {
         );
         assert!(max_m <= 1.15, "{label} mean max regret {max_m:.3}: {rm:?}");
 
-        let rw = profile_regrets_in(p, rows, AutoObjective::WorstCallback);
+        let rw = profile_regrets_in(p, rows, Objective::WorstCallback);
         assert!(rw.len() >= min_pts, "{label}: {} worst points", rw.len());
         let mut sorted: Vec<f64> = rw.iter().map(|x| x.0).collect();
         sorted.sort_by(f64::total_cmp);
@@ -819,26 +822,26 @@ fn p4_holdout_points_are_inside_the_regret_bound() {
             .collect();
         let best_mean = measured.iter().map(|x| x.1.0).fold(f64::INFINITY, f64::min);
         let best_max = measured.iter().map(|x| x.1.1).fold(f64::INFINITY, f64::min);
-        let name_of = |engine: AutoEngine| match engine {
-            AutoEngine::Direct => "direct".to_string(),
-            AutoEngine::Hybrid { block_size } => format!("hybrid_{block_size}"),
-            AutoEngine::NonUniform => "nupc_preset".to_string(),
+        let name_of = |engine: SelectedEngine| match engine {
+            SelectedEngine::Direct => "direct".to_string(),
+            SelectedEngine::Hybrid { block_size } => format!("hybrid_{block_size}"),
+            SelectedEngine::NonUniform => "nupc_preset".to_string(),
             other => panic!("unexpected {other:?}"),
         };
 
         let mean_name = name_of(
             p.select_f32(
                 taps,
-                &AutoHints::DEFAULT
+                &Hints::DEFAULT
                     .with_callback_len(l)
-                    .with_objective(AutoObjective::MeanLoad),
+                    .with_objective(Objective::MeanLoad),
             ),
         );
         if let Some(chosen) = measured.iter().find(|(e, _)| **e == mean_name).map(|x| x.1) {
             mean_regret.push((chosen.0 / best_mean, taps, l, mean_name));
         }
 
-        let worst_name = name_of(p.select_f32(taps, &AutoHints::DEFAULT.with_callback_len(l)));
+        let worst_name = name_of(p.select_f32(taps, &Hints::DEFAULT.with_callback_len(l)));
         if taps >= 512
             && let Some(chosen) = measured
                 .iter()

@@ -16,13 +16,12 @@
 //!
 //! Empirical host measurements only — NOT formal WCET proofs.
 
-use rtconv_simd::plan::{
-    ClearancePolicy, CostModel, NonUniformPlan, OptimizerScratchCell, optimizer_scratch_len,
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::nonuniform::{
+    ClearancePolicy, CostModel, NonUniformConvolver, NonUniformPlan, OptimizerScratchCell,
+    optimizer_scratch_len,
 };
-use rtconv_simd::{
-    HybridConfig, HybridConvolver, NonUniformConvolver, SimdBackend, SimdFft, UniformConfig,
-    UniformConvolver,
-};
+use rtconv_simd::{HybridConfig, HybridConvolver, TailMode, UniformConfig, UniformConvolver};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -87,8 +86,8 @@ fn summarize_ns_per_sample(label: &str, pred_ns: f64, block_ns: &[f64], block_le
     );
 }
 
-fn bench_upols(ir: &[f32], block_size: usize, model: &CostModel, backend: SimdBackend) {
-    let fft = SimdFft::new(backend);
+fn bench_upols(ir: &[f32], block_size: usize, model: &CostModel, backend: Backend) {
+    let fft = RtFft::new(backend);
     let cfg = UniformConfig {
         block_size,
         max_ir_len: ir.len(),
@@ -120,17 +119,17 @@ fn bench_upols(ir: &[f32], block_size: usize, model: &CostModel, backend: SimdBa
     summarize_ns_per_sample(&label, pred_ns, &times, block_size);
 }
 
-fn bench_hybrid(ir: &[f32], block_size: usize, model: &CostModel, backend: SimdBackend) {
-    let fft = SimdFft::new(backend);
+fn bench_hybrid(ir: &[f32], block_size: usize, model: &CostModel, backend: Backend) {
+    let fft = RtFft::new(backend);
     let cfg = HybridConfig {
         head_len: block_size,
         tail_block_size: block_size,
         max_ir_len: ir.len(),
+        tail_mode: TailMode::Spread,
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
-    let mut conv =
-        HybridConvolver::prepare_with_tail_spreading(ir, cfg, &mut ws, backend, fft, true).unwrap();
+    let mut conv = HybridConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
 
     let inp = [0.25f32; HOST_BLOCK];
     let mut out = [0.0f32; HOST_BLOCK];
@@ -155,9 +154,9 @@ fn bench_nupc_plan(
     ir: &[f32],
     plan: NonUniformPlan,
     model: &CostModel,
-    backend: SimdBackend,
+    backend: Backend,
 ) {
-    let fft = SimdFft::new(backend);
+    let fft = RtFft::new(backend);
     let pred_ns = model.plan_cost_per_sample(&plan).unwrap();
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
@@ -191,7 +190,7 @@ fn format_plan_compact(plan: &NonUniformPlan) -> String {
     parts.join(" ")
 }
 
-fn run_for_backend(backend: SimdBackend, model: &CostModel, model_label: &str) {
+fn run_for_backend(backend: Backend, model: &CostModel, model_label: &str) {
     println!(
         "\n====================================================================================================="
     );
@@ -254,7 +253,7 @@ fn main() {
     println!("=== PR-B (#15) Optimizer Cost-Model Prediction vs Measurement Benchmark ===");
     println!("Provenance: HOST_ONLY (empirical timing; NOT a formal WCET proof).");
 
-    let detected = SimdBackend::detect_or_baseline();
+    let detected = Backend::auto();
     let model_det = CostModel::for_backend_f32(detected);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     let is_avx = !detected.is_scalar()
@@ -270,7 +269,7 @@ fn main() {
     run_for_backend(detected, &model_det, det_label);
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if is_avx && let Ok(sse2) = SimdBackend::try_sse2() {
+    if is_avx && let Ok(sse2) = Backend::try_sse2() {
         let model_sse2 = CostModel::x86_sse2_calibrated();
         run_for_backend(sse2, &model_sse2, "x86_sse2_calibrated");
     }

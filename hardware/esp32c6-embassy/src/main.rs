@@ -35,10 +35,11 @@ use esp_hal::clock::CpuClock;
 use esp_hal::time::Instant;
 use esp_hal::timer::timg::TimerGroup;
 use esp_println::println;
-use rtconv_simd::auto::{AutoConvolver, AutoStereoConvolver, NATIVE_DOMAIN, NumericDomain};
-use rtconv_simd::{
-    Q15NonUniformConvolver, Q31DirectConfig, Q31DirectConvolver, preset_esp32_c6_q31,
-};
+use rtconv_simd::auto::NATIVE_DOMAIN;
+use rtconv_simd::nonuniform::preset_esp32_c6_q31;
+use rtconv_simd::q15::Q15NonUniformConvolver;
+use rtconv_simd::q31::{Q31DirectConfig, Q31DirectConvolver};
+use rtconv_simd::{Convolver, Domain, StereoConvolver};
 use scenarios::{
     BLOCK, Clock, EXPECTED, LONG_TAPS, MEDIUM_TAPS, Outcome, SCENARIOS, WS_I16_WORDS, WS_I32_WORDS,
     XOVER_TAPS, wav_bytes,
@@ -171,10 +172,10 @@ fn run_all(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &mut Sum
     println!("RTCONV|END");
 }
 
-fn domain_label(d: NumericDomain) -> &'static str {
+fn domain_label(d: Domain) -> &'static str {
     match d {
-        NumericDomain::Float32 => "f32",
-        NumericDomain::Q31 => "q31",
+        Domain::Float32 => "f32",
+        Domain::Q31 => "q31",
     }
 }
 
@@ -308,8 +309,8 @@ fn stack_reports(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &m
     );
 
     scenarios::write_rephase_wav(LONG_TAPS, wav);
-    // Native Q1.31 path (FPU-less default): AutoConvolver::process_i32, 2,048 taps.
-    if let Ok(mut c) = AutoConvolver::from_bytes(wav, 0, &mut *ws32) {
+    // Native Q1.31 path (FPU-less default): Convolver::process_i32, 2,048 taps.
+    if let Ok(mut c) = Convolver::from_bytes(wav, 0, &mut *ws32) {
         let (b, ok) = measure_blocks(|| c.process_i32(&x32, &mut y32).is_ok());
         report_stack(summary, "auto_q31_process_i32_2048", b, ok);
         let (b, ok) = measure_blocks(|| c.process_i16(&x16, &mut y16).is_ok());
@@ -350,7 +351,7 @@ fn stack_reports(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &m
     }
     // Stereo I2S path: interleaved Q1.31 frames, 2 x 1,024 taps.
     scenarios::write_rephase_wav(MEDIUM_TAPS, &mut wav[..wav_bytes(MEDIUM_TAPS)]);
-    if let Ok(mut st) = AutoStereoConvolver::from_bytes(&wav[..wav_bytes(MEDIUM_TAPS)], &mut *ws32)
+    if let Ok(mut st) = StereoConvolver::from_bytes(&wav[..wav_bytes(MEDIUM_TAPS)], &mut *ws32)
     {
         let mut frames = [0i32; 2 * BLOCK];
         frames[0] = 1 << 30;

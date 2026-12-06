@@ -10,12 +10,13 @@
 
 #[cfg(feature = "auto")]
 fn main() {
-    use rtconv_simd::auto::{AutoHints, AutoObjective, SelectionProfile};
+    use rtconv_simd::auto::SelectionProfile;
+    use rtconv_simd::{Hints, Objective};
 
     // 64 samples @ 48 kHz = 1,333.33 us callback deadline.
-    let hints = AutoHints::DEFAULT
+    let hints = Hints::DEFAULT
         .with_callback_len(64)
-        .with_objective(AutoObjective::WorstCallback);
+        .with_objective(Objective::WorstCallback);
 
     // 1. ESP32-C6 (160 MHz, Q1.31): 64-sample budget = 213,333 cycles.
     let c6 = SelectionProfile::ESP32_C6_Q31;

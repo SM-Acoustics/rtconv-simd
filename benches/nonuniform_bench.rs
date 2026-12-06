@@ -9,11 +9,12 @@
 //!
 //! Empirical host measurements only — NOT formal WCET proofs.
 
-use rtconv_simd::plan::{ClearancePolicy, CostModel, OptimizerScratchCell, optimizer_scratch_len};
-use rtconv_simd::{
-    HybridConfig, HybridConvolver, NonUniformConfig, NonUniformConvolver, NonUniformPlan,
-    NonUniformStageConfig, SimdBackend, SimdFft,
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::nonuniform::{
+    ClearancePolicy, CostModel, NonUniformConfig, NonUniformConvolver, NonUniformPlan,
+    NonUniformStageConfig, OptimizerScratchCell, optimizer_scratch_len,
 };
+use rtconv_simd::{HybridConfig, HybridConvolver, TailMode};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -84,8 +85,8 @@ fn bench_hybrid(
     ir: &[f32],
     block_size: usize,
     spread: bool,
-    backend: SimdBackend,
-    fft: SimdFft,
+    backend: Backend,
+    fft: RtFft,
 ) {
     let input = [0.25f32; HOST_BLOCK];
     let mut out = [0.0f32; HOST_BLOCK];
@@ -93,12 +94,15 @@ fn bench_hybrid(
         head_len: block_size,
         tail_block_size: block_size,
         max_ir_len: ir.len(),
+        tail_mode: if spread {
+            TailMode::Spread
+        } else {
+            TailMode::Burst
+        },
     };
     let hreq = HybridConvolver::memory_requirements(hcfg, &fft).unwrap();
     let mut hws = vec![0.0f32; hreq.total_f32];
-    let mut conv =
-        HybridConvolver::prepare_with_tail_spreading(ir, hcfg, &mut hws, backend, fft, spread)
-            .unwrap();
+    let mut conv = HybridConvolver::prepare(ir, hcfg, &mut hws, backend, fft).unwrap();
     for _ in 0..WARMUP_ITERS {
         conv.process_block(&input, &mut out).unwrap();
     }
@@ -112,7 +116,7 @@ fn bench_hybrid(
     summarize(label, &times, hreq.total_bytes);
 }
 
-fn bench_nupc(label: &str, ir: &[f32], plan: NonUniformPlan, backend: SimdBackend, fft: SimdFft) {
+fn bench_nupc(label: &str, ir: &[f32], plan: NonUniformPlan, backend: Backend, fft: RtFft) {
     let input = [0.25f32; HOST_BLOCK];
     let mut out = [0.0f32; HOST_BLOCK];
     let nreq = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
@@ -133,8 +137,8 @@ fn bench_nupc(label: &str, ir: &[f32], plan: NonUniformPlan, backend: SimdBacken
 }
 
 fn main() {
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::auto();
+    let fft = RtFft::new(backend);
 
     println!(
         "=== NUPC (Large FFTs + Optimizer + Time-Distributed FFT) vs Hybrid Benchmark (48 kHz, block={HOST_BLOCK}, budget=666.67 us, backend={}, warmup={WARMUP_ITERS}, n={MEAS_ITERS}, k=2) ===",

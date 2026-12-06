@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! State integrity and partial/variable block size tests for `HybridConvolver`
-//! time-distributed tail spreading (`BURST` vs `SPREAD`).
+//! time-distributed tail spreading (`TailMode::Burst` vs `TailMode::Spread`).
 
-use rtconv_simd::{ConvError, HybridConfig, HybridConvolver, SimdBackend, SimdFft};
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::{ConvError, HybridConfig, HybridConvolver, TailMode};
 
 fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
     let mut out = vec![0.0f32; input.len()];
@@ -21,20 +22,21 @@ fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
 #[test]
 fn test_set_tail_spreading_rejects_mid_cycle_transition() {
     let ir: Vec<f32> = (0..512).map(|k| (-0.01 * k as f32).exp() * 0.2).collect();
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::auto();
+    let fft = RtFft::new(backend);
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,
         max_ir_len: 512,
+        tail_mode: TailMode::Burst,
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let mut conv = HybridConvolver::prepare(&ir, cfg, &mut ws, backend, fft).unwrap();
 
     // Allowed before streaming
-    assert!(conv.set_tail_spreading(true).is_ok());
-    assert!(conv.tail_spreading());
+    assert!(conv.set_tail_mode(TailMode::Spread).is_ok());
+    assert_eq!(conv.tail_mode(), TailMode::Spread);
 
     // Process 1 partial sub-block (32 of 128) -> mid-cycle
     let input = [0.5f32; 32];
@@ -42,17 +44,17 @@ fn test_set_tail_spreading_rejects_mid_cycle_transition() {
     conv.process_block(&input, &mut output).unwrap();
 
     // Idempotent call with same value succeeds
-    assert!(conv.set_tail_spreading(true).is_ok());
+    assert!(conv.set_tail_mode(TailMode::Spread).is_ok());
     // Changing mode mid-cycle MUST fail with InvalidStateTransition
     assert_eq!(
-        conv.set_tail_spreading(false),
+        conv.set_tail_mode(TailMode::Burst),
         Err(ConvError::InvalidStateTransition)
     );
 
     // After reset(), mode change succeeds cleanly
     conv.reset();
-    assert!(conv.set_tail_spreading(false).is_ok());
-    assert!(!conv.tail_spreading());
+    assert!(conv.set_tail_mode(TailMode::Burst).is_ok());
+    assert_eq!(conv.tail_mode(), TailMode::Burst);
 }
 
 #[test]
@@ -69,12 +71,13 @@ fn test_hybrid_spread_arbitrary_and_partial_block_sizes() {
     let input: Vec<f32> = (0..1200).map(|_| next_f32() * 0.8).collect();
     let reference = ref_convolve_f64(&ir, &input);
 
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::auto();
+    let fft = RtFft::new(backend);
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,
         max_ir_len: ir.len(),
+        tail_mode: TailMode::Spread,
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
 
@@ -92,9 +95,7 @@ fn test_hybrid_spread_arbitrary_and_partial_block_sizes() {
 
     for pattern in patterns {
         let mut ws = vec![0.0f32; req.total_f32];
-        let mut conv =
-            HybridConvolver::prepare_with_tail_spreading(&ir, cfg, &mut ws, backend, fft, true)
-                .unwrap();
+        let mut conv = HybridConvolver::prepare(&ir, cfg, &mut ws, backend, fft).unwrap();
 
         let mut out = vec![0.0f32; input.len()];
         let mut pos = 0;

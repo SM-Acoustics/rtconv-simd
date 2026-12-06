@@ -6,8 +6,8 @@
 //! engine, bit for bit; past that length the hybrid takes over (`tests/auto_convolver.rs`).
 #![cfg(all(feature = "auto", rtconv_q31, not(feature = "q31-approx-direct")))]
 
-use rtconv_simd::auto::{AutoConvolver, AutoEngine, engine_len_q31};
-use rtconv_simd::{Q31DirectConfig, Q31DirectConvolver};
+use rtconv_simd::auto::{Convolver, SelectedEngine, engine_len_q31};
+use rtconv_simd::q31::{Q31DirectConfig, Q31DirectConvolver};
 
 #[test]
 fn type1_filter_stays_on_the_exact_engine_by_default() {
@@ -26,8 +26,8 @@ fn type1_filter_stays_on_the_exact_engine_by_default() {
         })
         .collect();
     let mut ws = vec![0i32; engine_len_q31(TAPS)];
-    let mut c = AutoConvolver::prepare_q31_domain(TAPS, |i| h[i], 0, &mut ws).unwrap();
-    assert_eq!(c.info().engine, AutoEngine::Q31Direct);
+    let mut c = Convolver::prepare_q31_domain(TAPS, |i| h[i], 0, &mut ws).unwrap();
+    assert_eq!(c.info().engine, SelectedEngine::Q31Direct);
     let mut y = vec![0i32; x.len()];
     c.process_i32(&x, &mut y).unwrap();
     let mut we = vec![0i32; 3 * TAPS];

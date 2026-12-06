@@ -36,12 +36,12 @@
 //! - **No tail spreading**: the `f32` engine can distribute the tail FFT over the callbacks of a
 //!   block (`SPREAD`); the Q1.31 uniform engine has no time-distributed API, so the tail runs in
 //!   one burst every `B` samples and the worst callback pays for one tail step plus the head.
-//!   [`Q31NonUniformConvolver`](crate::Q31NonUniformConvolver) is the time-distributed
+//!   [`Q31NonUniformConvolver`](crate::engine::nonuniform::q31::Q31NonUniformConvolver) is the time-distributed
 //!   Q1.31 engine.
 //!
 //! ## Example
 //! ```
-//! use rtconv_simd::{Q31HybridConfig, Q31HybridConvolver};
+//! use rtconv_simd::q31::{Q31HybridConfig, Q31HybridConvolver};
 //!
 //! let ir: Vec<i32> = (0..100).map(|k| if k == 0 { i32::MAX / 2 } else { 1 << 20 }).collect();
 //! let cfg = Q31HybridConfig { head_len: 32, tail_block_size: 32, max_ir_len: 128 };
@@ -75,7 +75,7 @@ pub struct Q31HybridConfig {
 
 /// Checked `&mut [i32]` workspace requirements for [`Q31HybridConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Q31HybridMemoryRequirements {
+pub struct Q31HybridMemoryReq {
     /// Words for the direct head.
     pub direct_i32: usize,
     /// Words for the uniform tail (`0` if `max_ir_len <= head_len`).
@@ -126,9 +126,7 @@ pub struct Q31HybridConvolver<'a> {
 
 impl<'a> Q31HybridConvolver<'a> {
     /// Exact `&mut [i32]` workspace requirements for `config`.
-    pub fn memory_requirements(
-        config: Q31HybridConfig,
-    ) -> Result<Q31HybridMemoryRequirements, ConvError> {
+    pub fn memory_requirements(config: Q31HybridConfig) -> Result<Q31HybridMemoryReq, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -169,7 +167,7 @@ impl<'a> Q31HybridConvolver<'a> {
         let total_bytes = total_i32
             .checked_mul(core::mem::size_of::<i32>())
             .ok_or(ConvError::ArithmeticOverflow)?;
-        Ok(Q31HybridMemoryRequirements {
+        Ok(Q31HybridMemoryReq {
             direct_i32: direct.total_i32,
             uniform_i32,
             staging_i32,

@@ -5,8 +5,15 @@
 __pycache__/
 *.py[cod]
 
-# Work orders and hand-off notes are working documents: they stay local, not in the repository.
+# Work orders, agent notes, hand-offs, and local environment files stay local.
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+*.local.md
+WO-*.md
+HANDOFF-*.md
 /docs/WO-*.md
 /docs/HANDOFF-*.md
 /RT_AUDIT.md
 /VALIDATION.md
+.env*

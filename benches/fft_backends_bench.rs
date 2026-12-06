@@ -9,10 +9,8 @@
 //!
 //! Empirical host measurements only — NOT formal WCET proofs.
 
-use rtconv_simd::dsp::fft::{FftBackend, FftSize, MicroFft};
-use rtconv_simd::{
-    HybridConfig, HybridConvolver, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
-};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::{HybridConfig, HybridConvolver, TailMode, UniformConfig, UniformConvolver};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -71,7 +69,7 @@ fn make_signal(len: usize, seed: u64) -> Vec<f32> {
         .collect()
 }
 
-fn bench_fft_stages<F: FftBackend>(
+fn bench_fft_stages<F: FftEngine>(
     label: &str,
     fft: &F,
     size: FftSize,
@@ -148,10 +146,10 @@ fn bench_fft_stages<F: FftBackend>(
     total_ns
 }
 
-fn bench_partitioned<F: FftBackend + Clone>(
+fn bench_partitioned<F: FftEngine + Clone>(
     label: &str,
     fft: F,
-    cmac_backend: SimdBackend,
+    cmac_backend: Backend,
     ir_len: usize,
     block_size: usize,
 ) {
@@ -188,10 +186,10 @@ fn bench_partitioned<F: FftBackend + Clone>(
     );
 }
 
-fn bench_hybrid_4phases<F: FftBackend + Clone>(
+fn bench_hybrid_4phases<F: FftEngine + Clone>(
     label: &str,
     fft: F,
-    cmac_backend: SimdBackend,
+    cmac_backend: Backend,
     ir_len: usize,
     spread: bool,
 ) {
@@ -202,11 +200,15 @@ fn bench_hybrid_4phases<F: FftBackend + Clone>(
         head_len: 128,
         tail_block_size: 128,
         max_ir_len: ir_len,
+        tail_mode: if spread {
+            TailMode::Spread
+        } else {
+            TailMode::Burst
+        },
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let mut conv = HybridConvolver::prepare(&ir, cfg, &mut ws, cmac_backend, fft).unwrap();
-    conv.set_tail_spreading(spread).unwrap();
 
     // Warmup 100 full 4-phase cycles
     for _ in 0..400 {
@@ -258,7 +260,7 @@ fn bench_hybrid_4phases<F: FftBackend + Clone>(
     );
 }
 
-fn short_simd_label(b: SimdBackend) -> &'static str {
+fn short_simd_label(b: Backend) -> &'static str {
     match b.name() {
         "scalar-reference" => "Scalar",
         "fearless_simd::Avx512" => "AVX512",
@@ -272,15 +274,15 @@ fn short_simd_label(b: SimdBackend) -> &'static str {
 }
 
 fn main() {
-    let best = SimdBackend::detect_or_baseline();
+    let best = Backend::auto();
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    let baseline = SimdBackend::try_sse2().unwrap_or(SimdBackend::baseline());
+    let baseline = Backend::try_sse2().unwrap_or(Backend::baseline());
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-    let baseline = SimdBackend::baseline();
+    let baseline = Backend::baseline();
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    let wide = SimdBackend::try_avx2().ok();
+    let wide = Backend::try_avx2().ok();
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-    let wide: Option<SimdBackend> = if best.name() != baseline.name() {
+    let wide: Option<Backend> = if best.name() != baseline.name() {
         Some(best)
     } else {
         None
@@ -313,9 +315,9 @@ fn main() {
         "Backend", "N", "RFFT(ns)", "IFFT(ns)", "Total(ns)", "vs Micro", "Scratch(B)"
     );
     let micro = MicroFft::new();
-    let fixed_sc = SimdFft::new(SimdBackend::scalar());
-    let fixed_base = SimdFft::new(baseline);
-    let fixed_wide = wide_entry.as_ref().map(|(_, _, b)| SimdFft::new(*b));
+    let fixed_sc = RtFft::new(Backend::scalar());
+    let fixed_base = RtFft::new(baseline);
+    let fixed_wide = wide_entry.as_ref().map(|(_, _, b)| RtFft::new(*b));
 
     for size in FftSize::ALL {
         let base = bench_fft_stages("MicroFft", &micro, size, None);
@@ -329,8 +331,8 @@ fn main() {
 
     // 1b. Isolated kernel calibration (CMAC per bin, direct MAC per tap) for CostModel
     println!("--- 1b. Isolated Kernel Timings (ns/call) for CostModel Calibration ---");
-    let mut kernel_backends: Vec<(&str, SimdBackend)> =
-        vec![("Scalar", SimdBackend::scalar()), (base_short, baseline)];
+    let mut kernel_backends: Vec<(&str, Backend)> =
+        vec![("Scalar", Backend::scalar()), (base_short, baseline)];
     if let Some((short, _, b)) = wide_entry {
         kernel_backends.push((short, b));
     }
