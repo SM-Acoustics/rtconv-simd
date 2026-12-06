@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Thin `#![no_std]`, zero-allocation adapter exposing the external [`rtfft::RtFft`] engine
-//! under `rtconv_simd`'s [`FftBackend`] contract (`N = 64 ..= 16384`).
+//! under `rtconv_simd`'s [`FftEngine`] contract (`N = 64 ..= 16384`).
 //!
 //! All Stockham radix-4/8 butterfly passes, staged DIT execution, and `f64`-derived IEEE 754 RNE
 //! twiddle ROMs live in the standalone `rtfft` crate (`SM-Acoustics/rtfft-rs`), allowing
 //! convolution and FFT kernels to evolve independently without duplicating code.
 
-use crate::dsp::backend::SimdBackend;
-use crate::dsp::fft::{FftBackend, FftSize};
+use crate::dsp::backend::Backend;
+use crate::dsp::fft::{FftEngine, FftSize};
 use crate::error::ConvError;
 
 #[inline(always)]
@@ -28,7 +28,7 @@ const fn to_rtfft_size(size: FftSize) -> rtfft::FftSize {
 }
 
 #[inline(always)]
-const fn to_rtfft_backend(backend: SimdBackend) -> rtfft::Backend {
+const fn to_rtfft_backend(backend: Backend) -> rtfft::Backend {
     if backend.is_scalar() {
         rtfft::Backend::scalar()
     } else {
@@ -53,27 +53,63 @@ const fn map_fft_error(err: rtfft::FftError) -> ConvError {
     }
 }
 
-/// Allocation-free, `#![no_std]` SIMD FFT backend supporting `N = 64 ..= 16384`, backed by the
+/// Allocation-free, `#![no_std]` SIMD FFT engine supporting `N = 64 ..= 16384`, backed by the
 /// external `rtfft` crate.
 #[derive(Clone, Copy, Debug)]
-pub struct SimdFft {
-    backend: SimdBackend,
+pub struct RtFft {
+    backend: Backend,
     inner: rtfft::RtFft,
 }
 
-impl SimdFft {
-    /// Creates a new `SimdFft` bound to a pre-validated [`SimdBackend`].
+impl Default for RtFft {
     #[inline]
-    pub const fn new(backend: SimdBackend) -> Self {
+    fn default() -> Self {
+        Self::auto()
+    }
+}
+
+impl RtFft {
+    /// Creates an [`RtFft`] instance using the fastest runtime-available SIMD backend
+    /// (`std` probe or compile-time baseline in `no_std`).
+    #[inline]
+    pub fn auto() -> Self {
+        Self::new(Backend::auto())
+    }
+
+    /// Creates a new `RtFft` bound to a pre-validated [`Backend`].
+    #[inline]
+    pub const fn new(backend: Backend) -> Self {
         Self {
             backend,
             inner: rtfft::RtFft::with_backend(to_rtfft_backend(backend)),
         }
     }
 
-    /// Returns the configured [`SimdBackend`].
+    /// Creates a scalar reference [`RtFft`] instance.
     #[inline]
-    pub const fn simd_backend(&self) -> SimdBackend {
+    pub const fn scalar() -> Self {
+        Self::new(Backend::scalar())
+    }
+
+    /// Creates an [`RtFft`] bound to the compile-time target baseline.
+    #[inline]
+    pub const fn baseline() -> Self {
+        Self::new(Backend::baseline())
+    }
+
+    /// Binds a specific [`FftSize`] into a fixed-size [`RtFftPlan`].
+    #[inline]
+    pub const fn plan(&self, size: FftSize) -> RtFftPlan {
+        RtFftPlan {
+            size,
+            backend: self.backend,
+            inner: self.inner.plan(to_rtfft_size(size)),
+        }
+    }
+
+    /// Returns the configured [`Backend`].
+    #[inline]
+    pub const fn backend(&self) -> Backend {
         self.backend
     }
 
@@ -86,7 +122,7 @@ impl SimdFft {
     }
 }
 
-impl FftBackend for SimdFft {
+impl FftEngine for RtFft {
     #[inline]
     fn name(&self) -> &'static str {
         self.inner.name()
@@ -191,6 +227,84 @@ impl FftBackend for SimdFft {
                 time_out,
                 scratch,
             )
+            .map_err(map_fft_error)
+    }
+}
+
+/// Fixed-size real FFT plan bound to a specific [`FftSize`] and [`Backend`].
+#[derive(Clone, Copy, Debug)]
+pub struct RtFftPlan {
+    size: FftSize,
+    backend: Backend,
+    inner: rtfft::RtFftPlan,
+}
+
+impl RtFftPlan {
+    /// Creates a plan using the default runtime/baseline backend.
+    #[inline]
+    pub fn new(size: FftSize) -> Self {
+        Self::with_backend(size, Backend::auto())
+    }
+
+    /// Creates a plan bound to `backend`.
+    #[inline]
+    pub const fn with_backend(size: FftSize, backend: Backend) -> Self {
+        Self {
+            size,
+            backend,
+            inner: rtfft::RtFftPlan::with_backend(to_rtfft_size(size), to_rtfft_backend(backend)),
+        }
+    }
+
+    /// Bound [`FftSize`].
+    #[inline]
+    pub const fn size(&self) -> FftSize {
+        self.size
+    }
+
+    /// Bound [`Backend`].
+    #[inline]
+    pub const fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    /// Required scratch length in `f32` elements.
+    #[inline]
+    pub const fn scratch_len(&self) -> usize {
+        self.inner.scratch_len()
+    }
+
+    /// Number of complex bins (`N / 2 + 1`).
+    #[inline]
+    pub const fn bins(&self) -> usize {
+        self.size.bins()
+    }
+
+    /// Forward real-to-complex FFT.
+    #[inline]
+    pub fn forward(
+        &self,
+        time_in: &[f32],
+        spec_re: &mut [f32],
+        spec_im: &mut [f32],
+        scratch: &mut [f32],
+    ) -> Result<(), ConvError> {
+        self.inner
+            .forward(time_in, spec_re, spec_im, scratch)
+            .map_err(map_fft_error)
+    }
+
+    /// Normalized inverse complex-to-real FFT.
+    #[inline]
+    pub fn inverse(
+        &self,
+        spec_re: &[f32],
+        spec_im: &[f32],
+        time_out: &mut [f32],
+        scratch: &mut [f32],
+    ) -> Result<(), ConvError> {
+        self.inner
+            .inverse(spec_re, spec_im, time_out, scratch)
             .map_err(map_fft_error)
     }
 }

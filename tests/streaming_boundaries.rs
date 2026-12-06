@@ -3,9 +3,9 @@
 
 //! Streaming boundary, partial block, denormal, silence, and multi-instance tests.
 
+use rtconv_simd::fft::{Backend, MicroFft, RtFft};
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, MicroFft, SimdBackend, SimdFft,
-    UniformConfig, UniformConvolver,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, UniformConfig, UniformConvolver,
 };
 
 fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
@@ -28,7 +28,7 @@ fn test_denormal_inputs_and_coefficients_stay_finite() {
     input[64] = 1.0;
     input[128] = -1.0e-42;
     let expected = ref_convolve_f64(&ir, &input);
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::detect_or_baseline();
 
     // Direct
     let dcfg = DirectConfig {
@@ -49,7 +49,7 @@ fn test_denormal_inputs_and_coefficients_stay_finite() {
     }
 
     // Partitioned (SimdFixedFft)
-    let fft = SimdFft::new(backend);
+    let fft = RtFft::new(backend);
     let pcfg = UniformConfig {
         block_size: 64,
         max_ir_len: ir.len(),
@@ -87,23 +87,20 @@ fn test_multiple_independent_instances_stereo_isolation() {
     let ref_l = ref_convolve_f64(&ir_l, &in_l);
     let ref_r = ref_convolve_f64(&ir_r, &in_r);
 
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::detect_or_baseline();
     let fft = MicroFft::new();
     let cfg = HybridConfig {
         head_len: 64,
         tail_block_size: 64,
         max_ir_len: 128,
+        tail_mode: rtconv_simd::TailMode::Spread,
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws_l = vec![0.0f32; req.total_f32];
     let mut ws_r = vec![0.0f32; req.total_f32];
 
-    let mut conv_l =
-        HybridConvolver::prepare_with_tail_spreading(&ir_l, cfg, &mut ws_l, backend, fft, true)
-            .unwrap();
-    let mut conv_r =
-        HybridConvolver::prepare_with_tail_spreading(&ir_r, cfg, &mut ws_r, backend, fft, true)
-            .unwrap();
+    let mut conv_l = HybridConvolver::prepare(&ir_l, cfg, &mut ws_l, backend, fft).unwrap();
+    let mut conv_r = HybridConvolver::prepare(&ir_r, cfg, &mut ws_r, backend, fft).unwrap();
 
     let mut out_l = vec![0.0f32; 256];
     let mut out_r = vec![0.0f32; 256];

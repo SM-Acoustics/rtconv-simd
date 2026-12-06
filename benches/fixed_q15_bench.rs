@@ -4,9 +4,9 @@
 //! Benchmark comparing Q15DirectConvolver vs DirectConvolver (f32 scalar & SIMD).
 
 use rtconv_simd::dsp::fixed::f32_to_q15;
-use rtconv_simd::{
-    DirectConfig, DirectConvolver, Q15DirectConfig, Q15DirectConvolver, SimdBackend,
-};
+use rtconv_simd::fft::Backend;
+use rtconv_simd::q15::{Q15DirectConfig, Q15DirectConvolver};
+use rtconv_simd::{DirectConfig, DirectConvolver};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -15,8 +15,8 @@ const SAMPLE_RATE_HZ: f64 = 48_000.0;
 
 fn main() {
     let deadline_us = (BLOCK as f64 / SAMPLE_RATE_HZ) * 1e6;
-    let simd = SimdBackend::detect_or_baseline();
-    let scalar = SimdBackend::scalar();
+    let simd = Backend::auto();
+    let scalar = Backend::scalar();
     let iters = 4000usize;
 
     println!(

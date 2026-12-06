@@ -23,11 +23,12 @@ use rtconv_kernels_native_sys as ffi;
 use rtconv_simd::dsp::simd_kernels::{
     cmac_fdl_scalar, cmac_fdl_simd, copy_flush_tiny, flush_tiny_in_place,
 };
-use rtconv_simd::plan::{ClearancePolicy, CostModel, OptimizerScratchCell, optimizer_scratch_len};
-use rtconv_simd::{
-    FftBackend, FftSize, MicroFft, NonUniformConfig, NonUniformConvolver, NonUniformPlan,
-    NonUniformStageConfig, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
+use rtconv_simd::fft::{Backend as SimdBackend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::nonuniform::{
+    NonUniformConfig, NonUniformConvolver, NonUniformPlan, NonUniformStageConfig,
 };
+use rtconv_simd::plan::{ClearancePolicy, CostModel, OptimizerScratchCell, optimizer_scratch_len};
+use rtconv_simd::{UniformConfig, UniformConvolver};
 
 const SAMPLE_RATE_HZ: f64 = 48_000.0;
 /// Host callback of the non-uniform scenarios.
@@ -102,8 +103,8 @@ fn four_lane_backend() -> Option<SimdBackend> {
 
 // ---------------------------------------------------------------- transforms
 
-/// One forward plus one inverse through the `FftBackend` contract.
-fn contract_pair(fft: &dyn FftBackend, size: FftSize) -> f64 {
+/// One forward plus one inverse through the `FftEngine` contract.
+fn contract_pair(fft: &dyn FftEngine, size: FftSize) -> f64 {
     let (n, bins) = (size.len(), size.spectrum_bins());
     let x = noise(n, 1);
     let (mut re, mut im, mut y) = (vec![0.0; bins], vec![0.0; bins], vec![0.0; n]);
@@ -161,12 +162,12 @@ fn transforms(simd: SimdBackend) {
         FftSize::N16384,
     ] {
         let setup = Setup::new_real(size.len()).unwrap();
-        let four = four_lane_backend().map_or(f64::NAN, |b| contract_pair(&SimdFft::new(b), size));
+        let four = four_lane_backend().map_or(f64::NAN, |b| contract_pair(&RtFft::new(b), size));
         println!(
             "| {} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
             size.len(),
             contract_pair(&MicroFft::new(), size),
-            contract_pair(&SimdFft::new(simd), size),
+            contract_pair(&RtFft::new(simd), size),
             four,
             contract_pair(&native, size),
             raw_pair(&setup, Layout::Ordered),

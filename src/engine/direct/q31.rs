@@ -45,7 +45,7 @@ pub struct Q31DirectConfig {
 
 /// Caller-supplied `&mut [i32]` memory requirements for [`Q31DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Q31DirectMemoryRequirements {
+pub struct Q31DirectMemoryReq {
     /// Words reserved for the Q1.31 coefficients.
     pub coeffs_i32: usize,
     /// Words reserved for the linear double-buffered history (`2 * max_ir_len`).
@@ -141,7 +141,7 @@ impl<'a> Q31DirectConvolver<'a> {
     /// contexts (e.g. to size a `static` array).
     pub const fn memory_requirements(
         config: Q31DirectConfig,
-    ) -> Result<Q31DirectMemoryRequirements, ConvError> {
+    ) -> Result<Q31DirectMemoryReq, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -154,7 +154,7 @@ impl<'a> Q31DirectConvolver<'a> {
         let Some(total_bytes) = total_i32.checked_mul(4) else {
             return Err(ConvError::ArithmeticOverflow);
         };
-        Ok(Q31DirectMemoryRequirements {
+        Ok(Q31DirectMemoryReq {
             coeffs_i32: config.max_ir_len,
             history_i32,
             total_i32,

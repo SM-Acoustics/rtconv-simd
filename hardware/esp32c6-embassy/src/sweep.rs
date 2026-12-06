@@ -5,12 +5,12 @@
 //!
 //! Compiled only with the `sweep` feature. For every filter length of [`TAPS`] it measures, in
 //! cycles of the CPU counter ([`crate::cycles`]), the cost of one 64-sample block of every Q1.31
-//! candidate that `AutoConvolver` could pick on this target:
+//! candidate that `Convolver` could pick on this target:
 //!
 //! - `direct`: `Q31DirectConvolver` (unfolded, the faster kernel on RV32), up to 1,024 taps;
 //! - `hybrid_B`: `Q31HybridConvolver` with `B = head_len = tail_block_size`;
 //! - `nupc_preset`: `Q31NonUniformConvolver` on `preset_esp32_c6_q31`;
-//! - `auto`: what `AutoConvolver::from_bytes_with` selects and runs when told the callback
+//! - `auto`: what `Convolver::from_bytes_with` selects and runs when told the callback
 //!   length of the row (artifact path, up to 2,048 taps).
 //!
 //! Each line is `RTCONV|SWEEP|engine=<..> taps=<..> block=<L> mean_cycles=<..> max_cycles=<..>
@@ -20,11 +20,12 @@
 //! length of the auto-selection hints) over the shorter [`TAPS_OTHER_BLOCKS`].
 
 use esp_println::println;
-use rtconv_simd::auto::{AutoConvolver, AutoHints};
-use rtconv_simd::{
-    ConvError, Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig,
-    Q31HybridConvolver, Q31NonUniformConvolver, preset_esp32_c6_q31,
+use rtconv_simd::nonuniform::preset_esp32_c6_q31;
+use rtconv_simd::q31::{
+    Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig, Q31HybridConvolver,
+    Q31NonUniformConvolver,
 };
+use rtconv_simd::{ConvError, Convolver, Hints};
 
 use crate::profile::bench;
 use crate::scenarios::{BLOCK, BLOCKS, rephase_tap, wav_bytes, write_rephase_wav};
@@ -119,11 +120,11 @@ fn nupc(taps: usize, l: usize, ws32: &mut [i32]) {
 
 fn auto(taps: usize, l: usize, wav: &mut [u8], ws32: &mut [i32]) {
     write_rephase_wav(taps, &mut wav[..wav_bytes(taps)]);
-    // The callback length of the row is the hint: this is what `AutoConvolver` does when the
+    // The callback length of the row is the hint: this is what `Convolver` does when the
     // application tells it how long its callbacks are.
-    let hints = AutoHints::DEFAULT.with_callback_len(l);
+    let hints = Hints::DEFAULT.with_callback_len(l);
     let r: Result<_, ConvError> =
-        AutoConvolver::from_bytes_with(&wav[..wav_bytes(taps)], 0, ws32, &hints);
+        Convolver::from_bytes_with(&wav[..wav_bytes(taps)], 0, ws32, &hints);
     match r {
         Ok(mut c) => {
             let engine = c.info().engine;

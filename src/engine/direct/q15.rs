@@ -19,7 +19,7 @@ pub struct Q15DirectConfig {
 
 /// Caller-supplied memory requirements for [`Q15DirectConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Q15DirectMemoryRequirements {
+pub struct Q15DirectMemoryReq {
     /// Elements reserved for FIR coefficients (`i16`).
     pub coeffs_i16: usize,
     /// Elements reserved for the circular input history (`i16`).
@@ -57,9 +57,7 @@ pub struct Q15DirectConvolver<'a> {
 
 impl<'a> Q15DirectConvolver<'a> {
     /// Computes the exact `&mut [i16]` workspace requirements for `config`.
-    pub fn memory_requirements(
-        config: Q15DirectConfig,
-    ) -> Result<Q15DirectMemoryRequirements, ConvError> {
+    pub fn memory_requirements(config: Q15DirectConfig) -> Result<Q15DirectMemoryReq, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -70,7 +68,7 @@ impl<'a> Q15DirectConvolver<'a> {
         let total_bytes = total_i16
             .checked_mul(core::mem::size_of::<i16>())
             .ok_or(ConvError::ArithmeticOverflow)?;
-        Ok(Q15DirectMemoryRequirements {
+        Ok(Q15DirectMemoryReq {
             coeffs_i16: config.max_ir_len,
             history_i16: config.max_ir_len,
             total_i16,

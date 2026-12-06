@@ -5,9 +5,7 @@
 //! mono/stereo, raw `.bin` float auto-detection, explicit raw integers, text/CSV variants, and
 //! negative cases. Fixtures are synthesized byte-for-byte from the RIFF specification.
 
-use rtconv_simd::formats::artifact::{
-    ArtifactError, Container, FirArtifact, RawFloatPolicy, SampleEncoding,
-};
+use rtconv_simd::formats::artifact::{Container, Fir, FirError, RawFloatPolicy, SampleEncoding};
 
 const PCM: u16 = 1;
 const FLOAT: u16 = 3;
@@ -135,7 +133,7 @@ fn wav_every_encoding_mono_and_stereo_plain_and_extensible() {
             for extensible in [false, true] {
                 let chans: Vec<Vec<f64>> = (0..nch).map(|c| coeffs(257, c)).collect();
                 let bytes = wav(&chans, enc, extensible, true);
-                let art = FirArtifact::parse(&bytes).unwrap();
+                let art = Fir::parse(&bytes).unwrap();
                 assert_eq!(art.container(), Container::Wav);
                 assert_eq!(art.encoding(), Some(enc));
                 assert_eq!(art.channels(), nch);
@@ -173,14 +171,14 @@ fn pcm_to_q15_is_integer_exact() {
     for &t in &taps {
         data.extend_from_slice(&t.to_le_bytes());
     }
-    let art = FirArtifact::parse_raw(&data, SampleEncoding::PcmI16, 1).unwrap();
+    let art = Fir::parse_raw(&data, SampleEncoding::PcmI16, 1).unwrap();
     let mut q = [0i16; 6];
     art.decode_q15(0, 0, &mut q).unwrap();
     assert_eq!(&q[..], &taps[..]);
 
     // 24-bit: 0x000080 (=128/2^23) rounds to 1 LSB of Q15 (= 256/2^23); 0x00007F rounds to 0.
     let raw24 = [0x80, 0x00, 0x00, 0x7F, 0x00, 0x00, 0x80, 0xFF, 0xFF];
-    let art = FirArtifact::parse_raw(&raw24, SampleEncoding::PcmI24, 1).unwrap();
+    let art = Fir::parse_raw(&raw24, SampleEncoding::PcmI24, 1).unwrap();
     let mut q = [0i16; 3];
     art.decode_q15(0, 0, &mut q).unwrap();
     assert_eq!(q, [1, 0, -1]);
@@ -190,13 +188,13 @@ fn pcm_to_q15_is_integer_exact() {
 fn raw_float_auto_detection_f32_and_f64() {
     let taps = coeffs(1024, 0);
     let f32_bytes = interleave(std::slice::from_ref(&taps), SampleEncoding::F32);
-    let art = FirArtifact::parse(&f32_bytes).unwrap();
+    let art = Fir::parse(&f32_bytes).unwrap();
     assert_eq!(art.container(), Container::Raw);
     assert_eq!(art.encoding(), Some(SampleEncoding::F32));
     assert_eq!(art.frames(), 1024);
 
     let f64_bytes = interleave(std::slice::from_ref(&taps), SampleEncoding::F64);
-    let art = FirArtifact::parse(&f64_bytes).unwrap();
+    let art = Fir::parse(&f64_bytes).unwrap();
     assert_eq!(art.encoding(), Some(SampleEncoding::F64));
     assert_eq!(art.frames(), 1024);
     let mut out = vec![0.0f32; 1024];
@@ -208,11 +206,8 @@ fn raw_float_auto_detection_f32_and_f64() {
     let mut dirac = vec![0.0f64; 64];
     dirac[3] = 1.0;
     let bytes = interleave(&[dirac], SampleEncoding::F64);
-    assert_eq!(
-        FirArtifact::parse(&bytes).unwrap_err(),
-        ArtifactError::AmbiguousRaw
-    );
-    let art = FirArtifact::parse_raw(&bytes, SampleEncoding::F64, 1).unwrap();
+    assert_eq!(Fir::parse(&bytes).unwrap_err(), FirError::AmbiguousRaw);
+    let art = Fir::parse_raw(&bytes, SampleEncoding::F64, 1).unwrap();
     assert_eq!(art.encoding(), Some(SampleEncoding::F64));
     assert_eq!(art.frames(), 64);
 
@@ -226,28 +221,25 @@ fn raw_float_auto_detection_f32_and_f64() {
             (x >> 32) as u8 | 0x80
         })
         .collect();
-    assert_eq!(
-        FirArtifact::parse(&junk).unwrap_err(),
-        ArtifactError::UnrecognizedBinary
-    );
+    assert_eq!(Fir::parse(&junk).unwrap_err(), FirError::UnrecognizedBinary);
 }
 
 #[test]
 fn raw_explicit_stereo_and_misalignment() {
     let chans = vec![coeffs(33, 0), coeffs(33, 1)];
     let bytes = interleave(&chans, SampleEncoding::PcmI32);
-    let art = FirArtifact::parse_raw(&bytes, SampleEncoding::PcmI32, 2).unwrap();
+    let art = Fir::parse_raw(&bytes, SampleEncoding::PcmI32, 2).unwrap();
     assert_eq!((art.channels(), art.frames()), (2, 33));
     let mut right = vec![0.0f32; 33];
     art.decode_f32(1, &mut right).unwrap();
     assert!((right[5] as f64 - chans[1][5]).abs() < 1e-7);
     assert!(matches!(
-        FirArtifact::parse_raw(&bytes[..bytes.len() - 1], SampleEncoding::PcmI32, 2),
-        Err(ArtifactError::MisalignedRaw { .. })
+        Fir::parse_raw(&bytes[..bytes.len() - 1], SampleEncoding::PcmI32, 2),
+        Err(FirError::MisalignedRaw { .. })
     ));
     assert_eq!(
-        FirArtifact::parse_raw(&bytes, SampleEncoding::F32, 0).unwrap_err(),
-        ArtifactError::InvalidChannelCount
+        Fir::parse_raw(&bytes, SampleEncoding::F32, 0).unwrap_err(),
+        FirError::InvalidChannelCount
     );
 }
 
@@ -268,7 +260,7 @@ fn text_variants() {
         ("0,5\n-0,25\n", 1, 2, -0.25),
     ];
     for &(text, ch, frames, second) in cases {
-        let art = FirArtifact::parse(text.as_bytes()).unwrap();
+        let art = Fir::parse(text.as_bytes()).unwrap();
         assert_eq!(art.container(), Container::Text, "{text:?}");
         assert_eq!((art.channels(), art.frames()), (ch, frames), "{text:?}");
         let mut out = vec![0.0f32; frames];
@@ -276,12 +268,12 @@ fn text_variants() {
         assert_eq!(out[1], second, "{text:?}");
     }
     assert_eq!(
-        FirArtifact::parse(b"0.5\n0.1 0.2\n").unwrap_err(),
-        ArtifactError::InvalidText { line: 2 }
+        Fir::parse(b"0.5\n0.1 0.2\n").unwrap_err(),
+        FirError::InvalidText { line: 2 }
     );
     assert_eq!(
-        FirArtifact::parse(b"0.5\n0.1x\n").unwrap_err(),
-        ArtifactError::InvalidText { line: 2 }
+        Fir::parse(b"0.5\n0.1x\n").unwrap_err(),
+        FirError::InvalidText { line: 2 }
     );
 }
 
@@ -289,7 +281,7 @@ fn text_variants() {
 fn q15_headroom_for_gain_above_unity() {
     let taps = vec![0.1f64, 1.7, -0.4];
     let bytes = interleave(std::slice::from_ref(&taps), SampleEncoding::F32);
-    let art = FirArtifact::parse_raw(&bytes, SampleEncoding::F32, 1).unwrap();
+    let art = Fir::parse_raw(&bytes, SampleEncoding::F32, 1).unwrap();
     let shift = art.q15_headroom_shift(0).unwrap();
     assert_eq!(shift, 1);
     let mut q = [0i16; 3];
@@ -301,37 +293,37 @@ fn q15_headroom_for_gain_above_unity() {
 
 #[test]
 fn negative_cases() {
-    assert_eq!(FirArtifact::parse(&[]).unwrap_err(), ArtifactError::Empty);
+    assert_eq!(Fir::parse(&[]).unwrap_err(), FirError::Empty);
     let good = wav(&[coeffs(16, 0)], SampleEncoding::F32, false, false);
     // Truncated before the fmt chunk body.
-    assert!(FirArtifact::parse_wav(&good[..20]).is_err());
+    assert!(Fir::parse_wav(&good[..20]).is_err());
     // Unsupported 12-bit PCM.
     let mut bad = good.clone();
     bad[34] = 12;
     assert!(matches!(
-        FirArtifact::parse(&bad),
-        Err(ArtifactError::UnsupportedWavFormat { .. })
+        Fir::parse(&bad),
+        Err(FirError::UnsupportedWavFormat { .. })
     ));
     // NaN sample is reported with its frame index.
     let mut nan = Vec::new();
     for v in [0.5f32, f32::NAN, 0.25] {
         nan.extend_from_slice(&v.to_le_bytes());
     }
-    let art = FirArtifact::parse_raw(&nan, SampleEncoding::F32, 1).unwrap();
+    let art = Fir::parse_raw(&nan, SampleEncoding::F32, 1).unwrap();
     let mut out = [0.0f32; 3];
     assert_eq!(
         art.decode_f32(0, &mut out).unwrap_err(),
-        ArtifactError::NonFiniteSample { frame: 1 }
+        FirError::NonFiniteSample { frame: 1 }
     );
-    let art = FirArtifact::parse(&good).unwrap();
+    let art = Fir::parse(&good).unwrap();
     let mut small = [0.0f32; 4];
     assert!(matches!(
         art.decode_f32(0, &mut small),
-        Err(ArtifactError::OutputTooSmall { .. })
+        Err(FirError::OutputTooSmall { .. })
     ));
     assert!(matches!(
         art.decode_f32(1, &mut [0.0f32; 16]),
-        Err(ArtifactError::ChannelOutOfRange { .. })
+        Err(FirError::ChannelOutOfRange { .. })
     ));
 }
 
@@ -342,7 +334,7 @@ fn q31_ref(x: f64, shift: u32) -> i32 {
 }
 
 fn text_q31(text: &str, shift: u32) -> (Vec<i32>, usize) {
-    let art = FirArtifact::parse(text.as_bytes()).unwrap();
+    let art = Fir::parse(text.as_bytes()).unwrap();
     assert_eq!(art.container(), Container::Text);
     let mut q = vec![0i32; art.frames()];
     let sat = art.decode_q31(0, shift, &mut q).unwrap();
@@ -399,20 +391,20 @@ fn text_to_q31_integer_decoder_matches_f64_reference() {
     assert_eq!(q, [1]);
 
     // Headroom shift: the exact decimal value decides the shift (1.7 needs s = 1).
-    let art = FirArtifact::parse(b"0.1\n1.7\n-0.4\n").unwrap();
+    let art = Fir::parse(b"0.1\n1.7\n-0.4\n").unwrap();
     assert_eq!(art.q15_headroom_shift(0).unwrap(), 1);
     let mut q = [0i32; 3];
     assert_eq!(art.decode_q31(0, 1, &mut q).unwrap(), 0);
     assert_eq!(q[1], q31_ref(1.7, 1));
     // Non-finite text is reported with its frame on the fixed-point path too.
-    let art = FirArtifact::parse(b"0.5\n-inf\n").unwrap();
+    let art = Fir::parse(b"0.5\n-inf\n").unwrap();
     assert_eq!(
         art.decode_q31(0, 0, &mut q).unwrap_err(),
-        ArtifactError::NonFiniteSample { frame: 1 }
+        FirError::NonFiniteSample { frame: 1 }
     );
     assert_eq!(
         art.q15_headroom_shift(0).unwrap_err(),
-        ArtifactError::NonFiniteSample { frame: 1 }
+        FirError::NonFiniteSample { frame: 1 }
     );
 }
 
@@ -420,8 +412,7 @@ fn text_to_q31_integer_decoder_matches_f64_reference() {
 #[test]
 fn text_to_q15_rounds_ties_to_even() {
     // 0.5 LSB -> 0, 1.5 LSB -> 2, 2.5 LSB -> 2 (Q1.15 LSB = 2^-15).
-    let art =
-        FirArtifact::parse(b"0.0000152587890625\n0.0000457763671875\n7.62939453125e-5\n").unwrap();
+    let art = Fir::parse(b"0.0000152587890625\n0.0000457763671875\n7.62939453125e-5\n").unwrap();
     let mut q = [0i16; 3];
     assert_eq!(art.decode_q15(0, 0, &mut q).unwrap(), 0);
     assert_eq!(q, [0, 2, 2]);
@@ -444,11 +435,11 @@ fn raw_with_an_absurd_channel_count_is_refused_not_wrapped() {
             SampleEncoding::F32,
             SampleEncoding::F64,
         ] {
-            let r = FirArtifact::parse_raw(&bytes, enc, channels);
+            let r = Fir::parse_raw(&bytes, enc, channels);
             assert!(
                 matches!(
                     r,
-                    Err(ArtifactError::MisalignedRaw { .. } | ArtifactError::InvalidChannelCount)
+                    Err(FirError::MisalignedRaw { .. } | FirError::InvalidChannelCount)
                 ),
                 "channels {channels:#x} {enc:?}: {r:?}"
             );
@@ -476,7 +467,7 @@ fn raw_with_an_absurd_channel_count_is_refused_not_wrapped() {
             .map(|(total, w)| (total / w) as usize)
             .unwrap();
         assert_eq!(channels.wrapping_mul(w as usize), bytes.len());
-        let r = FirArtifact::parse_raw(&bytes, enc, channels);
+        let r = Fir::parse_raw(&bytes, enc, channels);
         assert!(
             r.is_err(),
             "{enc:?} with {channels:#x} channels wrapped to the buffer length and was accepted"
@@ -494,14 +485,11 @@ fn raw_bytes_that_are_valid_as_f32_and_as_f64_are_reported_as_ambiguous() {
     for v in [0.0f32, 1.0] {
         f32_bytes.extend_from_slice(&v.to_le_bytes());
     }
-    let as_f64 = FirArtifact::parse_raw(&f32_bytes, SampleEncoding::F64, 1).unwrap();
+    let as_f64 = Fir::parse_raw(&f32_bytes, SampleEncoding::F64, 1).unwrap();
     let mut one = [0.0f32; 1];
     as_f64.decode_f32(0, &mut one).unwrap();
     assert_eq!(one[0], 0.0078125, "the byte-level coincidence is real");
-    assert_eq!(
-        FirArtifact::parse(&f32_bytes).unwrap_err(),
-        ArtifactError::AmbiguousRaw
-    );
+    assert_eq!(Fir::parse(&f32_bytes).unwrap_err(), FirError::AmbiguousRaw);
 
     // An f32 echo pattern: odd taps in [0.5, 1) (0.99^k), even taps zero.
     let taps: Vec<f32> = (0..64)
@@ -511,32 +499,26 @@ fn raw_bytes_that_are_valid_as_f32_and_as_f64_are_reported_as_ambiguous() {
     for v in &taps {
         hb.extend_from_slice(&v.to_le_bytes());
     }
-    assert_eq!(
-        FirArtifact::parse(&hb).unwrap_err(),
-        ArtifactError::AmbiguousRaw
-    );
+    assert_eq!(Fir::parse(&hb).unwrap_err(), FirError::AmbiguousRaw);
     // The explicit entry point settles it, and gives all 64 taps.
-    let art = FirArtifact::parse_raw(&hb, SampleEncoding::F32, 1).unwrap();
+    let art = Fir::parse_raw(&hb, SampleEncoding::F32, 1).unwrap();
     assert_eq!(art.frames(), 64);
 
     // Exact-valued f64 data is the mirror image: ambiguous, resolved by the explicit encoding.
     let mut dirac = vec![0.0f64; 64];
     dirac[3] = 1.0;
     let bytes = interleave(&[dirac], SampleEncoding::F64);
+    assert_eq!(Fir::parse(&bytes).unwrap_err(), FirError::AmbiguousRaw);
     assert_eq!(
-        FirArtifact::parse(&bytes).unwrap_err(),
-        ArtifactError::AmbiguousRaw
-    );
-    assert_eq!(
-        FirArtifact::parse_raw(&bytes, SampleEncoding::F64, 1)
+        Fir::parse_raw(&bytes, SampleEncoding::F64, 1)
             .unwrap()
             .frames(),
         64
     );
     // All-zero bytes carry no evidence of either encoding or of the length.
     assert_eq!(
-        FirArtifact::parse(&[0u8; 64]).unwrap_err(),
-        ArtifactError::UnrecognizedBinary
+        Fir::parse(&[0u8; 64]).unwrap_err(),
+        FirError::UnrecognizedBinary
     );
 }
 
@@ -546,55 +528,47 @@ fn raw_bytes_that_are_valid_as_f32_and_as_f64_are_reported_as_ambiguous() {
 #[test]
 fn a_wav_cut_inside_the_data_chunk_is_refused() {
     let good = wav(&[coeffs(64, 0)], SampleEncoding::F32, false, false);
-    assert_eq!(FirArtifact::parse(&good).unwrap().frames(), 64);
+    assert_eq!(Fir::parse(&good).unwrap().frames(), 64);
     // Cut in the middle of the data chunk, header sizes left as written.
     let cut = &good[..good.len() - 40];
-    assert_eq!(
-        FirArtifact::parse_wav(cut).unwrap_err(),
-        ArtifactError::Truncated
-    );
+    assert_eq!(Fir::parse_wav(cut).unwrap_err(), FirError::Truncated);
     // Cut inside a frame.
     let cut = &good[..good.len() - 1];
-    assert!(FirArtifact::parse_wav(cut).is_err());
+    assert!(Fir::parse_wav(cut).is_err());
     // Streamed writer: RIFF and data sizes are 0xFFFFFFFF, the file just ends.
     let mut streamed = good.clone();
     streamed[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
     let data_at = streamed.windows(4).position(|w| w == b"data").unwrap();
     streamed[data_at + 4..data_at + 8].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert_eq!(FirArtifact::parse(&streamed).unwrap().frames(), 64);
+    assert_eq!(Fir::parse(&streamed).unwrap().frames(), 64);
 }
 
 /// Adversarial review R2 (finding F10): `00 00 00 3F 00 00 00 3F` is plausible both as
 /// `f32 = [0.5, 0.5]` and as `f64 = [3.0517585287270776e-5]` (90.31 dB DC difference) without
 /// having zero low 32-bit words. `parse()` / `parse_raw_float_auto()` / `Strict` must refuse it
-/// as `ArtifactError::AmbiguousRaw`, while `PreferF32` / `PreferF64` resolve ties explicitly.
+/// as `FirError::AmbiguousRaw`, while `PreferF32` / `PreferF64` resolve ties explicitly.
 #[test]
 fn raw_float_ambiguous_without_zero_low_words_is_refused() {
     let witness: [u8; 8] = [0x00, 0x00, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x3F];
+    assert_eq!(Fir::parse(&witness).unwrap_err(), FirError::AmbiguousRaw);
     assert_eq!(
-        FirArtifact::parse(&witness).unwrap_err(),
-        ArtifactError::AmbiguousRaw
+        Fir::parse_raw_float_auto(&witness).unwrap_err(),
+        FirError::AmbiguousRaw
     );
     assert_eq!(
-        FirArtifact::parse_raw_float_auto(&witness).unwrap_err(),
-        ArtifactError::AmbiguousRaw
-    );
-    assert_eq!(
-        FirArtifact::parse_raw_float_with_policy(&witness, RawFloatPolicy::Strict).unwrap_err(),
-        ArtifactError::AmbiguousRaw
+        Fir::parse_raw_float_with_policy(&witness, RawFloatPolicy::Strict).unwrap_err(),
+        FirError::AmbiguousRaw
     );
 
     // Explicit tie-breaking policies decode the witness to the exact chosen representation.
-    let as_f32 =
-        FirArtifact::parse_raw_float_with_policy(&witness, RawFloatPolicy::PreferF32).unwrap();
+    let as_f32 = Fir::parse_raw_float_with_policy(&witness, RawFloatPolicy::PreferF32).unwrap();
     assert_eq!(as_f32.encoding(), Some(SampleEncoding::F32));
     assert_eq!(as_f32.frames(), 2);
     let mut out32 = [0.0f32; 2];
     as_f32.decode_f32(0, &mut out32).unwrap();
     assert_eq!(out32, [0.5, 0.5]);
 
-    let as_f64 =
-        FirArtifact::parse_raw_float_with_policy(&witness, RawFloatPolicy::PreferF64).unwrap();
+    let as_f64 = Fir::parse_raw_float_with_policy(&witness, RawFloatPolicy::PreferF64).unwrap();
     assert_eq!(as_f64.encoding(), Some(SampleEncoding::F64));
     assert_eq!(as_f64.frames(), 1);
     let mut out64 = [0.0f32; 1];
@@ -608,17 +582,17 @@ fn raw_float_ambiguous_without_zero_low_words_is_refused() {
         f02_bytes.extend_from_slice(&v.to_le_bytes());
     }
     assert_eq!(
-        FirArtifact::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::Strict).unwrap_err(),
-        ArtifactError::AmbiguousRaw
+        Fir::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::Strict).unwrap_err(),
+        FirError::AmbiguousRaw
     );
     assert_eq!(
-        FirArtifact::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::PreferF32)
+        Fir::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::PreferF32)
             .unwrap()
             .encoding(),
         Some(SampleEncoding::F32)
     );
     assert_eq!(
-        FirArtifact::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::PreferF64)
+        Fir::parse_raw_float_with_policy(&f02_bytes, RawFloatPolicy::PreferF64)
             .unwrap()
             .encoding(),
         Some(SampleEncoding::F64)
@@ -633,10 +607,10 @@ fn raw_float_ambiguous_without_zero_low_words_is_refused() {
         RawFloatPolicy::PreferF32,
         RawFloatPolicy::PreferF64,
     ] {
-        let a32 = FirArtifact::parse_raw_float_with_policy(&long_f32, policy).unwrap();
+        let a32 = Fir::parse_raw_float_with_policy(&long_f32, policy).unwrap();
         assert_eq!(a32.encoding(), Some(SampleEncoding::F32));
         assert_eq!(a32.frames(), 1024);
-        let a64 = FirArtifact::parse_raw_float_with_policy(&long_f64, policy).unwrap();
+        let a64 = Fir::parse_raw_float_with_policy(&long_f64, policy).unwrap();
         assert_eq!(a64.encoding(), Some(SampleEncoding::F64));
         assert_eq!(a64.frames(), 1024);
     }
@@ -677,8 +651,8 @@ fn raw_float_ambiguous_without_zero_low_words_is_refused() {
             RawFloatPolicy::PreferF64,
         ] {
             assert_eq!(
-                FirArtifact::parse_raw_float_with_policy(bad, policy).unwrap_err(),
-                ArtifactError::UnrecognizedBinary,
+                Fir::parse_raw_float_with_policy(bad, policy).unwrap_err(),
+                FirError::UnrecognizedBinary,
                 "bad len={} policy={policy:?}",
                 bad.len()
             );
@@ -734,21 +708,21 @@ fn raw_float_ambiguous_without_zero_low_words_is_refused() {
                 }
             }
         }
-        let s = FirArtifact::parse_raw_float_with_policy(&buf, RawFloatPolicy::Strict);
-        let p32 = FirArtifact::parse_raw_float_with_policy(&buf, RawFloatPolicy::PreferF32);
-        let p64 = FirArtifact::parse_raw_float_with_policy(&buf, RawFloatPolicy::PreferF64);
+        let s = Fir::parse_raw_float_with_policy(&buf, RawFloatPolicy::Strict);
+        let p32 = Fir::parse_raw_float_with_policy(&buf, RawFloatPolicy::PreferF32);
+        let p64 = Fir::parse_raw_float_with_policy(&buf, RawFloatPolicy::PreferF64);
         match s {
             Ok(art) => {
                 assert_eq!(p32.unwrap().encoding(), art.encoding());
                 assert_eq!(p64.unwrap().encoding(), art.encoding());
             }
-            Err(ArtifactError::AmbiguousRaw) => {
+            Err(FirError::AmbiguousRaw) => {
                 assert_eq!(p32.unwrap().encoding(), Some(SampleEncoding::F32));
                 assert_eq!(p64.unwrap().encoding(), Some(SampleEncoding::F64));
             }
-            Err(ArtifactError::UnrecognizedBinary) => {
-                assert_eq!(p32.unwrap_err(), ArtifactError::UnrecognizedBinary);
-                assert_eq!(p64.unwrap_err(), ArtifactError::UnrecognizedBinary);
+            Err(FirError::UnrecognizedBinary) => {
+                assert_eq!(p32.unwrap_err(), FirError::UnrecognizedBinary);
+                assert_eq!(p64.unwrap_err(), FirError::UnrecognizedBinary);
             }
             Err(other) => panic!("unexpected error {other:?}"),
         }

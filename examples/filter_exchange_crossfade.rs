@@ -6,15 +6,16 @@
 //!
 //! Run with: `cargo run --example filter_exchange_crossfade`
 
-use rtconv_simd::{FilterBank, SimdBackend, SimdFft, UniformConfig, UniformConvolver};
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::{FilterBank, UniformConfig, UniformConvolver};
 
 fn main() {
     let block = 64usize;
     let ir_a = [0.5f32, 0.25, 0.125, 0.0625];
     let ir_b = [1.0f32, -0.5, 0.25, -0.125];
 
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::auto();
+    let fft = RtFft::new(backend);
     let cfg = UniformConfig {
         block_size: block,
         max_ir_len: 128,

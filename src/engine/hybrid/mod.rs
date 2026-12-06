@@ -11,4 +11,4 @@ pub mod f32;
 #[cfg(rtconv_q31)]
 pub mod q31;
 
-pub use f32::{HybridConfig, HybridConvolver, HybridMemoryRequirements};
+pub use f32::{HybridConfig, HybridConvolver, HybridMemoryReq, TailMode};

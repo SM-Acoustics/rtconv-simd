@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Verification suite for Issue #16 (PR-C):
-//! - Bit-exact staged vs. monolithic FFT/IFFT across `N64..=N16384` (`SimdFft`,
+//! - Bit-exact staged vs. monolithic FFT/IFFT across `N64..=N16384` (`RtFft`,
 //!   Scalar & SIMD) and `N64..=N2048` (`fft_q15` BFP).
 //! - Bit-exact output equivalence between time-distributed staged `NonUniformConvolver` and
 //!   monolithic-transform `NonUniformConvolver` (plus `f64` oracle `SNR > 100 dB`).
@@ -16,7 +16,8 @@
 
 mod common;
 
-use rtconv_simd::{ConvError, FftBackend, FftSize, SimdBackend, SimdFft};
+use rtconv_simd::ConvError;
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft};
 
 struct Rng(u64);
 impl Rng {
@@ -34,7 +35,7 @@ impl Rng {
 }
 
 // ------------------------------------------------------------------------------------------
-// 1. Staged vs. monolithic `SimdFft` (`N64..=N16384`, Scalar & SIMD):
+// 1. Staged vs. monolithic `RtFft` (`N64..=N16384`, Scalar & SIMD):
 //    strict numerical agreement (SNR > 125 dB, max_abs_diff < 1e-5) + per-path bit determinism.
 // ------------------------------------------------------------------------------------------
 
@@ -78,8 +79,8 @@ fn real_snr_and_max_diff(a: &[f32], b: &[f32]) -> (f64, f64) {
 #[test]
 fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
     let mut rng = Rng::new(0x0016_F320);
-    for backend in [SimdBackend::scalar(), SimdBackend::detect_or_baseline()] {
-        let fft = SimdFft::new(backend);
+    for backend in [Backend::scalar(), Backend::detect_or_baseline()] {
+        let fft = RtFft::new(backend);
         assert!(fft.supports_staged_fft());
 
         for size in FftSize::ALL {
@@ -398,20 +399,21 @@ fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
 #[cfg(feature = "nonuniform")]
 mod nonuniform_pr_c {
     use super::*;
-    use rtconv_simd::plan::{NonUniformScheduler, stage_work_item_ops};
-    use rtconv_simd::{
-        ClearancePolicy, CostModel, MicroFft, NonUniformBudget, NonUniformConfig,
-        NonUniformConvolver, NonUniformPlan, NonUniformStageConfig, NonUniformStageKind,
-        OptimizerScratchCell, optimizer_scratch_len,
+    use rtconv_simd::NonUniformConvolver;
+    use rtconv_simd::fft::MicroFft;
+    use rtconv_simd::nonuniform::{
+        ClearancePolicy, CostModel, NonUniformBudget, NonUniformConfig, NonUniformPlan,
+        NonUniformStageConfig, NonUniformStageKind, OptimizerScratchCell, optimizer_scratch_len,
     };
+    use rtconv_simd::plan::{NonUniformScheduler, stage_work_item_ops};
 
-    /// Wraps `SimdFft` with `supports_staged_fft() == false` (`1` monolithic step)
+    /// Wraps `RtFft` with `supports_staged_fft() == false` (`1` monolithic step)
     /// so we can prove bit-exact equality between time-distributed staged execution and
     /// monolithic-transform execution using the exact same FFT arithmetic.
     #[derive(Clone, Copy)]
-    struct MonolithicSimdFft(SimdFft);
+    struct MonolithicSimdFft(RtFft);
 
-    impl FftBackend for MonolithicSimdFft {
+    impl FftEngine for MonolithicSimdFft {
         fn name(&self) -> &'static str {
             self.0.name()
         }
@@ -475,8 +477,8 @@ mod nonuniform_pr_c {
     #[test]
     fn nonuniform_f32_time_distributed_matches_monolithic_and_f64_oracle() {
         let mut rng = Rng::new(0x0016_B17E);
-        let backend = SimdBackend::detect_or_baseline();
-        let staged_fft = SimdFft::new(backend);
+        let backend = Backend::detect_or_baseline();
+        let staged_fft = RtFft::new(backend);
         let mono_fft = MonolithicSimdFft(staged_fft);
         let model = CostModel::for_backend_f32(backend);
 
@@ -599,7 +601,7 @@ mod nonuniform_pr_c {
     fn deterministic_op_trace_proves_worst_ops_bound_and_peak_to_mean_flattening() {
         let model = CostModel::x86_avx2_calibrated();
         let micro = MicroFft::new();
-        let simd_fft = SimdFft::new(SimdBackend::scalar());
+        let simd_fft = RtFft::new(Backend::scalar());
         let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(65_536, 8192)];
 
         // Trace Strategy-1 (full B_s execution span -> duty cycle 1.0x -> peak/mean <= 2.5x)
@@ -781,7 +783,7 @@ mod nonuniform_pr_c {
                 (m_max as f64) / mean_cb
             );
 
-            // Budget admission accepts staged SimdFft at `bound_simd` while rejecting
+            // Budget admission accepts staged RtFft at `bound_simd` while rejecting
             // monolithic MicroFft under the exact same tight ops ceiling!
             let tight_budget = NonUniformBudget {
                 sample_rate_hz: 48_000,
@@ -794,19 +796,19 @@ mod nonuniform_pr_c {
             assert_eq!(
                 plan.check_budget_for_backend(tight_budget, 0, &simd_fft)
                     .unwrap(),
-                rtconv_simd::BudgetVerdict::WithinKnownBounds
+                rtconv_simd::nonuniform::BudgetVerdict::WithinKnownBounds
             );
             assert_eq!(
                 plan.check_budget_for_backend(tight_budget, 0, &micro)
                     .unwrap(),
-                rtconv_simd::BudgetVerdict::Exceeded
+                rtconv_simd::nonuniform::BudgetVerdict::Exceeded
             );
         }
     }
 
     #[test]
     fn delay_ring_and_shared_input_ram_reduction_verified() {
-        let fft = SimdFft::new(SimdBackend::scalar());
+        let fft = RtFft::new(Backend::scalar());
         // High-offset stage matching prompt_eng.md §3 PR-C (B=8192 at offset ~30k).
         let stages = [
             NonUniformStageConfig {
@@ -873,8 +875,8 @@ mod nonuniform_pr_c {
     #[test]
     fn fragmented_host_blocks_zero_deadline_misses_f32() {
         let mut rng = Rng::new(0x0016_F4A6);
-        let backend = SimdBackend::detect_or_baseline();
-        let fft = SimdFft::new(backend);
+        let backend = Backend::detect_or_baseline();
+        let fft = RtFft::new(backend);
         let model = CostModel::for_backend_f32(backend);
         let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(16_384, 8192)];
 
@@ -931,10 +933,11 @@ mod nonuniform_pr_c {
 mod fixed_nonuniform_pr_c {
     use super::*;
     use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
-    use rtconv_simd::{
+    use rtconv_simd::nonuniform::{
         NonUniformConfig, NonUniformPlan, NonUniformStageConfig, NonUniformStageKind,
-        Q15NonUniformConvolver, preset_esp32_c6_q31,
+        preset_esp32_c6_q31,
     };
+    use rtconv_simd::q15::Q15NonUniformConvolver;
 
     fn oracle_q15_f64(ir: &[i16], input: &[i16]) -> Vec<f64> {
         (0..input.len())

@@ -18,9 +18,10 @@
 //! syscalls bypassing `GlobalAlloc` (none exist in `#![no_std]` `#![forbid(unsafe_code)]`
 //! core code).
 
+use rtconv_simd::fft::{Backend, MicroFft, RtFft};
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, FilterBank, HybridConfig, HybridConvolver, MicroFft,
-    SimdBackend, SimdFft, UniformConfig, UniformConvolver,
+    DirectConfig, DirectConvolver, FilterBank, HybridConfig, HybridConvolver, TailMode,
+    UniformConfig, UniformConvolver,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -88,7 +89,7 @@ fn verify_positive_control() {
     );
 }
 
-fn verify_microfft_engines(backend: SimdBackend) {
+fn verify_microfft_engines(backend: Backend) {
     let ir = [0.25f32; 512];
     let input = [0.5f32; 128];
     let mut output = [0.0f32; 128];
@@ -115,6 +116,7 @@ fn verify_microfft_engines(backend: SimdBackend) {
         head_len: 128,
         tail_block_size: 128,
         max_ir_len: 512,
+        tail_mode: TailMode::Burst,
     };
     let mut h_ws = vec![
         0.0f32;
@@ -141,6 +143,11 @@ fn verify_microfft_engines(backend: SimdBackend) {
                 .unwrap();
         }
     });
+    assert_zero_alloc("direct::process_block_in_place", || {
+        for _ in 0..16 {
+            d_conv.process_block_in_place(&mut output[..37]).unwrap();
+        }
+    });
     assert_zero_alloc("direct::reset", || d_conv.reset());
     assert_zero_alloc("direct::metadata", || {
         black_box(d_conv.latency_samples());
@@ -158,6 +165,11 @@ fn verify_microfft_engines(backend: SimdBackend) {
             p_conv
                 .process_block(&input[..64], &mut output[..64])
                 .unwrap();
+        }
+    });
+    assert_zero_alloc("partitioned_microfft::process_block_in_place", || {
+        for _ in 0..16 {
+            p_conv.process_block_in_place(&mut output[..64]).unwrap();
         }
     });
     assert_zero_alloc("partitioned_microfft::reset", || p_conv.reset());
@@ -237,6 +249,11 @@ fn verify_microfft_engines(backend: SimdBackend) {
                 .unwrap();
         }
     });
+    assert_zero_alloc("hybrid_microfft::process_block_in_place", || {
+        for _ in 0..32 {
+            h_conv.process_block_in_place(&mut output[..37]).unwrap();
+        }
+    });
     assert_zero_alloc("hybrid_microfft::reset", || h_conv.reset());
     assert_zero_alloc("hybrid_microfft::metadata", || {
         black_box(h_conv.latency_samples());
@@ -244,11 +261,11 @@ fn verify_microfft_engines(backend: SimdBackend) {
     });
 }
 
-fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
+fn verify_simd_fixed_and_tail_spreading(backend: Backend) {
     let ir = [0.25f32; 1024];
     let input = [0.5f32; 128];
     let mut output = [0.0f32; 128];
-    let fft = SimdFft::new(backend);
+    let fft = RtFft::new(backend);
 
     let p_cfg = UniformConfig {
         block_size: 128,
@@ -264,6 +281,7 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
         head_len: 128,
         tail_block_size: 128,
         max_ir_len: 1024,
+        tail_mode: TailMode::Spread,
     };
     let mut h_ws = vec![
         0.0f32;
@@ -282,6 +300,11 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
             p_conv.process_block(&input, &mut output).unwrap();
         }
     });
+    assert_zero_alloc("partitioned_simdfixed::process_block_in_place", || {
+        for _ in 0..8 {
+            p_conv.process_block_in_place(&mut output).unwrap();
+        }
+    });
     assert_zero_alloc("partitioned_simdfixed::reset", || p_conv.reset());
     assert_zero_alloc("partitioned_simdfixed::metadata", || {
         black_box(p_conv.latency_samples());
@@ -290,10 +313,7 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
 
     let mut h_conv = None;
     assert_zero_alloc("hybrid_simdfixed_spread::prepare", || {
-        h_conv = Some(
-            HybridConvolver::prepare_with_tail_spreading(&ir, h_cfg, &mut h_ws, backend, fft, true)
-                .unwrap(),
-        );
+        h_conv = Some(HybridConvolver::prepare(&ir, h_cfg, &mut h_ws, backend, fft).unwrap());
     });
     let h_conv = h_conv.as_mut().unwrap();
     assert_zero_alloc("hybrid_simdfixed_spread::process_block", || {
@@ -301,6 +321,11 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
             h_conv
                 .process_block(&input[..32], &mut output[..32])
                 .unwrap();
+        }
+    });
+    assert_zero_alloc("hybrid_simdfixed_spread::process_block_in_place", || {
+        for _ in 0..32 {
+            h_conv.process_block_in_place(&mut output[..37]).unwrap();
         }
     });
     assert_zero_alloc("hybrid_simdfixed_spread::reset", || h_conv.reset());
@@ -311,13 +336,13 @@ fn verify_simd_fixed_and_tail_spreading(backend: SimdBackend) {
 }
 
 #[cfg(feature = "nonuniform")]
-fn verify_nonuniform(backend: SimdBackend) {
-    use rtconv_simd::{NonUniformConvolver, NonUniformPlan};
+fn verify_nonuniform(backend: Backend) {
+    use rtconv_simd::nonuniform::{NonUniformConvolver, NonUniformPlan};
 
     let ir = [0.25f32; 2048];
     let input = [0.5f32; 32];
     let mut output = [0.0f32; 32];
-    let fft = SimdFft::new(backend);
+    let fft = RtFft::new(backend);
     let plan = NonUniformPlan::default_profile(2048, 32).unwrap();
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
@@ -332,6 +357,11 @@ fn verify_nonuniform(backend: SimdBackend) {
             conv.process_block(&input, &mut output).unwrap();
         }
     });
+    assert_zero_alloc("nonuniform::process_block_in_place", || {
+        for _ in 0..32 {
+            conv.process_block_in_place(&mut output).unwrap();
+        }
+    });
     assert_zero_alloc("nonuniform::reset", || conv.reset());
     assert_zero_alloc("nonuniform::metadata", || {
         black_box(conv.latency_samples());
@@ -342,7 +372,7 @@ fn verify_nonuniform(backend: SimdBackend) {
 
 #[cfg(feature = "q15")]
 fn verify_fixed_q15_direct() {
-    use rtconv_simd::{Q15DirectConfig, Q15DirectConvolver};
+    use rtconv_simd::q15::{Q15DirectConfig, Q15DirectConvolver};
 
     let ir = [8192i16; 128];
     let input = [4096i16; 32];
@@ -376,7 +406,7 @@ fn verify_fixed_q15_direct() {
 
 #[cfg(feature = "q15-fft")]
 fn verify_fixed_q15_partitioned() {
-    use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
+    use rtconv_simd::q15::{Q15UniformConfig, Q15UniformConvolver};
 
     let ir = [1024i16; 512];
     let input = [4096i16; 64];
@@ -408,7 +438,8 @@ fn verify_fixed_q15_partitioned() {
 
 #[cfg(feature = "q15-nonuniform")]
 fn verify_fixed_q15_nonuniform() {
-    use rtconv_simd::{NonUniformPlan, Q15NonUniformConvolver};
+    use rtconv_simd::nonuniform::NonUniformPlan;
+    use rtconv_simd::q15::Q15NonUniformConvolver;
 
     let ir = [512i16; 1024];
     let input = [4096i16; 32];
@@ -438,7 +469,7 @@ fn verify_fixed_q15_nonuniform() {
 
 #[cfg(feature = "auto")]
 fn verify_auto() {
-    use rtconv_simd::auto::{AutoStereoConvolver, NativeElem, workspace_len};
+    use rtconv_simd::auto::{NativeElem, StereoConvolver, workspace_len};
 
     // 2,000-tap stereo IEEE-float WAV (rePhase "32 bits IEEE stereo" layout), built before arming.
     let taps = 2000usize;
@@ -480,13 +511,28 @@ fn verify_auto() {
 
     let mut stereo = None;
     assert_zero_alloc("auto::stereo::from_bytes", || {
-        stereo = Some(AutoStereoConvolver::from_bytes(&wav, &mut wss).unwrap());
+        stereo = Some(StereoConvolver::from_bytes(&wav, &mut wss).unwrap());
     });
     let stereo = stereo.as_mut().unwrap();
+    let mut ip_f_l = [0.25f32; 37];
+    let mut ip_f_r = [-0.25f32; 37];
+    let mut ip_16_l = [1024i16; 37];
+    let mut ip_16_r = [-1024i16; 37];
+    let mut ip_32_l = [1i32 << 24; 37];
+    let mut ip_32_r = [-(1i32 << 24); 37];
     assert_zero_alloc("auto::stereo::process", || {
         for _ in 0..64 {
             stereo
                 .process_f32(&in_f, &in_f, &mut out_f, &mut out_r)
+                .unwrap();
+            stereo
+                .process_f32_in_place(&mut ip_f_l, &mut ip_f_r)
+                .unwrap();
+            stereo
+                .process_i16_in_place(&mut ip_16_l, &mut ip_16_r)
+                .unwrap();
+            stereo
+                .process_i32_in_place(&mut ip_32_l, &mut ip_32_r)
                 .unwrap();
             stereo.process_interleaved_i16(&mut inter).unwrap();
         }
@@ -498,12 +544,12 @@ fn verify_auto() {
 
 #[cfg(rtconv_fft_q31)]
 fn verify_fixed_fft_q31() {
-    use rtconv_simd::FftSize;
     use rtconv_simd::dsp::fixed::fft_q31::{
         Q31StagedFftState, fft_q31_staged_steps, irfft_q31_bfp_step_with_scratch,
         irfft_q31_bfp_with_scratch, irfft_q31_scratch_len_i32, rfft_q31_bfp_step_with_scratch,
         rfft_q31_bfp_with_scratch, rfft_q31_scratch_len_i32,
     };
+    use rtconv_simd::fft::FftSize;
 
     for &size in &[
         FftSize::N64,
@@ -580,9 +626,10 @@ fn verify_fixed_fft_q31() {
 
 #[cfg(rtconv_q31)]
 fn verify_fixed_q31() {
-    use rtconv_simd::{
-        NonUniformPlan, Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver,
-        Q31UniformConfig, Q31UniformConvolver,
+    use rtconv_simd::nonuniform::NonUniformPlan;
+    use rtconv_simd::q31::{
+        Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver, Q31UniformConfig,
+        Q31UniformConvolver,
     };
 
     // 255-tap Type I symmetric crossover-like FIR (folded path) + plain direct.
@@ -653,8 +700,8 @@ fn verify_fixed_q31() {
     // callbacks, 4,096 taps), each in the caller's i32 workspace.
     #[cfg(feature = "auto")]
     for (taps, callback, hybrid) in [(2048usize, 64usize, true), (4096, 32, false)] {
-        use rtconv_simd::auto::{AutoConvolver, AutoHints, workspace_len_q31_with};
-        let hints = AutoHints::DEFAULT.with_callback_len(callback);
+        use rtconv_simd::auto::{Convolver, Hints, SelectedEngine, workspace_len_q31_with};
+        let hints = Hints::DEFAULT.with_callback_len(callback);
         let bytes: Vec<u8> = (0..taps)
             .flat_map(|k| {
                 (if k == 7 {
@@ -668,14 +715,11 @@ fn verify_fixed_q31() {
         let mut ws = vec![0i32; workspace_len_q31_with(taps, &hints)];
         let mut a = None;
         assert_zero_alloc("auto::q31::from_bytes", || {
-            a = Some(AutoConvolver::from_bytes_with(&bytes, 0, &mut ws, &hints).unwrap());
+            a = Some(Convolver::from_bytes_with(&bytes, 0, &mut ws, &hints).unwrap());
         });
         let a = a.as_mut().unwrap();
         assert_eq!(
-            matches!(
-                a.info().engine,
-                rtconv_simd::auto::AutoEngine::Q31Hybrid { .. }
-            ),
+            matches!(a.info().engine, SelectedEngine::Q31Hybrid { .. }),
             hybrid,
             "{:?}",
             a.info().engine
@@ -684,21 +728,25 @@ fn verify_fixed_q31() {
         let mut fout = [0.0f32; 37];
         let iin = [1i32 << 28; 37];
         let mut iout = [0i32; 37];
+        let mut s16 = [2048i16; 37];
         assert_zero_alloc("auto::q31::process", || {
             for _ in 0..32 {
                 a.process_i32(&iin, &mut iout).unwrap();
                 a.process_f32(&fin, &mut fout).unwrap();
+                a.process_f32_in_place(&mut fout).unwrap();
+                a.process_i16_in_place(&mut s16).unwrap();
+                a.process_i32_in_place(&mut iout).unwrap();
             }
         });
         assert_zero_alloc("auto::q31::reset", || a.reset());
     }
 }
 
-fn verify_large_ffts_f32(backend: SimdBackend) {
-    use rtconv_simd::{FftBackend, FftSize};
+fn verify_large_ffts_f32(backend: Backend) {
+    use rtconv_simd::fft::{FftEngine, FftSize};
 
     let micro = MicroFft::new();
-    let simd = SimdFft::new(backend);
+    let simd = RtFft::new(backend);
 
     for &size in &[
         FftSize::N512,
@@ -782,7 +830,7 @@ fn verify_large_ffts_f32(backend: SimdBackend) {
     // NonUniformConvolver with large stages up to B = 8192 (FFT N16384)
     #[cfg(feature = "nonuniform")]
     {
-        use rtconv_simd::{
+        use rtconv_simd::nonuniform::{
             NonUniformConfig, NonUniformConvolver, NonUniformPlan, NonUniformStageConfig,
         };
         let stages = [
@@ -843,13 +891,13 @@ fn verify_large_ffts_f32(backend: SimdBackend) {
 
 #[cfg(feature = "q15-fft")]
 fn verify_large_ffts_q15() {
-    use rtconv_simd::FftSize;
     use rtconv_simd::dsp::fixed::{
         Q15StagedFftState, fixed_fft_scratch_len_i32, fixed_fft_staged_steps,
         irfft_q15_bfp_step_with_scratch, irfft_q15_bfp_with_scratch,
         rfft_q15_bfp_step_with_scratch, rfft_q15_bfp_with_scratch,
     };
-    use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
+    use rtconv_simd::fft::FftSize;
+    use rtconv_simd::q15::{Q15UniformConfig, Q15UniformConvolver};
 
     for &size in &[FftSize::N512, FftSize::N1024, FftSize::N2048] {
         let n = size.len();
@@ -929,9 +977,8 @@ fn verify_large_ffts_q15() {
 
     #[cfg(feature = "q15-nonuniform")]
     {
-        use rtconv_simd::{
-            NonUniformConfig, NonUniformPlan, NonUniformStageConfig, Q15NonUniformConvolver,
-        };
+        use rtconv_simd::nonuniform::{NonUniformConfig, NonUniformPlan, NonUniformStageConfig};
+        use rtconv_simd::q15::Q15NonUniformConvolver;
         let stages = [
             NonUniformStageConfig {
                 ir_offset: 0,
@@ -984,7 +1031,7 @@ fn verify_large_ffts_q15() {
 }
 
 #[cfg(feature = "nonuniform")]
-fn verify_nupc_optimizer(backend: SimdBackend) {
+fn verify_nupc_optimizer(backend: Backend) {
     use rtconv_simd::NonUniformConvolver;
     use rtconv_simd::plan::{
         BlockModePolicy, ClearancePolicy, CostModel, NonUniformPlan, OptimizerScratchCell,
@@ -1028,7 +1075,7 @@ fn verify_nupc_optimizer(backend: SimdBackend) {
     });
 
     // Prepare + process optimized NUPC plan with zero heap allocation
-    let fft = SimdFft::new(backend);
+    let fft = RtFft::new(backend);
     let req = NonUniformConvolver::memory_requirements(&opt_plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let ir = vec![0.01f32; ir_len];
@@ -1046,27 +1093,26 @@ fn verify_nupc_optimizer(backend: SimdBackend) {
     });
     assert_zero_alloc("nupc_optimizer::convolver_reset", || nu.reset());
 
-    // AutoConvolver selecting cost-optimized AutoEngine::NonUniform (98,304 taps, in-place DP):
+    // Convolver selecting cost-optimized SelectedEngine::NonUniform (98,304 taps, in-place DP):
     // the mean-load objective sends very long filters there, the default one keeps the hybrid.
     #[cfg(all(feature = "auto", not(rtconv_no_fpu)))]
     {
-        use rtconv_simd::auto::{
-            AutoConvolver, AutoEngine, AutoHints, AutoObjective, engine_len_f32_with,
-        };
-        let hints = AutoHints::DEFAULT.with_objective(AutoObjective::MeanLoad);
+        use rtconv_simd::auto::{Convolver, Hints, Objective, SelectedEngine, engine_len_f32_with};
+        let hints = Hints::DEFAULT.with_objective(Objective::MeanLoad);
         let long: Vec<f32> = (0..98_304)
             .map(|k| 0.01 * ((k as f32) * 0.37).sin() * (-(k as f32) / 30_000.0).exp())
             .collect();
         let mut auto_ws = vec![0.0f32; engine_len_f32_with(long.len(), &hints)];
         let mut aconv = None;
         assert_zero_alloc("auto::nonuniform_96k::prepare_f32", || {
-            aconv = Some(AutoConvolver::prepare_f32_with(&long, &mut auto_ws, &hints).unwrap());
+            aconv = Some(Convolver::prepare_f32_with(&long, &mut auto_ws, &hints).unwrap());
         });
         let aconv = aconv.as_mut().unwrap();
-        assert_eq!(aconv.info().engine, AutoEngine::NonUniform);
+        assert_eq!(aconv.info().engine, SelectedEngine::NonUniform);
         assert_zero_alloc("auto::nonuniform_96k::process_f32", || {
             for _ in 0..32 {
                 aconv.process_f32(&inp, &mut out).unwrap();
+                aconv.process_f32_in_place(&mut out).unwrap();
             }
         });
         assert_zero_alloc("auto::nonuniform_96k::reset", || aconv.reset());
@@ -1075,10 +1121,10 @@ fn verify_nupc_optimizer(backend: SimdBackend) {
 
 fn main() {
     // Warm up runtime environment and CPU feature detection before arming instrumentation.
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::auto();
     println!(
         "no_alloc_rt: standalone harness starting (simd_active={})",
-        backend.is_simd_active()
+        backend.is_simd()
     );
 
     verify_positive_control();

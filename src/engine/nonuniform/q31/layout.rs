@@ -3,9 +3,7 @@
 
 //! Workspace sizing, layout planning, and IR preparation for [`Q31NonUniformConvolver`].
 
-use super::{
-    Q31NonUniformConvolver, Q31NonUniformMemoryRequirements, Q31StageLayout,
-};
+use super::{Q31NonUniformConvolver, Q31NonUniformMemoryReq, Q31StageLayout};
 use crate::dsp::fft::FftSize;
 use crate::dsp::fixed::fft_q31::{
     Q31FftState, ZERO_SPECTRUM_EXP, fft_q31_supports_size, q31_fft_steps,
@@ -21,9 +19,7 @@ use crate::plan::{
 
 impl<'a> Q31NonUniformConvolver<'a> {
     /// Exact `&mut [i32]` workspace requirements for a validated [`NonUniformPlan`].
-    pub fn memory_requirements(
-        plan: &NonUniformPlan,
-    ) -> Result<Q31NonUniformMemoryRequirements, ConvError> {
+    pub fn memory_requirements(plan: &NonUniformPlan) -> Result<Q31NonUniformMemoryReq, ConvError> {
         let ovf = ConvError::ArithmeticOverflow;
         let mut state = shared_input_ring_len(plan)?;
         let mut spectral = 0usize;
@@ -64,7 +60,7 @@ impl<'a> Q31NonUniformConvolver<'a> {
             .and_then(|v| v.checked_add(delay))
             .and_then(|v| v.checked_add(max_fft))
             .ok_or(ovf)?;
-        Ok(Q31NonUniformMemoryRequirements {
+        Ok(Q31NonUniformMemoryReq {
             state_i32: state,
             spectral_i32: spectral,
             delay_i32: delay,

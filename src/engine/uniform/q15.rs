@@ -38,7 +38,7 @@ pub struct Q15UniformConfig {
 
 /// Caller-supplied `&mut [i16]` workspace requirements for [`Q15UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Q15UniformMemoryRequirements {
+pub struct Q15UniformMemoryReq {
     /// Number of uniform partitions `ceil(max_ir_len / block_size)`.
     pub num_partitions: usize,
     /// FFT length `N = 2 * block_size`.
@@ -92,9 +92,7 @@ pub struct Q15UniformConvolver<'a> {
 
 impl<'a> Q15UniformConvolver<'a> {
     /// Computes the exact `&mut [i16]` workspace requirements for `config`.
-    pub fn memory_requirements(
-        config: Q15UniformConfig,
-    ) -> Result<Q15UniformMemoryRequirements, ConvError> {
+    pub fn memory_requirements(config: Q15UniformConfig) -> Result<Q15UniformMemoryReq, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -131,7 +129,7 @@ impl<'a> Q15UniformConvolver<'a> {
             .checked_mul(core::mem::size_of::<i16>())
             .ok_or(ConvError::ArithmeticOverflow)?;
 
-        Ok(Q15UniformMemoryRequirements {
+        Ok(Q15UniformMemoryReq {
             num_partitions,
             fft_size: n,
             total_i16,

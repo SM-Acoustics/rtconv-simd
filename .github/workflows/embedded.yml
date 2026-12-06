@@ -77,13 +77,13 @@ jobs:
             scripts/check-no-fpu-binary.sh \
             hardware/esp32c6/target/riscv32imac-unknown-none-elf/release/rtconv-esp32c6-harness 81196
       # Opt-in manual Q1.15 engines (`q15-nonuniform`): same guard and budget, no Q1.31 engine
-      # and no AutoConvolver linked.
+      # and no Convolver linked.
       - name: Build manual Q1.15 engines and guard them (no Q1.31 engine, no soft-float, budget)
         run: |
           (cd hardware/esp32c6 && cargo build --release --no-default-features --features manual-q15)
           host="$(rustc -vV | sed -n 's/^host: //p')"
           bin="$(rustc --print sysroot)/lib/rustlib/$host/bin"
-          GUARD_LABEL="manual-q15" EXTRA_FORBIDDEN="Q31Direct Q31Uniform Q31Hybrid Q31NonUniform q31_nonuniform q31_direct AutoConvolver" \
+          GUARD_LABEL="manual-q15" EXTRA_FORBIDDEN="Q31Direct Q31Uniform Q31Hybrid Q31NonUniform q31_nonuniform q31_direct Convolver" \
             LLVM_NM="$bin/llvm-nm" LLVM_SIZE="$bin/llvm-size" \
             scripts/check-no-fpu-binary.sh \
             hardware/esp32c6/target/riscv32imac-unknown-none-elf/release/rtconv-esp32c6-harness 81196

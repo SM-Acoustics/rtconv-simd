@@ -6,6 +6,7 @@
 //! error contracts, extreme Q1.31 inputs, and Q1.31 conversion/rounding helpers.
 #![cfg(rtconv_fft_q31)]
 
+use rtconv_simd::ConvError;
 use rtconv_simd::dsp::fixed::fft_q31::{
     MAX_FFT_Q31_SIZE, MIN_FFT_Q31_SIZE, Q31_SCALE_F32, Q31_SCALE_F64, Q31_SHIFT, Q31StagedFftState,
     f32_to_q31, f64_to_q31, fft_q31_rom_bytes, fft_q31_staged_steps, fft_q31_supports_size,
@@ -13,7 +14,7 @@ use rtconv_simd::dsp::fixed::fft_q31::{
     q31_to_f32, q31_to_f64, rfft_q31_bfp_step_with_scratch, rfft_q31_bfp_with_scratch,
     rfft_q31_scratch_len_i32, round_even_sat_q31_from_i64, sat_q31_sym,
 };
-use rtconv_simd::{ConvError, FftSize};
+use rtconv_simd::fft::FftSize;
 use std::f64::consts::PI;
 
 const SUPPORTED_SIZES: [FftSize; 6] = [

@@ -56,6 +56,7 @@ use crate::dsp::fft::FftSize;
 use crate::dsp::fixed::fft_q31_tables::FFT_Q31_ROM_BYTES;
 use crate::dsp::fixed::fft_q31_tables::MAX_Q31_FFT_SIZE;
 
+#[cfg(test)]
 pub(crate) use bfp::Words32;
 #[cfg(any(rtconv_q31, feature = "q15-fft"))]
 pub(crate) use bfp::acc_i64_to_q31_spectrum_in_place;

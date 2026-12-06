@@ -1,15 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! One input, three crossover ways (`MimoConvolver` with `SimdFft`): the input block is
+//! One input, three crossover ways (`MimoConvolver` with `RtFft`): the input block is
 //! transformed once and each way is inverse-transformed once, compared against three independent
 //! mono `UniformConvolver` instances.
 //!
 //! Run with: `cargo run --release --example mimo_crossover`
 
-use rtconv_simd::{
-    MimoConfig, MimoConvolver, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
-};
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::{MimoConfig, MimoConvolver, UniformConfig, UniformConvolver};
 use std::time::Instant;
 
 fn main() {
@@ -21,8 +20,8 @@ fn main() {
                 .collect()
         })
         .collect();
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::auto();
+    let fft = RtFft::new(backend);
 
     let cfg = MimoConfig {
         block_size: block,

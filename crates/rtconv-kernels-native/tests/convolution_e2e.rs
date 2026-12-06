@@ -12,9 +12,10 @@ use core::f64::consts::PI;
 
 use common::*;
 use rtconv_kernels_native::{AnyFft, BackendChoice, select};
+use rtconv_simd::nonuniform::{NonUniformConvolver, NonUniformPlan};
 use rtconv_simd::{
-    FilterBank, HybridConfig, HybridConvolver, MimoConfig, MimoConvolver, NonUniformConvolver,
-    NonUniformPlan, UniformConfig, UniformConvolver,
+    FilterBank, HybridConfig, HybridConvolver, MimoConfig, MimoConvolver, TailMode, UniformConfig,
+    UniformConvolver,
 };
 
 /// Tolerances, set from measurements on x86-64 (11 scenarios x 4 backends): the worst SNR against
@@ -71,18 +72,16 @@ fn hybrid(choice: BackendChoice, ir: &[f32], x: &[f32], block: usize, spread: bo
         head_len: block,
         tail_block_size: block,
         max_ir_len: ir.len(),
+        tail_mode: if spread {
+            TailMode::Spread
+        } else {
+            TailMode::Burst
+        },
     };
     let req = HybridConvolver::memory_requirements(config, &backend.fft).unwrap();
     let mut workspace = vec![0.0f32; req.total_f32];
-    let mut conv = HybridConvolver::prepare_with_tail_spreading(
-        ir,
-        config,
-        &mut workspace,
-        backend.simd,
-        backend.fft,
-        spread,
-    )
-    .unwrap();
+    let mut conv =
+        HybridConvolver::prepare(ir, config, &mut workspace, backend.simd, backend.fft).unwrap();
     in_host_blocks(x, |input, output| {
         conv.process_block(input, output).unwrap()
     })

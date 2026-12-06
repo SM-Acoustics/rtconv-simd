@@ -5,8 +5,8 @@
 
 mod fdl;
 
-use crate::dsp::backend::SimdBackend;
-use crate::dsp::fft::{FftBackend, FftSize};
+use crate::dsp::backend::Backend;
+use crate::dsp::fft::{FftEngine, FftSize};
 use crate::dsp::simd_kernels;
 use crate::error::ConvError;
 use crate::plan::memory::{shared_input_ring_len, stage_delay_ring_len};
@@ -60,7 +60,7 @@ pub(crate) struct WorkspaceLayout {
 }
 
 impl WorkspaceLayout {
-    pub fn build<F: FftBackend>(
+    pub fn build<F: FftEngine>(
         plan: &NonUniformPlan,
         active_ir_len: usize,
         fft: &F,
@@ -206,7 +206,7 @@ impl WorkspaceLayout {
     }
 }
 
-/// Processes one sample through a Direct FIR stage using the selected `SimdBackend`.
+/// Processes one sample through a Direct FIR stage using the selected `Backend`.
 ///
 /// Uses the same reverse-indexed circular history as [`crate::DirectConvolver`]: the newest
 /// sample is written at a decrementing cursor so that both coefficient and history segments are
@@ -217,7 +217,7 @@ pub(crate) fn direct_stage_process_sample(
     ws: &mut [f32],
     st: &mut StageLayout,
     x: f32,
-    backend: SimdBackend,
+    backend: Backend,
 ) -> f32 {
     let active = st.direct_active_len;
     if active == 0 {

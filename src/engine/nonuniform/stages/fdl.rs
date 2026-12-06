@@ -4,8 +4,8 @@
 //! Frequency-Domain Delay Line (FDL) staged RFFT, CMAC, and IFFT execution helpers.
 
 use super::StageLayout;
-use crate::dsp::backend::SimdBackend;
-use crate::dsp::fft::{FftBackend, FftSize};
+use crate::dsp::backend::Backend;
+use crate::dsp::fft::{FftEngine, FftSize};
 use crate::dsp::simd_kernels;
 use crate::error::ConvError;
 
@@ -46,7 +46,7 @@ fn copy_shared_input_window(
 /// from the shared real input ring. On `finish_rfft`, flushes subnormals on the finished FDL
 /// spectrum and zeroes the stage spectral accumulators for CMAC.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn fdl_stage_run_rfft_steps<F: FftBackend>(
+pub(crate) fn fdl_stage_run_rfft_steps<F: FftEngine>(
     ws: &mut [f32],
     st: &mut StageLayout,
     shared_in_off: usize,
@@ -125,7 +125,7 @@ pub(crate) fn fdl_stage_run_cmac(
     st: &StageLayout,
     part_start: usize,
     part_end: usize,
-    backend: SimdBackend,
+    backend: Backend,
 ) {
     let bins = st.bins;
     let p_total = st.num_partitions;
@@ -179,7 +179,7 @@ pub(crate) fn fdl_stage_run_cmac(
 /// `commit_output` is `true`, commits the valid OLS second half `[B_s..2*B_s]` into the
 /// power-of-two `2 * B_s` output delay ring using branchless bitmask indexing.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn fdl_stage_run_ifft_steps<F: FftBackend>(
+pub(crate) fn fdl_stage_run_ifft_steps<F: FftEngine>(
     ws: &mut [f32],
     st: &StageLayout,
     time_scratch_off: usize,

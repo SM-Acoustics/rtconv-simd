@@ -11,15 +11,16 @@
 
 #[cfg(feature = "q31")]
 fn main() {
-    use rtconv_simd::dsp::fixed::fft_q31::{
+    use rtconv_simd::fft::FftSize;
+    use rtconv_simd::nonuniform::preset_esp32_c6_q31;
+    use rtconv_simd::q31::fft::{
         Q31StagedFftState, f32_to_q31, fft_q31_rom_bytes, fft_q31_staged_steps,
         irfft_q31_bfp_step_with_scratch, irfft_q31_bfp_with_scratch, irfft_q31_scratch_len_i32,
         q31_to_f32, rfft_q31_bfp_step_with_scratch, rfft_q31_bfp_with_scratch,
         rfft_q31_scratch_len_i32,
     };
-    use rtconv_simd::plan::preset_esp32_c6_q31;
-    use rtconv_simd::{
-        FftSize, Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig, Q31HybridConvolver,
+    use rtconv_simd::q31::{
+        Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig, Q31HybridConvolver,
         Q31NonUniformConvolver,
     };
 

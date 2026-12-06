@@ -15,11 +15,12 @@ use core::cell::Cell;
 
 use esp_hal::time::Instant;
 use esp_println::println;
-use rtconv_simd::{
-    ConvError, Q31ApproxDirectConfig, Q31ApproxDirectConvolver, Q31DirectConfig,
-    Q31DirectConvolver, Q31UniformConfig, Q31UniformConvolver,
-    preset_esp32_c6_q31,
+use rtconv_simd::nonuniform::preset_esp32_c6_q31;
+use rtconv_simd::q31::{
+    Q31ApproxDirectConfig, Q31ApproxDirectConvolver, Q31DirectConfig, Q31DirectConvolver,
+    Q31UniformConfig, Q31UniformConvolver,
 };
+use rtconv_simd::ConvError;
 
 use crate::cycles;
 use crate::scenarios::{self, BLOCK, BLOCKS, Clock, EXPECTED, LONG_TAPS, MEDIUM_TAPS, Noise};
@@ -129,7 +130,7 @@ fn direct_stage(ws32: &mut [i32]) {
             .and_then(|mut c| bench(BLOCK, BLOCKS, |x, y| c.process_block(x, y)));
         direct_line("unfolded", taps, unfolded);
     }
-    // The production path (`prepare_with`, as `AutoConvolver` calls it): which kernel it picks.
+    // The production path (`prepare_with`, as `Convolver` calls it): which kernel it picks.
     let cfg = Q31DirectConfig { max_ir_len: 255 };
     let tap = |k: usize| ((k.min(254 - k) as i32) + 1) << 17;
     let default = Q31DirectConvolver::prepare_with(255, tap, cfg, ws32)
@@ -221,7 +222,7 @@ fn approx_error(ws32: &mut [i32]) -> u32 {
     u32::from(!ok)
 }
 
-/// Production dispatch: with `q31-approx-direct`, `AutoConvolver` on a 255-tap Type I WAV artifact
+/// Production dispatch: with `q31-approx-direct`, `Convolver` on a 255-tap Type I WAV artifact
 /// must run the approximate engine and reproduce its pinned hash. Returns the failed checks.
 #[cfg(feature = "q31-approx-direct")]
 fn auto_approx_stage(wav: &mut [u8], ws32: &mut [i32]) -> u32 {

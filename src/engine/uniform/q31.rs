@@ -37,7 +37,7 @@ pub struct Q31UniformConfig {
 
 /// Caller-supplied `&mut [i32]` workspace requirements for [`Q31UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Q31UniformMemoryRequirements {
+pub struct Q31UniformMemoryReq {
     /// Number of uniform partitions `ceil(max_ir_len / block_size)`.
     pub num_partitions: usize,
     /// FFT length `N = 2 * block_size`.
@@ -92,9 +92,7 @@ pub struct Q31UniformConvolver<'a> {
 
 impl<'a> Q31UniformConvolver<'a> {
     /// Exact `&mut [i32]` workspace requirements for `config`.
-    pub fn memory_requirements(
-        config: Q31UniformConfig,
-    ) -> Result<Q31UniformMemoryRequirements, ConvError> {
+    pub fn memory_requirements(config: Q31UniformConfig) -> Result<Q31UniformMemoryReq, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -118,7 +116,7 @@ impl<'a> Q31UniformConvolver<'a> {
         let total_bytes = total_i32
             .checked_mul(4)
             .ok_or(ConvError::ArithmeticOverflow)?;
-        Ok(Q31UniformMemoryRequirements {
+        Ok(Q31UniformMemoryReq {
             num_partitions,
             fft_size: n,
             total_i32,

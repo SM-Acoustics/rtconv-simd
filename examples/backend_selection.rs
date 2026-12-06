@@ -1,29 +1,29 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Explicit SIMD and FFT backend inspection (`SimdBackend`, `SimdFft`, and `MicroFft`).
+//! Explicit SIMD and FFT backend inspection (`Backend`, `RtFft`, and `MicroFft`).
 //!
 //! Run with: `cargo run --all-features --example backend_selection`
 
-use rtconv_simd::{FftBackend, FftSize, MicroFft, SimdBackend, SimdFft};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft, RtFft};
 
 fn main() {
-    let scalar = SimdBackend::scalar();
-    let baseline = SimdBackend::baseline();
-    let detected = SimdBackend::detect_or_baseline();
+    let scalar = Backend::scalar();
+    let baseline = Backend::baseline();
+    let detected = Backend::auto();
 
     println!(
         "SIMD backends: scalar={} (active={}), baseline={} (active={}), detected={} (active={})",
         scalar.name(),
-        scalar.is_simd_active(),
+        scalar.is_simd(),
         baseline.name(),
-        baseline.is_simd_active(),
+        baseline.is_simd(),
         detected.name(),
-        detected.is_simd_active()
+        detected.is_simd()
     );
 
     let micro = MicroFft::new();
-    let simd_fft = SimdFft::new(detected);
+    let simd_fft = RtFft::new(detected);
     println!(
         "FFT backends:\n  - {} (simd={}, scratch_256={} B, scratch_4096={} B)\n  - {} (simd={}, scratch_256={} B, scratch_4096={} B)",
         micro.name(),

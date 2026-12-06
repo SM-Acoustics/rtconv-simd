@@ -3,12 +3,13 @@
 
 //! Cross-backend equivalence tests across SIMD levels and FFT backends.
 
-use rtconv_simd::{FftBackend, HybridConfig, HybridConvolver, MicroFft, SimdBackend, SimdFft};
+use rtconv_simd::fft::{Backend, FftEngine, MicroFft, RtFft};
+use rtconv_simd::{HybridConfig, HybridConvolver, TailMode};
 
-fn run_hybrid_stream<F: FftBackend>(
+fn run_hybrid_stream<F: FftEngine>(
     ir: &[f32],
     input: &[f32],
-    backend: SimdBackend,
+    backend: Backend,
     fft: F,
     spread: bool,
 ) -> Vec<f32> {
@@ -16,12 +17,15 @@ fn run_hybrid_stream<F: FftBackend>(
         head_len: 128,
         tail_block_size: 128,
         max_ir_len: ir.len(),
+        tail_mode: if spread {
+            TailMode::Spread
+        } else {
+            TailMode::Burst
+        },
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
-    let mut conv =
-        HybridConvolver::prepare_with_tail_spreading(ir, cfg, &mut ws, backend, fft, spread)
-            .unwrap();
+    let mut conv = HybridConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
     let mut out = vec![0.0f32; input.len()];
     for (ib, ob) in input.chunks(32).zip(out.chunks_mut(32)) {
         conv.process_block(ib, ob).unwrap();
@@ -42,14 +46,14 @@ fn test_all_available_backends_agree() {
     let ir: Vec<f32> = (0..641).map(|_| next_f32() * 0.2).collect();
     let input: Vec<f32> = (0..1024).map(|_| next_f32() * 0.8).collect();
 
-    let scalar = SimdBackend::scalar();
-    let baseline = SimdBackend::baseline();
-    let best = SimdBackend::detect_or_baseline();
+    let scalar = Backend::scalar();
+    let baseline = Backend::baseline();
+    let best = Backend::detect_or_baseline();
 
     let y_micro_sc = run_hybrid_stream(&ir, &input, scalar, MicroFft::new(), false);
-    let y_fixed_sc = run_hybrid_stream(&ir, &input, scalar, SimdFft::new(scalar), true);
-    let y_fixed_base = run_hybrid_stream(&ir, &input, baseline, SimdFft::new(baseline), true);
-    let y_fixed_best = run_hybrid_stream(&ir, &input, best, SimdFft::new(best), true);
+    let y_fixed_sc = run_hybrid_stream(&ir, &input, scalar, RtFft::new(scalar), true);
+    let y_fixed_base = run_hybrid_stream(&ir, &input, baseline, RtFft::new(baseline), true);
+    let y_fixed_best = run_hybrid_stream(&ir, &input, best, RtFft::new(best), true);
 
     for (label, candidate) in [
         ("SimdFixed(Scalar)", &y_fixed_sc),

@@ -25,9 +25,10 @@ mod linux {
     use rtconv_kernels_native::{
         AlignedBuf, AnyFft, BackendChoice, Direction, Layout, RealFft, Setup, select,
     };
+    use rtconv_simd::nonuniform::{NonUniformConvolver, NonUniformPlan};
     use rtconv_simd::{
-        FilterBank, HybridConfig, HybridConvolver, MimoConfig, MimoConvolver, NonUniformConvolver,
-        NonUniformPlan, UniformConfig, UniformConvolver,
+        FilterBank, HybridConfig, HybridConvolver, MimoConfig, MimoConvolver, TailMode,
+        UniformConfig, UniformConvolver,
     };
 
     static ARMED: AtomicBool = AtomicBool::new(false);
@@ -226,18 +227,17 @@ mod linux {
                 head_len: 64,
                 tail_block_size: 64,
                 max_ir_len: ir.len(),
+                tail_mode: if spread {
+                    TailMode::Spread
+                } else {
+                    TailMode::Burst
+                },
             };
             let req = HybridConvolver::memory_requirements(config, &backend.fft).unwrap();
             let mut workspace = vec![0.0f32; req.total_f32];
-            let mut conv = HybridConvolver::prepare_with_tail_spreading(
-                &ir,
-                config,
-                &mut workspace,
-                backend.simd,
-                backend.fft,
-                spread,
-            )
-            .unwrap();
+            let mut conv =
+                HybridConvolver::prepare(&ir, config, &mut workspace, backend.simd, backend.fft)
+                    .unwrap();
             let label = if spread {
                 "hybrid (spread tail)"
             } else {

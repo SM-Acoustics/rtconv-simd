@@ -3,14 +3,13 @@
 
 //! Memory requirements and runtime capabilities for Non-Uniform Partitioned Convolution (NUPC).
 
-use crate::dsp::fft::FftBackend;
-use crate::dsp::fft::FftSize;
+use crate::dsp::fft::{FftEngine, FftSize};
 use crate::error::ConvError;
 use crate::plan::spec::{BudgetVerdict, NonUniformPlan, NonUniformStageKind};
 
 /// Explicit memory breakdown for [`crate::engine::nonuniform::NonUniformConvolver`] in `f32` elements and bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NonUniformMemoryRequirements {
+pub struct NonUniformMemoryReq {
     /// Time-domain state buffers (direct FIR history + coefficients, plus the single shared
     /// real input history ring for all FDL stages).
     pub state_f32: usize,
@@ -93,11 +92,11 @@ pub(crate) fn shared_input_ring_len(plan: &NonUniformPlan) -> Result<usize, Conv
     Ok(len)
 }
 
-/// Computes the exact workspace requirements for a validated [`NonUniformPlan`] and `FftBackend`.
-pub fn compute_f32_memory_requirements<F: FftBackend>(
+/// Computes the exact workspace requirements for a validated [`NonUniformPlan`] and [`FftEngine`].
+pub fn compute_f32_memory_requirements<F: FftEngine>(
     plan: &NonUniformPlan,
     fft: &F,
-) -> Result<NonUniformMemoryRequirements, ConvError> {
+) -> Result<NonUniformMemoryReq, ConvError> {
     let mut state_f32 = shared_input_ring_len(plan)?;
     let mut spectral_f32 = 0usize;
     let mut delay_f32 = 0usize;
@@ -171,7 +170,7 @@ pub fn compute_f32_memory_requirements<F: FftBackend>(
         .checked_mul(core::mem::size_of::<f32>())
         .ok_or(ConvError::ArithmeticOverflow)?;
 
-    Ok(NonUniformMemoryRequirements {
+    Ok(NonUniformMemoryReq {
         state_f32,
         spectral_f32,
         delay_f32,

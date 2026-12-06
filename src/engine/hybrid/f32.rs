@@ -27,14 +27,26 @@
 //!   synchronously inside `process_block`. Worst-case single-callback time must
 //!   therefore accommodate both the direct head and one tail FFT step.
 
-use crate::dsp::backend::SimdBackend;
-use crate::dsp::fft::{FftBackend, FftSize, MicroFft};
+use crate::dsp::backend::Backend;
+use crate::dsp::fft::{FftEngine, FftSize};
+use crate::dsp::simd_fft::RtFft;
 use crate::dsp::simd_kernels::flush_tiny;
 use crate::engine::Capabilities;
 use crate::engine::EngineKind;
 use crate::engine::direct::f32::{DirectConfig, DirectConvolver};
 use crate::engine::uniform::f32::{UniformConfig, UniformConvolver};
 use crate::error::ConvError;
+
+/// Scheduling mode for the uniform partitioned FFT tail of [`HybridConvolver`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TailMode {
+    /// Distributes past-partition CMAC work across sub-blocks inside each tail block period,
+    /// smoothing CPU load for sub-block callbacks.
+    #[default]
+    Spread,
+    /// Executes the entire FFT/CMAC/IFFT tail cycle on the callback that completes a tail block.
+    Burst,
+}
 
 /// Configuration for [`HybridConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,11 +58,27 @@ pub struct HybridConfig {
     pub tail_block_size: usize,
     /// Maximum supported total impulse response length in samples.
     pub max_ir_len: usize,
+    /// Scheduling strategy for the FFT tail.
+    pub tail_mode: TailMode,
+}
+
+impl HybridConfig {
+    /// Creates a [`HybridConfig`] with `head_len == tail_block_size == block_size` and
+    /// [`TailMode::Spread`].
+    #[inline]
+    pub const fn new(block_size: usize, max_ir_len: usize) -> Self {
+        Self {
+            head_len: block_size,
+            tail_block_size: block_size,
+            max_ir_len,
+            tail_mode: TailMode::Spread,
+        }
+    }
 }
 
 /// Checked workspace requirements for [`HybridConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HybridMemoryRequirements {
+pub struct HybridMemoryReq {
     /// `f32` elements for the direct head convolver.
     pub direct_f32: usize,
     /// `f32` elements for the partitioned tail convolver (`0` if `max_ir_len <= head_len`).
@@ -64,7 +92,7 @@ pub struct HybridMemoryRequirements {
 }
 
 /// Zero-allocation, `no_std` hybrid direct + partitioned FFT convolver.
-pub struct HybridConvolver<'a, F: FftBackend = MicroFft> {
+pub struct HybridConvolver<'a, F: FftEngine = RtFft> {
     direct: DirectConvolver<'a>,
     tail: Option<UniformConvolver<'a, F>>,
     tail_in_buf: &'a mut [f32],
@@ -81,12 +109,28 @@ pub struct HybridConvolver<'a, F: FftBackend = MicroFft> {
     fft_size: usize,
 }
 
-impl<'a, F: FftBackend> HybridConvolver<'a, F> {
+impl<'a> HybridConvolver<'a, RtFft> {
+    /// Required `&mut [f32]` workspace elements using the default [`RtFft`] engine.
+    pub fn workspace_len(config: HybridConfig) -> Result<usize, ConvError> {
+        Ok(Self::memory_requirements(config, &RtFft::auto())?.total_f32)
+    }
+
+    /// Initializes [`HybridConvolver`] with [`Backend::auto()`] and [`RtFft::auto()`].
+    pub fn prepare_auto(
+        ir: &[f32],
+        config: HybridConfig,
+        workspace: &'a mut [f32],
+    ) -> Result<Self, ConvError> {
+        Self::prepare(ir, config, workspace, Backend::auto(), RtFft::auto())
+    }
+}
+
+impl<'a, F: FftEngine> HybridConvolver<'a, F> {
     /// Computes checked workspace requirements for `config` and `fft`.
     pub fn memory_requirements(
         config: HybridConfig,
         fft: &F,
-    ) -> Result<HybridMemoryRequirements, ConvError> {
+    ) -> Result<HybridMemoryReq, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -136,7 +180,7 @@ impl<'a, F: FftBackend> HybridConvolver<'a, F> {
             .checked_mul(core::mem::size_of::<f32>())
             .ok_or(ConvError::ArithmeticOverflow)?;
 
-        Ok(HybridMemoryRequirements {
+        Ok(HybridMemoryReq {
             direct_f32: direct_req.total_f32,
             partitioned_f32,
             staging_f32,
@@ -150,7 +194,7 @@ impl<'a, F: FftBackend> HybridConvolver<'a, F> {
         ir: &[f32],
         config: HybridConfig,
         workspace: &'a mut [f32],
-        backend: SimdBackend,
+        backend: Backend,
         fft: F,
     ) -> Result<Self, ConvError> {
         let req = Self::memory_requirements(config, &fft)?;
@@ -221,7 +265,7 @@ impl<'a, F: FftBackend> HybridConvolver<'a, F> {
             tail_out_buf,
             tail_pos: 0,
             tail_block_size: config.tail_block_size,
-            tail_spreading: false,
+            tail_spreading: matches!(config.tail_mode, TailMode::Spread),
             spread_p: 1,
             acc_primed: false,
             max_ir_len: config.max_ir_len,
@@ -232,29 +276,15 @@ impl<'a, F: FftBackend> HybridConvolver<'a, F> {
         })
     }
 
-    /// Convenience constructor equivalent to [`Self::prepare`] followed by
-    /// [`Self::set_tail_spreading`].
-    pub fn prepare_with_tail_spreading(
-        ir: &[f32],
-        config: HybridConfig,
-        workspace: &'a mut [f32],
-        backend: SimdBackend,
-        fft: F,
-        tail_spreading: bool,
-    ) -> Result<Self, ConvError> {
-        let mut conv = Self::prepare(ir, config, workspace, backend, fft)?;
-        conv.set_tail_spreading(tail_spreading)?;
-        Ok(conv)
-    }
-
-    /// Enables or disables zero-latency time-distributed FDL tail spreading.
+    /// Sets the FFT tail scheduling mode (`Spread` or `Burst`).
     ///
     /// To prevent lost or duplicated partition contributions, mode changes are
     /// only permitted when no partial tail cycle is in progress (`tail_pos == 0`
     /// and `!acc_primed`, i.e., before streaming or immediately after [`Self::reset`]).
     /// Returns [`ConvError::InvalidStateTransition`] if called mid-cycle.
     #[inline]
-    pub fn set_tail_spreading(&mut self, enabled: bool) -> Result<(), ConvError> {
+    pub fn set_tail_mode(&mut self, mode: TailMode) -> Result<(), ConvError> {
+        let enabled = matches!(mode, TailMode::Spread);
         if self.tail_spreading == enabled {
             return Ok(());
         }
@@ -267,10 +297,14 @@ impl<'a, F: FftBackend> HybridConvolver<'a, F> {
         Ok(())
     }
 
-    /// Returns whether time-distributed FDL tail spreading is enabled.
+    /// Returns the active [`TailMode`] for the FFT tail.
     #[inline]
-    pub const fn tail_spreading(&self) -> bool {
-        self.tail_spreading
+    pub const fn tail_mode(&self) -> TailMode {
+        if self.tail_spreading {
+            TailMode::Spread
+        } else {
+            TailMode::Burst
+        }
     }
 
     /// Processes an arbitrary-length host block (`input.len() == output.len()`).
@@ -350,7 +384,17 @@ impl<'a, F: FftBackend> HybridConvolver<'a, F> {
         Ok(())
     }
 
-    /// Resets both direct head and partitioned tail state without deallocation.
+    /// Processes an arbitrary-length audio buffer in place (`<= 256 B` stack scratch, zero heap).
+    pub fn process_block_in_place(&mut self, buf: &mut [f32]) -> Result<(), ConvError> {
+        let mut tmp = [0.0f32; 64];
+        for chunk in buf.chunks_mut(64) {
+            let n = chunk.len();
+            tmp[..n].copy_from_slice(chunk);
+            self.process_block(&tmp[..n], chunk)?;
+        }
+        Ok(())
+    }
+    /// Clears all internal delay lines and FDL buffers while keeping the prepared filter.
     #[inline]
     pub fn reset(&mut self) {
         self.direct.reset();

@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
+use rtconv_simd::NonUniformConvolver;
 use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
-use rtconv_simd::{
-    BudgetVerdict, NonUniformBudget, NonUniformConvolver, NonUniformPlan, Q15NonUniformConvolver,
-    SimdBackend, SimdFft,
-};
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::nonuniform::{BudgetVerdict, NonUniformBudget, NonUniformPlan};
+use rtconv_simd::q15::Q15NonUniformConvolver;
 
 fn ref_convolve_q15_f64(ir: &[i16], input: &[i16]) -> Vec<f64> {
     let mut out = vec![0.0f64; input.len()];
@@ -60,8 +60,8 @@ fn test_fixed_nupc_matches_f32_nupc_and_f64_reference_with_fragmentation() {
         BudgetVerdict::WithinKnownBounds
     );
 
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::detect_or_baseline();
+    let fft = RtFft::new(backend);
     let freq = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut fws = vec![0.0f32; freq.total_f32];
     let mut fconv = NonUniformConvolver::prepare(&ir_f32, plan, &mut fws, backend, fft).unwrap();

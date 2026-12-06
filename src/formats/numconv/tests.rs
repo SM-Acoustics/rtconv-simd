@@ -87,8 +87,7 @@ fn f64_bits_to_q31_matches_f64_reference_rne() {
         for shift in [0u32, 2, 31] {
             let v = Ieee::from_f64_bits(bits);
             let (q, s) =
-                ieee_to_fixed_rne(v, 31 - shift as i32, i32::MIN as i64, i32::MAX as i64)
-                    .unwrap();
+                ieee_to_fixed_rne(v, 31 - shift as i32, i32::MIN as i64, i32::MAX as i64).unwrap();
             assert_eq!((q as i32, s), q31_ref_f64(x, shift), "x={x:e}");
         }
     }

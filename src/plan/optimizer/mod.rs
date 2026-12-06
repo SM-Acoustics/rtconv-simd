@@ -82,10 +82,10 @@ pub use block_mode::{
 };
 pub use cost_model::CostModel;
 pub use dp::optimizer_scratch_len;
-#[cfg(all(feature = "auto", not(rtconv_no_fpu)))]
-pub(crate) use f32_scratch::optimize_in_f32_scratch;
 #[cfg(feature = "auto")]
 pub(crate) use f32_compat::{optimizer_scratch_len_f32, optimizer_scratch_len_i32};
+#[cfg(all(feature = "auto", not(rtconv_no_fpu)))]
+pub(crate) use f32_scratch::optimize_in_f32_scratch;
 #[cfg(all(feature = "auto", any(test, rtconv_q31)))]
 pub(crate) use integer_model::{ESP32_C6_FIXED_INTEGER_MODEL, optimize_in_i32_scratch};
 pub use presets::{preset_esp32_c6_q31, preset_esp32_p4_f32};

@@ -9,10 +9,12 @@
 //! must be bit-exact with the unfolded sum.
 #![cfg(rtconv_q31)]
 
-use rtconv_simd::{
-    ClearancePolicy, CostModel, NonUniformPlan, OptimizerScratchCell, Q31DirectConfig,
-    Q31DirectConvolver, Q31NonUniformConvolver, Q31Symmetry, Q31UniformConfig, Q31UniformConvolver,
-    optimizer_scratch_len,
+use rtconv_simd::nonuniform::{
+    ClearancePolicy, CostModel, NonUniformPlan, OptimizerScratchCell, optimizer_scratch_len,
+};
+use rtconv_simd::q31::{
+    Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver, Q31Symmetry, Q31UniformConfig,
+    Q31UniformConvolver,
 };
 
 struct Rng(u64);

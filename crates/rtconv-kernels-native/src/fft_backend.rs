@@ -1,18 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! pffft as an `rtconv_simd` [`FftBackend`].
+//! pffft as an `rtconv_simd` [`FftEngine`].
 
-use rtconv_simd::{ConvError, FftBackend, FftSize};
+use rtconv_simd::ConvError;
+use rtconv_simd::fft::{FftEngine, FftSize};
 
 use crate::aligned::align_mut;
 use crate::error::NativeError;
 use crate::setup::{Direction, Layout, Setup, simd_arch};
 
-/// The pffft transform behind the [`FftBackend`] contract of `rtconv_simd`, so that every generic
+/// The pffft transform behind the [`FftEngine`] contract of `rtconv_simd`, so that every generic
 /// engine (`UniformConvolver`, `HybridConvolver`, `NonUniformConvolver`, `MimoConvolver`,
 /// `FilterBank`) can run it. Only the transforms are native: the spectral multiply-accumulate of
-/// those engines stays the Rust kernel selected by their `SimdBackend`.
+/// those engines stays the Rust kernel selected by their [`Backend`](rtconv_simd::fft::Backend).
 ///
 /// ## Contract, as for the Rust backends
 /// - Spectra are split-complex, `N / 2 + 1` bins, with zero imaginary part at DC and Nyquist.
@@ -93,7 +94,7 @@ fn check_bins(bins: usize, spec_re: &[f32], spec_im: &[f32]) -> Result<(), ConvE
     }
 }
 
-impl FftBackend for NativeFft {
+impl FftEngine for NativeFft {
     fn name(&self) -> &'static str {
         "pffft-1.3.2 (native)"
     }

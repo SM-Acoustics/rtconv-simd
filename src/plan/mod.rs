@@ -20,9 +20,7 @@ pub mod optimizer;
 pub mod scheduler;
 pub mod spec;
 
-pub use memory::{
-    NonUniformCapabilities, NonUniformMemoryRequirements, compute_f32_memory_requirements,
-};
+pub use memory::{NonUniformCapabilities, NonUniformMemoryReq, compute_f32_memory_requirements};
 pub use optimizer::{
     BlockModePartition, BlockModePolicy, BlockModeSegment, ClearancePolicy, CostModel,
     MAX_OPTIMIZER_FDL_STAGES, OPTIMIZER_BLOCK_SIZES, OptimizationReport, OptimizerScratchCell,

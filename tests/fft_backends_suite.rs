@@ -3,17 +3,16 @@
 
 //! Comprehensive FFT-backend validation suite comparing:
 //! - `MicroFft` (baseline)
-//! - `SimdFft` (no_std SIMD: Scalar, SSE2, AVX2)
+//! - `RtFft` (no_std SIMD: Scalar, SSE2, AVX2)
 //! - Independent `f64` DFT & convolution mathematical reference
 //!
 //! Covers round-trip, Parseval energy theorem, impulses, linear convolution,
 //! asymmetric filters, random signals, block boundaries, and `HybridConvolver`
 //! time-distributed tail spreading (`tail_spreading = true`).
 
-use rtconv_simd::dsp::fft::{FftBackend, FftSize, MicroFft};
-use rtconv_simd::{
-    HybridConfig, HybridConvolver, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
-};
+use rtconv_simd::dsp::fft::{FftEngine, FftSize, MicroFft};
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::{HybridConfig, HybridConvolver, UniformConfig, UniformConvolver};
 use std::f64::consts::PI;
 
 struct Rng(u64);
@@ -166,7 +165,7 @@ fn spectrum_snr_db(ref_re: &[f64], ref_im: &[f64], got_re: &[f32], got_im: &[f32
     }
 }
 
-fn validate_fft_backend<F: FftBackend>(label: &str, fft: &F) {
+fn validate_fft_backend<F: FftEngine>(label: &str, fft: &F) {
     let mut rng = Rng::new(0xBEEF_1234_5678);
 
     for size in FftSize::ALL {
@@ -227,9 +226,9 @@ fn validate_fft_backend<F: FftBackend>(label: &str, fft: &F) {
     }
 }
 
-fn validate_convolver_with_backend<F: FftBackend + Clone>(label: &str, fft: F) {
+fn validate_convolver_with_backend<F: FftEngine + Clone>(label: &str, fft: F) {
     let mut rng = Rng::new(0xFEED_FACE_9999);
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::detect_or_baseline();
 
     // Asymmetric mixed-phase IR of non-multiple length (517 taps)
     let ir: Vec<f32> = (0..517)
@@ -267,17 +266,23 @@ fn validate_convolver_with_backend<F: FftBackend + Clone>(label: &str, fft: F) {
         );
     }
 
-    // HybridConvolver (H128/T128, host block = 32): burst AND tail_spreading = true
+    // HybridConvolver (H128/T128, host block = 32): Burst and Spread
     for &spread in &[false, true] {
         let cfg = HybridConfig {
             head_len: 128,
             tail_block_size: 128,
             max_ir_len: ir.len(),
+            tail_mode: rtconv_simd::TailMode::Burst,
         };
         let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
         let mut conv = HybridConvolver::prepare(&ir, cfg, &mut ws, backend, fft.clone()).unwrap();
-        conv.set_tail_spreading(spread).unwrap();
+        conv.set_tail_mode(if spread {
+            rtconv_simd::TailMode::Spread
+        } else {
+            rtconv_simd::TailMode::Burst
+        })
+        .unwrap();
         assert_eq!(conv.latency_samples(), 0);
         let mut out = vec![0.0f32; input.len()];
         for (ib, ob) in input
@@ -320,21 +325,21 @@ fn test_microfft_backend_full_validation() {
 
 #[test]
 fn test_simd_fixed_fft_scalar_sse2_avx2_validation() {
-    let scalar_fft = SimdFft::new(SimdBackend::scalar());
+    let scalar_fft = RtFft::new(Backend::scalar());
     assert!(!scalar_fft.is_simd_accelerated());
     validate_fft_backend("SimdFixedFft(Scalar)", &scalar_fft);
     validate_convolver_with_backend("SimdFixedFft(Scalar)", scalar_fft);
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
-        if let Ok(sse2) = SimdBackend::try_sse2() {
-            let fft = SimdFft::new(sse2);
+        if let Ok(sse2) = Backend::try_sse2() {
+            let fft = RtFft::new(sse2);
             assert!(fft.is_simd_accelerated());
             validate_fft_backend("SimdFixedFft(SSE2)", &fft);
             validate_convolver_with_backend("SimdFixedFft(SSE2)", fft);
         }
-        if let Ok(avx2) = SimdBackend::try_avx2() {
-            let fft = SimdFft::new(avx2);
+        if let Ok(avx2) = Backend::try_avx2() {
+            let fft = RtFft::new(avx2);
             assert!(fft.is_simd_accelerated());
             validate_fft_backend("SimdFixedFft(AVX2)", &fft);
             validate_convolver_with_backend("SimdFixedFft(AVX2)", fft);
@@ -346,8 +351,8 @@ fn test_simd_fixed_fft_scalar_sse2_avx2_validation() {
 fn test_hybrid_tail_spreading_impulse_and_long_ir_boundaries() {
     let mut rng = Rng::new(2026_0002);
     let ir = rng.vec_f32(2051, 0.15); // 128 head + 1923 tail -> 16 tail partitions
-    let fft = SimdFft::new(SimdBackend::detect_or_baseline());
-    let backend = SimdBackend::detect_or_baseline();
+    let fft = RtFft::new(Backend::detect_or_baseline());
+    let backend = Backend::detect_or_baseline();
 
     // Test delayed impulses hitting every callback phase (0, 1, 2, 3) and boundary
     for &delay in &[0usize, 31, 32, 63, 64, 95, 96, 127, 128, 129, 255, 256] {
@@ -359,6 +364,7 @@ fn test_hybrid_tail_spreading_impulse_and_long_ir_boundaries() {
             head_len: 128,
             tail_block_size: 128,
             max_ir_len: ir.len(),
+            tail_mode: rtconv_simd::TailMode::Burst,
         };
         let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
         let mut ws_burst = vec![0.0f32; req.total_f32];
@@ -367,7 +373,9 @@ fn test_hybrid_tail_spreading_impulse_and_long_ir_boundaries() {
         let mut c_burst = HybridConvolver::prepare(&ir, cfg, &mut ws_burst, backend, fft).unwrap();
         let mut c_spread =
             HybridConvolver::prepare(&ir, cfg, &mut ws_spread, backend, fft).unwrap();
-        c_spread.set_tail_spreading(true).unwrap();
+        c_spread
+            .set_tail_mode(rtconv_simd::TailMode::Spread)
+            .unwrap();
 
         let mut y_burst = vec![0.0f32; input.len()];
         let mut y_spread = vec![0.0f32; input.len()];
