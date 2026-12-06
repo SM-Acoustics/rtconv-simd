@@ -10,7 +10,12 @@ All notable changes to `rtconv-simd` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - unreleased
+
+The crate has never been published before (no release tags). Pre-publication commits prior to 2026-11-25 were under `MIT OR Apache-2.0`; this entire first release is numbered `0.1.0` under `MPL-2.0` (see `docs/LICENSING.md`).
+
+### Changed
+- **Synchronized `rtfft` dependency to modularized `main` (`d4b436f717ac82359701d17dc55186798b65795a`)**: pulls in `pass0_r8` x86 register-spill reduction (PR #5), scalar Radix-4 twiddle tiling across `kt >= 2` blocks (PR #6), AVX2 AoSoA-8 vs AoSoA-4+FMA A/B benchmark isolation (PR #7), and modularization of `rtfft` into cohesive `tables/`, `arch_policy`, and `engines/{scalar,aosoa,soa_wide,staged}/` modules (PR #8) with `SimdFft::rom_table_bytes()` unchanged (`163,616 B` default / `16,388 B` `compact-fft-rom`).
 
 ### Changed (pre-1.0 breaking API & feature rename)
 - **Clean unambiguous pre-1.0 naming (zero `Fixed` in public types/features; `Native` reserved for FFI crates):**
@@ -35,10 +40,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the optional `phastft` feature, `PhastFftBackend` (`src/dsp/phastft.rs`), legacy re-export `phastft_backend`, and optional `phastft 0.4.1` dependency (along with the duplicate `fearless_simd 0.5.0` entry in `Cargo.lock`). After PR #55's Stockham Radix-4/8 implementation, the pure-Rust `#![no_std]` `#![forbid(unsafe_code)]` `SimdFixedFftBackend` outperforms `PhastFftBackend` in 8 of 9 FFT sizes (`1.05×–3.39×` faster) with higher SNR, zero setup heap allocation, and staged FFT support.
 
 Planned work is tracked in `docs/ROADMAP.md` and issue #13 (sub-issues #14–#24).
-
-## [0.1.0] - unreleased (first crates.io release)
-
-The crate was never published before. The numbers `0.1.0` and `0.2.0` of the git history were pre-publication milestones (2026-11-22 to 2026-11-24, `MIT OR Apache-2.0`, local tags only); this release contains all of it, under `MPL-2.0`, and numbers it `0.1.0`. Listed newest first: the work since the `0.2.0` milestone, then the two milestones.
 
 ### External adversarial review (findings F01 to F08, 2026-11-30)
 
@@ -78,7 +79,7 @@ No release was ever published, so no user is affected; recorded for the history 
 
 ### License: `MPL-2.0`, SPDX headers on every file, REUSE compliance
 
-- **License change `GPL-3.0-or-later` → `MPL-2.0`** (`Cargo.toml` of the crate and of the three hardware crates, `LICENSE`, `LICENSES/MPL-2.0.txt`). The `GPL-3.0-or-later` state existed only on `main` between 2026-11-25 and this change: no tag and no crates.io release was ever made under it. The commits up to 2026-11-24 (the pre-publication milestones numbered 0.1.0 and 0.2.0) were `MIT OR Apache-2.0`. The README no longer offers a commercial dual license, which the new terms make unnecessary for use in closed products.
+- **License change `GPL-3.0-or-later` → `MPL-2.0`** (`Cargo.toml` of the crate and of the three hardware crates, `LICENSE`, `LICENSES/MPL-2.0.txt`). The `GPL-3.0-or-later` state existed only on `main` between 2026-11-25 and this change: no tag and no crates.io release was ever made under it. The pre-publication commits prior to 2026-11-25 were `MIT OR Apache-2.0`. The README no longer offers a commercial dual license, which the new terms make unnecessary for use in closed products.
 - **SPDX headers** (`SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics) and contributors`, `SPDX-License-Identifier: MPL-2.0`) in every source, script, workflow, TOML and Markdown file; `REUSE.toml` covers what cannot carry a comment (license text, lockfiles, recorded logs and hashes, measurement data parsed by tests, ignore files, the PR template). `reuse lint` is a CI step (`reuse==6.3.0`, pinned by version, not by hash).
 - **`docs/LICENSING.md`**: license history, authorship record from git, the preserved `MIT` and `Apache-2.0` notices, the basis for the change and the points that need the rights holders' confirmation. `CONTRIBUTING.md` section 7 states the terms for contributions.
 - Not part of this change: any contributor agreement (CLA or DCO), the product-level license of the integrated engine, and any change to the code.
@@ -111,7 +112,7 @@ No release was ever published, so no user is affected; recorded for the history 
 No behaviour change: the same engines, the same output (every pinned device and host hash is unchanged). The source tree was reorganized around what the crate is, a convolution engine with no knowledge of what embeds it; the rules are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 - **New layout** (`git mv`, history preserved): `src/engine/{direct, uniform, hybrid, nonuniform}/{f32, q15, q31, ...}.rs` (algorithm x numeric domain), `src/plan/` (the partition planner shared by every non-uniform engine, formerly inside `nonuniform/`), `src/dsp/` (`fft`, `simd_fft`, `simd_kernels`, `phastft`, the new `backend`, and `dsp/fixed/` for the Q1.15 / Q1.31 transform core), `src/formats/` (`artifact`, `numconv`) and `src/auto/`. `lib.rs` is now a pure facade: `SimdBackend`, `Capabilities` and `EngineKind` moved to `dsp::backend` and `engine`, and the crate-root re-exports are unchanged.
-- **`partitioned` is now `uniform`**, matching the existing `nonuniform`: `UniformConvolver`, `UniformConfig`, `UniformMemoryRequirements`, `FixedQ15Uniform*`, `FixedQ31Uniform*`, `EngineKind::Uniform`, modules `engine::uniform::{f32, q15, q31}`. The old names and paths **still compile** as `#[deprecated(since = "0.3.0")]` aliases (`src/legacy.rs`), and every other former module path (`rtconv_simd::direct`, `fixed::q31_direct`, `nonuniform::plan`, `artifact`, ...) keeps resolving, hidden from the documentation. `tests/legacy_paths.rs` proves the aliases are the same types. Migration map: `docs/ARCHITECTURE.md`, section 9.
+- **`partitioned` is now `uniform`**, matching the existing `nonuniform`: `UniformConvolver`, `UniformConfig`, `UniformMemoryRequirements`, `FixedQ15Uniform*`, `FixedQ31Uniform*`, `EngineKind::Uniform`, modules `engine::uniform::{f32, q15, q31}`. The old names and paths **still compile** as deprecated compatibility aliases (`src/legacy.rs`, removed before the clean API release), and every other former module path (`rtconv_simd::direct`, `fixed::q31_direct`, `nonuniform::plan`, `artifact`, ...) keeps resolving, hidden from the documentation. `tests/legacy_paths.rs` proves the aliases are the same types. Migration map: `docs/ARCHITECTURE.md`, section 9.
 - **Layering is enforced**: `scripts/check-layering.py` (run, with its `--self-test`, in the `Format, Clippy & Docs` CI job) fails on upward imports and on imports through the root facade or a legacy path. One known debt is listed in the script: `ConvError::Artifact` makes `error` know `formats`.
 - **Scope stated**: the README and the architecture document say what the crate is and is not (engine, not plugin: no plugin formats, GUI, audio I/O, filter design or clock). The README no longer presents the crate as a consumer of FIR files; `AutoConvolver::from_bytes` is one input among others.
 - Documentation: `ARCHITECTURE.md` rewritten (layers, naming, features, migration map, debts and proposed phases); live reference documents updated to the new type names and paths. Historical records (`CHANGELOG`, `WO-*`, reviews) are left as written.
@@ -197,7 +198,7 @@ Maintainer decision (PR #34 review): Q1.15 cannot reach professional-audio dynam
 - **Q1.15-domain `AutoConvolver::process_f32`** converts with integer arithmetic on every target (bit-identical host/MCU): input `RNE(x·2^15)` with saturation, output exactly `q/2^15`. This also removes a double-rounding artefact of the former `x * 32768 + 0.5` (e.g. the largest `f32` below half an LSB rounded up).
 - **Integer Q1.15 NUPC planner (`src/nonuniform/optimizer.rs`).** The auto layer's in-workspace Viterbi DP for `FixedQ15NonUniformConvolver` now runs on `IntegerCostModel`, an exact compile-time image of `CostModel::esp32_c6_q15_estimate()` (costs × 8192, all integers), with saturating `u32` costs in the same `i16` scratch layout. Unit tests show identical plans to the former `f32` DP for every length `1..=6000`, a sweep to `300,000` taps, `2,000,000` taps, and other stage limits, caps and policies.
 - **`hardware/esp32c6`**: the `f32` `DirectConvolver` soft-float comparison moved behind the harness feature `soft-float-baseline` (off by default).
-- **CI (`.github/workflows/embedded.yml`, `scripts/check-no-fpu-binary.sh`)**: after `cargo build --release` of the C6 harness, the job fails if `llvm-nm` finds `TW_COS_Q`, `SimdFixedFftBackend`, `POWER_OF_FIVE_128`, `__mulsf3`, `__muldf3` or any other soft-float routine, or if `.text + .rodata` exceeds 81,196 B (0.2.0); `llvm-size -A` sections are written to the job summary. `ci.yml` now runs the full suite under `native-q15`.
+- **CI (`.github/workflows/embedded.yml`, `scripts/check-no-fpu-binary.sh`)**: after `cargo build --release` of the C6 harness, the job fails if `llvm-nm` finds `TW_COS_Q`, `SimdFixedFftBackend`, `POWER_OF_FIVE_128`, `__mulsf3`, `__muldf3` or any other soft-float routine, or if `.text + .rodata` exceeds the 81,196 B baseline budget; `llvm-size -A` sections are written to the job summary. `ci.yml` now runs the full suite under `native-q15`.
 
 #### Measured (`CROSS_COMPILE_VERIFIED`, `rustc 1.97.0`, `hardware/esp32c6` profile)
 | Tree | `.text` | `.rodata` | `.text + .rodata` |
@@ -205,10 +206,10 @@ Maintainer decision (PR #34 review): Q1.15 cannot reach professional-audio dynam
 | before (`caa0581`) | 82,076 | 37,528 | 119,604 |
 | after | 43,362 | 6,656 | **50,018** (budget 81,196) |
 
-### License Transition (`0.3.0+`)
+### License Transition (2026-11-25, pre-publication)
 
 #### Changed
-- **License transition for post-`v0.2.0` (`0.3.0+`)**: Changed package license from `MIT OR Apache-2.0` to `GPL-3.0-or-later` (with optional commercial dual-licensing via SM Acoustics) by sole copyright holder decision, aligning `rtconv-simd` with the SM Acoustics organization licensing policy. Historical release tags `v0.1.0` and `v0.2.0` remain available under their original `MIT OR Apache-2.0` terms.
+- **Pre-publication license transition on `main`**: Changed package license from `MIT OR Apache-2.0` to `GPL-3.0-or-later` (with optional commercial dual-licensing via SM Acoustics; later superseded by `MPL-2.0` above before any publication) by sole copyright holder decision, aligning `rtconv-simd` with the SM Acoustics organization licensing policy. No tag or crates.io release was ever created under those pre-publication revisions.
 
 ### Time-Distributed FFT/IFFT & Clearance Deferral — Issue #16 (PR-C)
 
@@ -253,11 +254,7 @@ Maintainer decision (PR #34 review): Q1.15 cannot reach professional-audio dynam
 - **`PartitionedConfig`, `HybridConfig`, `NonUniformPlan::validate`, `auto::select_f32`**: extended to `block_size` `32..=8192`; `auto::worst_engine_len_f32` uses O(1) analytical regime endpoints so `workspace_len(131_072)` evaluates cleanly in `const` generics.
 - **`FixedQ15PartitionedConvolver` & `FixedQ15NonUniformConvolver`**: extended to `block_size <= 1024` (`N2048`), rejecting `> 1024` with `ConvError::UnsupportedFftSize`; moved per-stage `i64` spectral accumulators and FFT `re`/`im` work arrays into the caller `&mut [i16]` workspace (peak stack `< 512 B`, `FixedQ15NonUniformConvolver::instance_bytes < 4 KiB`, single convergent RNE rounding at final output). Legacy stack-based `rfft_q15_bfp` / `irfft_q15_bfp` remain capped at `N <= 256` and return `Err(ConvError::UnsupportedFftSize)` for `N > 256`.
 
-## Pre-publication milestone `0.2.0` - 2026-11-23 (`MIT OR Apache-2.0`, never published)
-
-Version bump on `main` (the numbering was reset to `0.1.0` for the first crates.io release; see above).
-
-### IEEE 754 subnormal guard (2026-11-23)
+### IEEE 754 subnormal guard (2026-11-23, pre-publication)
 
 #### Fixed
 - **Subnormal (denormal) slowdowns in every `f32` engine.** New `simd_kernels::DENORMAL_GUARD = 2^-63`, with
@@ -341,7 +338,7 @@ Version bump on `main` (the numbering was reset to `0.1.0` for the first crates.
 - Pinned `dtolnay/rust-toolchain` by commit SHA with explicit `toolchain:` inputs across CI workflows and added a Dependabot `ignore` rule so MSRV `1.89.0` is never auto-bumped (`#5`).
 - Upgraded GitHub Actions `actions/checkout` from `v4` to `v7` across all four workflows (`#2`).
 
-## Pre-publication milestone `0.1.0` - 2026-11-22 (`MIT OR Apache-2.0`, never published)
+### Initial pre-publication core (2026-11-22, `MIT OR Apache-2.0`, never published)
 
 ### Added
 - Pure Rust `#![no_std]`, `#![forbid(unsafe_code)]` FIR convolution core (`rtconv_simd`) with zero heap allocation in `prepare` and audio processing (`#1`).

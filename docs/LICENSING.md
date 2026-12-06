@@ -29,7 +29,7 @@ release was distributed, and I am not claiming that anyone relied on or exercise
 I have rebased the repository history. Historical commit references and version numbers in earlier
 versions of this page should not be treated as a release record or as a promise about release numbering.
 I will not publish a release or settle on a release version until I have completed the necessary
-validation. No `0.1.0`, `0.2.0`, `1.0.0`, or `2.0.0` release is being announced here.
+validation. No crate release is being announced here.
 
 ## Authorship and rights-holder statement
 
