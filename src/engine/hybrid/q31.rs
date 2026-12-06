@@ -75,7 +75,7 @@ pub struct Q31HybridConfig {
 
 /// Checked `&mut [i32]` workspace requirements for [`Q31HybridConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Q31HybridMemoryRequirements {
+pub struct Q31HybridMemoryReq {
     /// Words for the direct head.
     pub direct_i32: usize,
     /// Words for the uniform tail (`0` if `max_ir_len <= head_len`).
@@ -126,9 +126,7 @@ pub struct Q31HybridConvolver<'a> {
 
 impl<'a> Q31HybridConvolver<'a> {
     /// Exact `&mut [i32]` workspace requirements for `config`.
-    pub fn memory_requirements(
-        config: Q31HybridConfig,
-    ) -> Result<Q31HybridMemoryRequirements, ConvError> {
+    pub fn memory_requirements(config: Q31HybridConfig) -> Result<Q31HybridMemoryReq, ConvError> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
@@ -169,7 +167,7 @@ impl<'a> Q31HybridConvolver<'a> {
         let total_bytes = total_i32
             .checked_mul(core::mem::size_of::<i32>())
             .ok_or(ConvError::ArithmeticOverflow)?;
-        Ok(Q31HybridMemoryRequirements {
+        Ok(Q31HybridMemoryReq {
             direct_i32: direct.total_i32,
             uniform_i32,
             staging_i32,

@@ -14,9 +14,9 @@ mod ieee;
 mod tests;
 
 pub(crate) use decimal::Decimal;
+pub(crate) use ieee::{Ieee, dyadic_floor, ieee_exceeds_q15_headroom, ieee_to_fixed_rne};
 #[cfg(any(test, feature = "auto"))]
 pub(crate) use ieee::{f32_to_q31_rne, q31_to_f32_rne};
-pub(crate) use ieee::{Ieee, dyadic_floor, ieee_exceeds_q15_headroom, ieee_to_fixed_rne};
 
 /// Every magnitude at or above this value is reported as `MAG_CAP`. It exceeds every
 /// destination range used by the crate (Q1.15 and Q1.31 saturate at `2^15` and `2^31`).

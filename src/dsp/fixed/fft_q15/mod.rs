@@ -32,7 +32,9 @@ mod stages;
 use crate::dsp::fft::FftSize;
 use crate::dsp::fixed::fft_q15_tables::{FIXED_FFT_ROM_BYTES, MAX_Q15_FFT_SIZE};
 
-pub use real::{irfft_q15_bfp, irfft_q15_bfp_with_scratch, rfft_q15_bfp, rfft_q15_bfp_with_scratch};
+pub use real::{
+    irfft_q15_bfp, irfft_q15_bfp_with_scratch, rfft_q15_bfp, rfft_q15_bfp_with_scratch,
+};
 pub use staged::{irfft_q15_bfp_step_with_scratch, rfft_q15_bfp_step_with_scratch};
 
 /// Maximum FFT length supported by the Q1.15 BFP FFT (`2048` samples, block size `1024`).

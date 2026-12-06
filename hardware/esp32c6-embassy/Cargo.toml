@@ -24,7 +24,7 @@ critical-section = "1.2.0"
 static_cell = "2.1.1"
 
 [features]
-# `AutoConvolver` selects the opt-in approximate Q1.31 direct engine for Type I filters, and the
+# `Convolver` selects the opt-in approximate Q1.31 direct engine for Type I filters, and the
 # firmware checks that dispatch on the device (`RTCONV|AUTOAPPROX|`). Off by default.
 q31-approx-direct = ["rtconv-simd/q31-approx-direct"]
 # Engine x taps cycle sweep for the auto-selection calibration (#24, #30): `RTCONV|SWEEP|` lines.

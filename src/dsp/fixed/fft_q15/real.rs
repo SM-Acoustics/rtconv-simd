@@ -4,9 +4,7 @@
 //! Monolithic forward and inverse Q1.15 BFP real FFT entry points.
 
 use super::stages::{cfft_radix2_bfp, normalize_shift, scale_pow2};
-use super::{
-    LEGACY_STACK_MAX_FFT, fixed_fft_scratch_len_i32, fixed_fft_supports_size,
-};
+use super::{LEGACY_STACK_MAX_FFT, fixed_fft_scratch_len_i32, fixed_fft_supports_size};
 use crate::dsp::fft::FftSize;
 use crate::dsp::fixed::q15::sat_i16_from_i32;
 use crate::error::ConvError;

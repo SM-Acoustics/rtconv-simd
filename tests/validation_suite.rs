@@ -4,13 +4,14 @@
 //! Comprehensive correctness, phase-independence, FFT round-trip, cross-backend,
 //! and randomized property test suite for `rtconv_simd`.
 
-use rtconv_simd::dsp::fft::{FftBackend, FftSize, MicroFft};
+use rtconv_simd::dsp::fft::{FftEngine, FftSize, MicroFft};
 use rtconv_simd::dsp::simd_kernels::{
     cmac_scalar, cmac_simd, dot_product_scalar, dot_product_simd,
 };
+use rtconv_simd::fft::Backend;
 use rtconv_simd::{
-    ConvError, DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend,
-    UniformConfig, UniformConvolver,
+    ConvError, DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, UniformConfig,
+    UniformConvolver,
 };
 use std::f32::consts::PI;
 
@@ -128,12 +129,7 @@ fn mixed_phase_ir(len: usize) -> Vec<f32> {
         .collect()
 }
 
-fn run_direct_block(
-    ir: &[f32],
-    input: &[f32],
-    block_size: usize,
-    backend: SimdBackend,
-) -> Vec<f32> {
+fn run_direct_block(ir: &[f32], input: &[f32], block_size: usize, backend: Backend) -> Vec<f32> {
     let cfg = DirectConfig {
         max_ir_len: ir.len(),
     };
@@ -148,7 +144,7 @@ fn run_direct_block(
     out
 }
 
-fn run_direct_sample(ir: &[f32], input: &[f32], backend: SimdBackend) -> Vec<f32> {
+fn run_direct_sample(ir: &[f32], input: &[f32], backend: Backend) -> Vec<f32> {
     let cfg = DirectConfig {
         max_ir_len: ir.len(),
     };
@@ -158,7 +154,7 @@ fn run_direct_sample(ir: &[f32], input: &[f32], backend: SimdBackend) -> Vec<f32
     input.iter().map(|&x| conv.process_sample(x)).collect()
 }
 
-fn run_partitioned(ir: &[f32], input: &[f32], block_size: usize, backend: SimdBackend) -> Vec<f32> {
+fn run_partitioned(ir: &[f32], input: &[f32], block_size: usize, backend: Backend) -> Vec<f32> {
     assert_eq!(input.len() % block_size, 0);
     let cfg = UniformConfig {
         block_size,
@@ -184,12 +180,13 @@ fn run_hybrid(
     input: &[f32],
     host_block: usize,
     tail_block: usize,
-    backend: SimdBackend,
+    backend: Backend,
 ) -> Vec<f32> {
     let cfg = HybridConfig {
         head_len: tail_block,
         tail_block_size: tail_block,
         max_ir_len: ir.len(),
+        tail_mode: rtconv_simd::TailMode::Burst,
     };
     let fft = MicroFft::new();
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
@@ -211,7 +208,7 @@ fn assert_all_engines_match(
     min_snr_db: f64,
 ) {
     let reference = reference_convolve_f64(ir, input);
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::detect_or_baseline();
 
     // Direct (sample-by-sample and block-by-block)
     let y_dir_s = run_direct_sample(ir, input, backend);
@@ -276,7 +273,7 @@ fn assert_all_engines_match(
 #[test]
 fn test_fft_roundtrip_and_spectral_multiply_64_128_256() {
     let fft = MicroFft::new();
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::detect_or_baseline();
     let mut rng = Rng::new(0x1234_5678_9ABC_DEF0);
 
     for &size in &[FftSize::N64, FftSize::N128, FftSize::N256] {
@@ -410,7 +407,7 @@ fn test_case_10_reset_and_stream_reproducibility() {
     let mut rng = Rng::new(2026);
     let ir = rng.vec_f32(290, 0.3);
     let input = rng.vec_f32(512, 0.9);
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::detect_or_baseline();
     let fft = MicroFft::new();
 
     // Direct reset
@@ -467,6 +464,7 @@ fn test_case_10_reset_and_stream_reproducibility() {
         head_len: 128,
         tail_block_size: 128,
         max_ir_len: ir.len(),
+        tail_mode: rtconv_simd::TailMode::Burst,
     };
     let mut hws = vec![
         0.0f32;
@@ -520,19 +518,19 @@ fn test_case_14_cross_backend_agreement() {
         not(any(target_arch = "x86", target_arch = "x86_64")),
         allow(unused_mut)
     )]
-    let mut backends = vec![SimdBackend::scalar(), SimdBackend::baseline()];
+    let mut backends = vec![Backend::scalar(), Backend::baseline()];
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
-        if let Ok(b) = SimdBackend::try_sse2() {
+        if let Ok(b) = Backend::try_sse2() {
             backends.push(b);
         }
-        if let Ok(b) = SimdBackend::try_sse4_2() {
+        if let Ok(b) = Backend::try_sse4_2() {
             backends.push(b);
         }
-        if let Ok(b) = SimdBackend::try_avx2() {
+        if let Ok(b) = Backend::try_avx2() {
             backends.push(b);
         }
-        if let Ok(b) = SimdBackend::try_avx512() {
+        if let Ok(b) = Backend::try_avx512() {
             backends.push(b);
         }
     }
@@ -599,7 +597,7 @@ fn test_randomized_property_sweep() {
 #[test]
 fn test_validation_errors() {
     let mut ws = vec![0.0f32; 4096];
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::detect_or_baseline();
     let fft = MicroFft::new();
 
     assert_eq!(
@@ -655,7 +653,8 @@ fn test_validation_errors() {
             HybridConfig {
                 head_len: 32,
                 tail_block_size: 64,
-                max_ir_len: 256
+                max_ir_len: 256,
+                tail_mode: rtconv_simd::TailMode::Burst,
             },
             &fft
         )

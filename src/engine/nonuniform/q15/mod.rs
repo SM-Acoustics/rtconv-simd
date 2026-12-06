@@ -35,7 +35,7 @@ fn ring_store(ws: &mut [i16], off: usize, v: i32) {
 
 /// Explicit memory breakdown for [`Q15NonUniformConvolver`] in `i16` elements and bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Q15NonUniformMemoryRequirements {
+pub struct Q15NonUniformMemoryReq {
     /// Time-domain state buffers (`i16`: direct FIR history + coefficients, plus the single
     /// shared Q1.15 real input history ring for all FDL stages).
     pub state_i16: usize,

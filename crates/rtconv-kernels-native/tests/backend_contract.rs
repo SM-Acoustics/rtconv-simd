@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! The `FftBackend` contract for every backend this build can select, and the selection rules.
+//! The `FftEngine` contract for every backend this build can select, and the selection rules.
 //! Builds and runs both with and without `native-kernels`.
 
 mod common;
@@ -10,7 +10,8 @@ use common::*;
 use rtconv_kernels_native::{
     AnyFft, Backend, BackendChoice, BackendKind, NATIVE_KERNELS_COMPILED, select,
 };
-use rtconv_simd::{ConvError, FftBackend, FftSize, MicroFft, SimdBackend, SimdFft};
+use rtconv_simd::ConvError;
+use rtconv_simd::fft::{Backend as SimdBackend, FftEngine, FftSize, MicroFft, RtFft};
 
 const SENTINEL: f32 = 7.0;
 const MIN_SNR_DB: f64 = 120.0;
@@ -60,7 +61,7 @@ fn a_backend_can_move_to_the_audio_thread() {
 }
 
 /// Bits of the spectrum after running every forward step of `fft`.
-fn staged_forward(fft: &dyn FftBackend, size: FftSize, x: &[f32]) -> [Vec<u32>; 2] {
+fn staged_forward(fft: &dyn FftEngine, size: FftSize, x: &[f32]) -> [Vec<u32>; 2] {
     let bins = size.spectrum_bins();
     let (mut re, mut im) = (vec![0.0; bins], vec![0.0; bins]);
     let mut scratch = vec![0.0; fft.scratch_len_f32(size)];
@@ -72,7 +73,7 @@ fn staged_forward(fft: &dyn FftBackend, size: FftSize, x: &[f32]) -> [Vec<u32>; 
 }
 
 /// Bits of the signal after running every inverse step of `fft`.
-fn staged_inverse(fft: &dyn FftBackend, size: FftSize, re: &[f32], im: &[f32]) -> Vec<u32> {
+fn staged_inverse(fft: &dyn FftEngine, size: FftSize, re: &[f32], im: &[f32]) -> Vec<u32> {
     let (mut re, mut im) = (re.to_vec(), im.to_vec());
     let mut time = vec![0.0; size.len()];
     let mut scratch = vec![0.0; fft.scratch_len_f32(size)];
@@ -86,7 +87,7 @@ fn staged_inverse(fft: &dyn FftBackend, size: FftSize, re: &[f32], im: &[f32]) -
 /// A default method left unforwarded would silently turn the staged transform off.
 #[test]
 fn any_fft_forwards_the_staged_transform_of_the_rust_simd_backend() {
-    let direct = SimdFft::new(SimdBackend::detect_or_baseline());
+    let direct = RtFft::new(SimdBackend::detect_or_baseline());
     let any = AnyFft::RustSimd(direct);
     assert!(any.supports_staged_fft());
     for size in FftSize::ALL {

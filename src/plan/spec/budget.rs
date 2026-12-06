@@ -4,7 +4,7 @@
 //! Operation-count bounds and admission-control budget verification for [`NonUniformPlan`].
 
 use super::{BudgetVerdict, NonUniformBudget, NonUniformPlan, NonUniformStageKind};
-use crate::dsp::fft::{FftBackend, FftSize};
+use crate::dsp::fft::{FftEngine, FftSize};
 use crate::error::ConvError;
 
 /// Operation count model constants for one FDL stage of block size `B` (`N = 2 * B`):
@@ -137,10 +137,10 @@ pub(super) fn fdl_stage_worst_ops(
 
 impl NonUniformPlan {
     /// Exact alignment-independent worst-case per-callback operation bound for a specific
-    /// [`FftBackend`] (reflecting its actual [`FftBackend::staged_forward_steps`] and
-    /// [`FftBackend::staged_inverse_steps`], including `1` for monolithic backends such as
+    /// [`FftEngine`] (reflecting its actual [`FftEngine::staged_forward_steps`] and
+    /// [`FftEngine::staged_inverse_steps`], including `1` for monolithic backends such as
     /// [`crate::dsp::fft::MicroFft`]).
-    pub fn estimated_worst_ops_for_backend<F: FftBackend>(
+    pub fn estimated_worst_ops_for_backend<F: FftEngine>(
         &self,
         fft: &F,
     ) -> Result<usize, ConvError> {
@@ -227,7 +227,7 @@ impl NonUniformPlan {
 
     /// Evaluates this plan against a [`NonUniformBudget`] using the exact worst-case operation
     /// bound for `fft` (accounting for monolithic vs. time-distributed transform backends).
-    pub fn check_budget_for_backend<F: FftBackend>(
+    pub fn check_budget_for_backend<F: FftEngine>(
         &self,
         budget: NonUniformBudget,
         workspace_bytes: usize,

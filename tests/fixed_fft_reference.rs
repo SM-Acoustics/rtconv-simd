@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-use rtconv_simd::FftSize;
 use rtconv_simd::dsp::fixed::{f64_to_q15, irfft_q15_bfp, q15_to_f64, rfft_q15_bfp};
+use rtconv_simd::fft::FftSize;
 use std::f64::consts::PI;
 
 fn ref_dft_f64(x: &[f64]) -> (Vec<f64>, Vec<f64>) {

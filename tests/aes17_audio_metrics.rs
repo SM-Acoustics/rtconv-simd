@@ -34,9 +34,8 @@
 
 mod common;
 
-use rtconv_simd::{
-    FftBackend, FftSize, MicroFft, SimdBackend, SimdFft, UniformConfig, UniformConvolver,
-};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::{UniformConfig, UniformConvolver};
 use std::f64::consts::PI;
 
 const FS_HZ: f64 = 48_000.0;
@@ -165,8 +164,8 @@ fn aes17_metrics(reference: &[f64], actual: &[f64], skip: usize) -> (f64, f64, f
 
 /// Evaluates `UniformConvolver` (`f32`) for all new large FFT sizes `N512..=N16384`
 /// at `-60 dBFS` (DR), `-1 dBFS` (THD+N), and `0 dBFS` (no overflow/clipping).
-fn run_f32_aes17_for_backend<F: FftBackend + Clone>(label: &str, fft: F) {
-    let backend = SimdBackend::detect_or_baseline();
+fn run_f32_aes17_for_backend<F: FftEngine + Clone>(label: &str, fft: F) {
+    let backend = Backend::detect_or_baseline();
     let large_sizes = [
         FftSize::N512,
         FftSize::N1024,
@@ -252,9 +251,9 @@ fn run_f32_aes17_for_backend<F: FftBackend + Clone>(label: &str, fft: F) {
 
 #[test]
 fn aes17_f32_large_ffts_simd_and_microfft() {
-    let backend = SimdBackend::detect_or_baseline();
-    run_f32_aes17_for_backend("SimdFixedFft(Auto)", SimdFft::new(backend));
-    run_f32_aes17_for_backend("SimdFixedFft(Scalar)", SimdFft::new(SimdBackend::scalar()));
+    let backend = Backend::detect_or_baseline();
+    run_f32_aes17_for_backend("SimdFixedFft(Auto)", RtFft::new(backend));
+    run_f32_aes17_for_backend("SimdFixedFft(Scalar)", RtFft::new(Backend::scalar()));
     run_f32_aes17_for_backend("MicroFft", MicroFft::new());
 }
 
@@ -262,7 +261,7 @@ fn aes17_f32_large_ffts_simd_and_microfft() {
 #[test]
 fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
     use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
-    use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
+    use rtconv_simd::q15::{Q15UniformConfig, Q15UniformConvolver};
 
     // Theoretical 16-bit signed (Q1.15, B = 15) quantization ceiling for a sine wave:
     // SNR_q = 6.02 * 15 + 10.8 - 20 * log10(sqrt(2)) = 90.3 + 10.8 - 3.01 = 98.09 dB (FS sine).
@@ -377,9 +376,8 @@ fn aes17_q15_bfp_dynamic_range_thdn_and_stage_degradation() {
 #[test]
 fn aes17_q15_nonuniform_with_n512_n1024_n2048_stages() {
     use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
-    use rtconv_simd::{
-        NonUniformConfig, NonUniformPlan, NonUniformStageConfig, Q15NonUniformConvolver,
-    };
+    use rtconv_simd::nonuniform::{NonUniformConfig, NonUniformPlan, NonUniformStageConfig};
+    use rtconv_simd::q15::Q15NonUniformConvolver;
 
     // Multi-stage Q1.15 NUPC plan exercising Direct + B=128 + B=256 (N512) + B=512 (N1024)
     // + B=1024 (N2048) with causal zero-latency alignment (D_s >= B_s).
@@ -487,9 +485,10 @@ fn aes17_q15_nonuniform_with_n512_n1024_n2048_stages() {
 #[cfg(rtconv_q31)]
 #[test]
 fn aes17_q31_engines_dr_and_thdn_above_115_db() {
-    use rtconv_simd::{
-        NonUniformPlan, Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver,
-        Q31UniformConfig, Q31UniformConvolver,
+    use rtconv_simd::nonuniform::NonUniformPlan;
+    use rtconv_simd::q31::{
+        Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver, Q31UniformConfig,
+        Q31UniformConvolver,
     };
     const Q31: f64 = 2_147_483_648.0;
     let to_q31 = |v: f64| (v * Q31).round().clamp(-(i32::MAX as f64), i32::MAX as f64) as i32;

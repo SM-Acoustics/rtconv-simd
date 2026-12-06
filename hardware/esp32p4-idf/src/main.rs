@@ -4,7 +4,7 @@
 //! On-device calibration of `rtconv-simd` on ESP32-P4 (Rust `std` on ESP-IDF through `esp-idf-sys`),
 //! for issues #24 and #30. The board's chip is a revision v1.3: ESP-IDF builds for revisions below
 //! 3.0 (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`) and from 3.0 on are mutually exclusive, and `esp-hal`
-//! targets only the latter. The P4 has a hardware FPU, so `AutoConvolver` runs its native `f32` domain on the scalar
+//! targets only the latter. The P4 has a hardware FPU, so `Convolver` runs its native `f32` domain on the scalar
 //! backend (no RVV / PIE SIMD is used by the crate).
 //!
 //! Prints a line-oriented report (`RTCONV|...`) on the console:
@@ -12,7 +12,7 @@
 //! 1. **Clock**: cycles of the CPU counter against 10 ms of the system timer.
 //! 2. **Sweep** (`RTCONV|SWEEP|`): cycles per callback of the `f32` direct engine, the hybrid with
 //!    tail spreading (`B = 32..=512`), the non-uniform engine on `preset_esp32_p4_f32`, and
-//!    `AutoConvolver` told the callback length, for callbacks of 32, 64 and 128 samples. Same
+//!    `Convolver` told the callback length, for callbacks of 32, 64 and 128 samples. Same
 //!    protocol as `hardware/esp32c6-embassy` (`sweep` feature): every engine runs the same noise
 //!    for the same number of samples, the worst call includes the first, cold one.
 //! 3. **Agreement** (`RTCONV|P4|agree`): the other engines against the direct one on the same noise
@@ -29,12 +29,13 @@ use std::hint::black_box;
 use std::time::Duration;
 
 use rtconv_kernels_esp_dsp::{EspDspFft, dotprod_f32 as esp_dsp_dotprod_f32};
-use rtconv_simd::auto::{AutoConvolver, AutoHints, engine_len_f32_with};
+use rtconv_simd::auto::engine_len_f32_with;
 use rtconv_simd::dsp::simd_kernels::dot_product_scalar;
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::nonuniform::preset_esp32_p4_f32;
 use rtconv_simd::{
-    ConvError, DirectConfig, DirectConvolver, FftBackend, FftSize, HybridConfig, HybridConvolver,
-    MicroFft, NonUniformConvolver, SimdBackend, SimdFft, UniformConfig,
-    UniformConvolver, preset_esp32_p4_f32,
+    ConvError, Convolver, DirectConfig, DirectConvolver, Hints, HybridConfig, HybridConvolver,
+    NonUniformConvolver, TailMode, UniformConfig, UniformConvolver,
 };
 
 /// Longest filter of the sweep.
@@ -177,8 +178,8 @@ fn sweep_point(tag: &str, ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
     // Let the idle task and the other IDF tasks run between points.
     std::thread::sleep(Duration::from_millis(20));
     let ir = &ir[..taps];
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::auto();
+    let fft = RtFft::new(backend);
 
     if taps <= 2048 {
         let cfg = DirectConfig { max_ir_len: taps };
@@ -197,6 +198,7 @@ fn sweep_point(tag: &str, ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
             head_len: b,
             tail_block_size: b,
             max_ir_len: taps,
+            tail_mode: TailMode::Spread,
         };
         let Ok(req) = HybridConvolver::memory_requirements(cfg, &fft) else {
             continue;
@@ -204,16 +206,9 @@ fn sweep_point(tag: &str, ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
         if req.total_f32 > ws.len() {
             continue;
         }
-        let r = HybridConvolver::prepare_with_tail_spreading(
-            ir,
-            cfg,
-            &mut ws[..req.total_f32],
-            backend,
-            fft,
-            true,
-        )
-        .ok()
-        .and_then(|mut c| bench(l, |x, y| c.process_block(x, y)));
+        let r = HybridConvolver::prepare(ir, cfg, &mut ws[..req.total_f32], backend, fft)
+            .ok()
+            .and_then(|mut c| bench(l, |x, y| c.process_block(x, y)));
         line(tag, &format!("hybrid_{b}"), taps, l, req.total_f32, r);
     }
     if taps > 160
@@ -226,11 +221,11 @@ fn sweep_point(tag: &str, ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
             .and_then(|mut c| bench(l, |x, y| c.process_block(x, y)));
         line(tag, "nupc_preset", taps, l, req.total_f32, r);
     }
-    // `AutoConvolver`, told the callback length of the row.
-    let hints = AutoHints::DEFAULT.with_callback_len(l);
+    // `Convolver`, told the callback length of the row.
+    let hints = Hints::DEFAULT.with_callback_len(l);
     let need = engine_len_f32_with(taps, &hints);
     if need <= ws.len() {
-        match AutoConvolver::prepare_f32_with(ir, &mut ws[..need], &hints) {
+        match Convolver::prepare_f32_with(ir, &mut ws[..need], &hints) {
             Ok(mut c) => {
                 let engine = c.info().engine;
                 let m = bench(l, |x, y| c.process_f32(x, y));
@@ -270,8 +265,8 @@ fn holdout_sweep(ir: &[f32], ws: &mut [f32]) {
 fn agreement(ir: &[f32], ws: &mut [f32], out_ref: &mut [f32], out_test: &mut [f32]) -> u32 {
     let (taps, l) = (2048usize, 64usize);
     let ir = &ir[..taps];
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::auto();
+    let fft = RtFft::new(backend);
     let run = |f: &mut dyn FnMut(&[f32], &mut [f32]) -> Result<(), ConvError>,
                out: &mut [f32]|
      -> bool {
@@ -318,16 +313,10 @@ fn agreement(ir: &[f32], ws: &mut [f32], out_ref: &mut [f32], out_test: &mut [f3
         head_len: 64,
         tail_block_size: 64,
         max_ir_len: taps,
+        tail_mode: TailMode::Spread,
     };
     if let Ok(req) = HybridConvolver::memory_requirements(hcfg, &fft)
-        && let Ok(mut c) = HybridConvolver::prepare_with_tail_spreading(
-            ir,
-            hcfg,
-            &mut ws[..req.total_f32],
-            backend,
-            fft,
-            true,
-        )
+        && let Ok(mut c) = HybridConvolver::prepare(ir, hcfg, &mut ws[..req.total_f32], backend, fft)
     {
         let ok = run(&mut |x, y| c.process_block(x, y), out_test);
         report("hybrid_64_spread", ok, out_test);
@@ -340,9 +329,9 @@ fn agreement(ir: &[f32], ws: &mut [f32], out_ref: &mut [f32], out_test: &mut [f3
         let ok = run(&mut |x, y| c.process_block(x, y), out_test);
         report("nupc_preset", ok, out_test);
     }
-    let hints = AutoHints::DEFAULT;
+    let hints = Hints::DEFAULT;
     let need = engine_len_f32_with(taps, &hints);
-    if let Ok(mut c) = AutoConvolver::prepare_f32_with(ir, &mut ws[..need], &hints) {
+    if let Ok(mut c) = Convolver::prepare_f32_with(ir, &mut ws[..need], &hints) {
         let ok = run(&mut |x, y| c.process_f32(x, y), out_test);
         report("auto", ok, out_test);
     }
@@ -440,15 +429,15 @@ fn snr_db_x10(reference: impl Iterator<Item = f32>, actual: impl Iterator<Item =
     }
 }
 
-/// Side-by-side ESP32-P4 comparison: `MicroFft` (scalar) vs `SimdFft`
-/// (PR #55 Stockham scalar on RV32) vs `EspDspFft` (`espressif/esp-dsp` `*_arp4.S`, RV32F +
+/// Side-by-side ESP32-P4 comparison: `MicroFft` (scalar) vs `RtFft`
+/// (Stockham scalar on RV32) vs `EspDspFft` (`espressif/esp-dsp` `*_arp4.S`, RV32F +
 /// `xesploop` `esp.lp.setup`), plus `dotprod_f32` (`dsps_dotprod_f32_arp4` with `len - 1`
 /// over-read mitigation). Emits `RTCONV|P4_PIE|...` lines without altering existing `RTCONV|SWEEP|`.
 fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f32]) -> u32 {
     let mut failures = 0u32;
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::auto();
     let micro = MicroFft::new();
-    let stockham = SimdFft::new(backend);
+    let stockham = RtFft::new(backend);
     let esp_fft = EspDspFft::new();
 
     // 1. Isolated RFFT + IFFT pairs across N = 64..=8192 (median, P99, worst cycles + max diff).
@@ -484,9 +473,9 @@ fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f
             .fold(1.0e-9f32, |m, v| m.max(v.abs()));
 
         for (label, fft_dyn) in [
-            ("microfft", &micro as &dyn FftBackend),
-            ("stockham", &stockham as &dyn FftBackend),
-            ("esp_dsp_arp4", &esp_fft as &dyn FftBackend),
+            ("microfft", &micro as &dyn FftEngine),
+            ("stockham", &stockham as &dyn FftEngine),
+            ("esp_dsp_arp4", &esp_fft as &dyn FftEngine),
         ] {
             let mut ok = true;
             for slot in &mut times {
@@ -587,6 +576,7 @@ fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f
         head_len: 64,
         tail_block_size: 64,
         max_ir_len: taps,
+        tail_mode: TailMode::Spread,
     };
     for (bname, use_esp) in [("stockham", false), ("esp_dsp_arp4", true)] {
         std::thread::sleep(Duration::from_millis(10));
@@ -594,13 +584,12 @@ fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f
             HybridConvolver::memory_requirements(hcfg, &esp_fft)
                 .ok()
                 .and_then(|req| {
-                    HybridConvolver::prepare_with_tail_spreading(
+                    HybridConvolver::prepare(
                         ir_slice,
                         hcfg,
                         &mut ws[..req.total_f32],
                         backend,
                         esp_fft,
-                        true,
                     )
                     .ok()
                 })
@@ -609,13 +598,12 @@ fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f
             HybridConvolver::memory_requirements(hcfg, &stockham)
                 .ok()
                 .and_then(|req| {
-                    HybridConvolver::prepare_with_tail_spreading(
+                    HybridConvolver::prepare(
                         ir_slice,
                         hcfg,
                         &mut ws[..req.total_f32],
                         backend,
                         stockham,
-                        true,
                     )
                     .ok()
                 })
@@ -632,14 +620,8 @@ fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f
     }
 
     if let Ok(req) = HybridConvolver::memory_requirements(hcfg, &esp_fft)
-        && let Ok(mut c) = HybridConvolver::prepare_with_tail_spreading(
-            ir_slice,
-            hcfg,
-            &mut ws[..req.total_f32],
-            backend,
-            esp_fft,
-            true,
-        )
+        && let Ok(mut c) =
+            HybridConvolver::prepare(ir_slice, hcfg, &mut ws[..req.total_f32], backend, esp_fft)
     {
         let mut noise = Noise(0xA6EE_0001);
         let mut x = [0.0f32; 64];
@@ -775,7 +757,7 @@ fn main() {
         println!("RTCONV|BEGIN|rtconv-simd on-device calibration (ESP32-P4 v1.3, ESP-IDF)");
         println!(
             "RTCONV|INFO|domain=f32 backend={} max_taps={MAX_TAPS} ws_words={WS_WORDS}",
-            SimdBackend::detect_or_baseline().name()
+            Backend::auto().name()
         );
         let mut errors = 0u32;
         match clock_check() {

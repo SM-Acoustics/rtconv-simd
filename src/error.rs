@@ -3,7 +3,7 @@
 
 //! Typed errors for configuration, preparation, and boundary validation.
 
-use crate::formats::artifact::ArtifactError;
+use crate::formats::artifact::FirError;
 use core::fmt;
 
 /// Error returned during convolver configuration, preparation, or contract-checked calls.
@@ -28,7 +28,7 @@ pub enum ConvError {
         /// Requested block size.
         block_size: usize,
     },
-    /// FFT size is unsupported by the selected [`crate::dsp::fft::FftBackend`].
+    /// FFT size is unsupported by the selected [`crate::dsp::fft::FftEngine`].
     UnsupportedFftSize {
         /// Requested FFT size in samples.
         fft_size: usize,
@@ -91,12 +91,12 @@ pub enum ConvError {
     /// partition capacity than the engine it was handed to (filter exchange, issue #17).
     FilterBankMismatch,
     /// A FIR artifact (WAV / raw / text) could not be parsed or decoded.
-    Artifact(ArtifactError),
+    Artifact(FirError),
 }
 
-impl From<ArtifactError> for ConvError {
+impl From<FirError> for ConvError {
     #[inline]
-    fn from(e: ArtifactError) -> Self {
+    fn from(e: FirError) -> Self {
         Self::Artifact(e)
     }
 }

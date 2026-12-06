@@ -7,9 +7,9 @@
 //! (including 1-sample and larger-than-partition callbacks), every FFT backend, scalar and
 //! detected SIMD levels, BURST and SPREAD hybrid modes, and NUPC plans with positive slack.
 
+use rtconv_simd::fft::{Backend, FftEngine, MicroFft, RtFft};
 use rtconv_simd::{
-    DirectConfig, DirectConvolver, FftBackend, HybridConfig, HybridConvolver, MicroFft,
-    SimdBackend, SimdFft, UniformConfig, UniformConvolver,
+    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, UniformConfig, UniformConvolver,
 };
 
 struct Rng(u64);
@@ -83,8 +83,8 @@ const IR_LENGTHS: &[usize] = &[
     1, 2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1000, 1025, 4097,
 ];
 
-fn backends() -> Vec<SimdBackend> {
-    vec![SimdBackend::scalar(), SimdBackend::detect_or_baseline()]
+fn backends() -> Vec<Backend> {
+    vec![Backend::scalar(), Backend::detect_or_baseline()]
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn direct_matches_oracle_for_all_lengths_and_fragmentations() {
     }
 }
 
-fn run_partitioned<F: FftBackend + Copy>(fft: F, backend: SimdBackend, b: usize) {
+fn run_partitioned<F: FftEngine + Copy>(fft: F, backend: Backend, b: usize) {
     let mut rng = Rng::new(0xBADC0DE ^ b as u64);
     for &len in IR_LENGTHS {
         let ir = rng.vec(len, 0.5);
@@ -160,12 +160,12 @@ fn partitioned_matches_oracle_for_every_backend_and_block() {
     for &b in &[32usize, 64, 128] {
         for backend in backends() {
             run_partitioned(MicroFft::new(), backend, b);
-            run_partitioned(SimdFft::new(backend), backend, b);
+            run_partitioned(RtFft::new(backend), backend, b);
         }
     }
 }
 
-fn run_hybrid<F: FftBackend + Copy>(fft: F, backend: SimdBackend, b: usize, spread: bool) {
+fn run_hybrid<F: FftEngine + Copy>(fft: F, backend: Backend, b: usize, spread: bool) {
     let mut rng = Rng::new(0x48A9 ^ (b as u64) ^ ((spread as u64) << 20));
     for &len in IR_LENGTHS {
         let ir = rng.vec(len, 0.5);
@@ -175,12 +175,15 @@ fn run_hybrid<F: FftBackend + Copy>(fft: F, backend: SimdBackend, b: usize, spre
             head_len: b,
             tail_block_size: b,
             max_ir_len: len + 11,
+            tail_mode: if spread {
+                rtconv_simd::TailMode::Spread
+            } else {
+                rtconv_simd::TailMode::Burst
+            },
         };
         let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
-        let mut conv =
-            HybridConvolver::prepare_with_tail_spreading(&ir, cfg, &mut ws, backend, fft, spread)
-                .unwrap();
+        let mut conv = HybridConvolver::prepare(&ir, cfg, &mut ws, backend, fft).unwrap();
         let mut out = vec![0.0f32; x.len()];
         let mut pos = 0;
         for hb in host_blocks(&mut rng, x.len(), 3 * b) {
@@ -203,7 +206,7 @@ fn hybrid_burst_and_spread_match_oracle_with_fragmented_host_blocks() {
         for backend in backends() {
             for spread in [false, true] {
                 run_hybrid(MicroFft::new(), backend, b, spread);
-                run_hybrid(SimdFft::new(backend), backend, b, spread);
+                run_hybrid(RtFft::new(backend), backend, b, spread);
             }
         }
     }
@@ -294,8 +297,8 @@ fn large_ir_sweep_up_to_131k_taps_matches_f64_oracle_over_100db() {
         assert!(diff < 1e-11, "fast f64 oracle mismatch: {diff:.3e}");
     }
 
-    let backend = SimdBackend::detect_or_baseline();
-    let simd_fft = SimdFft::new(backend);
+    let backend = Backend::detect_or_baseline();
+    let simd_fft = RtFft::new(backend);
     let micro_fft = MicroFft::new();
 
     // 1. UniformConvolver across all new large block sizes B = 256..=8192 up to 131_072 taps.
@@ -357,13 +360,11 @@ fn large_ir_sweep_up_to_131k_taps_matches_f64_oracle_over_100db() {
             head_len: b,
             tail_block_size: b,
             max_ir_len: ir_len,
+            tail_mode: rtconv_simd::TailMode::Spread,
         };
         let req = HybridConvolver::memory_requirements(cfg, &simd_fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
-        let mut conv = HybridConvolver::prepare_with_tail_spreading(
-            &ir, cfg, &mut ws, backend, simd_fft, true,
-        )
-        .unwrap();
+        let mut conv = HybridConvolver::prepare(&ir, cfg, &mut ws, backend, simd_fft).unwrap();
         let mut out = vec![0.0f32; x.len()];
         let mut pos = 0;
         for hb in host_blocks(&mut rng, x.len(), 256) {
@@ -381,9 +382,8 @@ fn large_ir_sweep_up_to_131k_taps_matches_f64_oracle_over_100db() {
     // 3. Multi-stage NonUniformConvolver up to 131_072 taps with stages up to B=8192 (N16384).
     #[cfg(feature = "nonuniform")]
     {
-        use rtconv_simd::{
-            NonUniformConfig, NonUniformConvolver, NonUniformPlan, NonUniformStageConfig,
-        };
+        use rtconv_simd::NonUniformConvolver;
+        use rtconv_simd::nonuniform::{NonUniformConfig, NonUniformPlan, NonUniformStageConfig};
         let ir_len = 131_072usize;
         let ir: Vec<f32> = (0..ir_len)
             .map(|k| rng.next_f32() * 0.15 * (-(k as f32) * 5.0 / ir_len as f32).exp())
@@ -456,9 +456,8 @@ fn large_ir_sweep_up_to_131k_taps_matches_f64_oracle_over_100db() {
 #[cfg(feature = "nonuniform")]
 mod nupc {
     use super::*;
-    use rtconv_simd::{
-        NonUniformConfig, NonUniformConvolver, NonUniformPlan, NonUniformStageConfig,
-    };
+    use rtconv_simd::NonUniformConvolver;
+    use rtconv_simd::nonuniform::{NonUniformConfig, NonUniformPlan, NonUniformStageConfig};
 
     fn run(
         plan: NonUniformPlan,
@@ -467,8 +466,8 @@ mod nupc {
         rng: &mut Rng,
         max_host: usize,
     ) -> Vec<f32> {
-        let backend = SimdBackend::detect_or_baseline();
-        let fft = SimdFft::new(backend);
+        let backend = Backend::detect_or_baseline();
+        let fft = RtFft::new(backend);
         let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
         let mut conv = NonUniformConvolver::prepare(ir, plan, &mut ws, backend, fft).unwrap();
@@ -565,9 +564,8 @@ mod nupc {
 mod fixed {
     use super::*;
     use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
-    use rtconv_simd::{
-        NonUniformPlan, Q15NonUniformConvolver, Q15UniformConfig, Q15UniformConvolver,
-    };
+    use rtconv_simd::nonuniform::NonUniformPlan;
+    use rtconv_simd::q15::{Q15NonUniformConvolver, Q15UniformConfig, Q15UniformConvolver};
 
     fn snr_q15(reference: &[f64], out: &[i16]) -> f64 {
         let mut e2 = 0.0;

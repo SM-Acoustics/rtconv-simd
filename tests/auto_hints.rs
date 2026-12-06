@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Environment hints of the automatic layer (`AutoHints`): the callback length and the objective
+//! Environment hints of the automatic layer (`Hints`): the callback length and the objective
 //! change the engine where the cost model says so, the stream rate is checked against the
 //! artifact's, invalid hints are refused, and the `const fn` workspace bounds cover every engine
 //! the selection can pick (issue #30).
@@ -9,8 +9,8 @@
 
 use rtconv_simd::ConvError;
 use rtconv_simd::auto::{
-    AutoConvolver, AutoEngine, AutoHints, AutoObjective, DEFAULT_CALLBACK_LEN, MAX_CALLBACK_LEN,
-    NativeElem, SelectionProfile, engine_len_f32_with, engine_len_q31_with, select_f32_with,
+    Convolver, DEFAULT_CALLBACK_LEN, Hints, MAX_CALLBACK_LEN, NativeElem, Objective,
+    SelectedEngine, SelectionProfile, engine_len_f32_with, engine_len_q31_with, select_f32_with,
     select_q31_with, workspace_len_f32_with, workspace_len_q31_with, workspace_len_with,
 };
 
@@ -39,47 +39,47 @@ fn wav_pcm32(taps: usize, rate: u32) -> Vec<u8> {
 
 #[test]
 fn default_hints_are_the_documented_defaults() {
-    let d = AutoHints::DEFAULT;
+    let d = Hints::DEFAULT;
     assert_eq!(d.callback_len, DEFAULT_CALLBACK_LEN);
     assert_eq!(d.callback_len, 64);
     assert_eq!(d.stream_rate, None);
-    assert_eq!(d.objective, AutoObjective::WorstCallback);
-    assert_eq!(AutoHints::default(), d);
+    assert_eq!(d.objective, Objective::WorstCallback);
+    assert_eq!(Hints::default(), d);
     let h = d
         .with_callback_len(128)
         .with_stream_rate(44_100)
-        .with_objective(AutoObjective::MeanLoad);
+        .with_objective(Objective::MeanLoad);
     assert_eq!(
         (h.callback_len, h.stream_rate, h.objective),
-        (128, Some(44_100), AutoObjective::MeanLoad)
+        (128, Some(44_100), Objective::MeanLoad)
     );
 }
 
 #[test]
 fn invalid_callback_lengths_are_refused() {
     let ir = [0.5f32, 0.25];
-    let mut ws = vec![NativeElem::default(); workspace_len_with(ir.len(), &AutoHints::DEFAULT)];
+    let mut ws = vec![NativeElem::default(); workspace_len_with(ir.len(), &Hints::DEFAULT)];
     for bad in [0usize, MAX_CALLBACK_LEN + 1] {
-        let hints = AutoHints::DEFAULT.with_callback_len(bad);
+        let hints = Hints::DEFAULT.with_callback_len(bad);
         assert_eq!(
-            AutoConvolver::prepare_f32_with(&ir, &mut ws, &hints).err(),
+            Convolver::prepare_f32_with(&ir, &mut ws, &hints).err(),
             Some(ConvError::InvalidBlockSize { block_size: bad }),
             "callback_len={bad}"
         );
     }
-    let ok = AutoHints::DEFAULT.with_callback_len(MAX_CALLBACK_LEN);
-    assert!(AutoConvolver::prepare_f32_with(&ir, &mut ws, &ok).is_ok());
+    let ok = Hints::DEFAULT.with_callback_len(MAX_CALLBACK_LEN);
+    assert!(Convolver::prepare_f32_with(&ir, &mut ws, &ok).is_ok());
 }
 
 #[test]
 fn a_stream_rate_that_differs_from_the_artifact_is_an_error() {
     let bytes = wav_pcm32(8, 44_100);
-    let hints = AutoHints::DEFAULT;
+    let hints = Hints::DEFAULT;
     let mut ws = vec![NativeElem::default(); workspace_len_with(8, &hints)];
 
     // Known and different: refused, with both rates in the error.
     assert_eq!(
-        AutoConvolver::from_bytes_with(&bytes, 0, &mut ws, &hints.with_stream_rate(48_000)).err(),
+        Convolver::from_bytes_with(&bytes, 0, &mut ws, &hints.with_stream_rate(48_000)).err(),
         Some(ConvError::SampleRateMismatch {
             artifact_hz: 44_100,
             stream_hz: 48_000
@@ -87,10 +87,10 @@ fn a_stream_rate_that_differs_from_the_artifact_is_an_error() {
     );
     // Same rate, or no stream rate: accepted (and the zero-configuration call is unchanged).
     for h in [hints.with_stream_rate(44_100), hints] {
-        let c = AutoConvolver::from_bytes_with(&bytes, 0, &mut ws, &h).unwrap();
+        let c = Convolver::from_bytes_with(&bytes, 0, &mut ws, &h).unwrap();
         assert_eq!(c.info().sample_rate, Some(44_100));
     }
-    assert!(AutoConvolver::from_bytes(&bytes, 0, &mut ws).is_ok());
+    assert!(Convolver::from_bytes(&bytes, 0, &mut ws).is_ok());
     // The message names both rates.
     let msg = ConvError::SampleRateMismatch {
         artifact_hz: 44_100,
@@ -108,17 +108,17 @@ fn a_stream_rate_that_differs_from_the_artifact_is_an_error() {
 #[test]
 fn q31_hybrid_block_follows_the_callback_length() {
     for (l, want) in [(32usize, 32usize), (64, 64), (128, 128)] {
-        let hints = AutoHints::DEFAULT.with_callback_len(l);
+        let hints = Hints::DEFAULT.with_callback_len(l);
         assert_eq!(
             select_q31_with(1024, &hints),
-            AutoEngine::Q31Hybrid { block_size: want },
+            SelectedEngine::Q31Hybrid { block_size: want },
             "callback {l}"
         );
     }
     // Short filters are direct for every callback; the hybrid starts where it overtakes it.
     for l in [32usize, 64, 128] {
-        let hints = AutoHints::DEFAULT.with_callback_len(l);
-        assert_eq!(select_q31_with(128, &hints), AutoEngine::Q31Direct);
+        let hints = Hints::DEFAULT.with_callback_len(l);
+        assert_eq!(select_q31_with(128, &hints), SelectedEngine::Q31Direct);
     }
 }
 
@@ -126,19 +126,19 @@ fn q31_hybrid_block_follows_the_callback_length() {
 fn the_objective_changes_the_f32_choice_where_worst_and_mean_disagree() {
     // On the measured host the non-uniform engine has the lower mean from about 24k taps but a
     // far worse worst callback: the default keeps the hybrid, the mean objective switches.
-    let worst = AutoHints::DEFAULT.with_callback_len(32);
-    let mean = worst.with_objective(AutoObjective::MeanLoad);
-    let at = |taps: usize, h: &AutoHints| select_f32_with(taps, h);
+    let worst = Hints::DEFAULT.with_callback_len(32);
+    let mean = worst.with_objective(Objective::MeanLoad);
+    let at = |taps: usize, h: &Hints| select_f32_with(taps, h);
     // Where both agree, both agree: short filters are direct, medium ones are hybrid.
-    assert_eq!(at(64, &worst), AutoEngine::Direct);
-    assert!(matches!(at(8192, &worst), AutoEngine::Hybrid { .. }));
-    assert!(matches!(at(8192, &mean), AutoEngine::Hybrid { .. }));
+    assert_eq!(at(64, &worst), SelectedEngine::Direct);
+    assert!(matches!(at(8192, &worst), SelectedEngine::Hybrid { .. }));
+    assert!(matches!(at(8192, &mean), SelectedEngine::Hybrid { .. }));
     // The worst-callback objective never abandons the hybrid for the non-uniform engine
     // earlier than the mean-load objective does.
-    let first_nupc = |h: &AutoHints| {
+    let first_nupc = |h: &Hints| {
         (129..=262_144usize)
             .step_by(61)
-            .find(|&t| at(t, h) == AutoEngine::NonUniform)
+            .find(|&t| at(t, h) == SelectedEngine::NonUniform)
     };
     let (w, m) = (first_nupc(&worst), first_nupc(&mean));
     assert!(m.is_some(), "mean objective never reaches the NUPC");
@@ -153,8 +153,8 @@ fn the_objective_changes_the_f32_choice_where_worst_and_mean_disagree() {
 #[test]
 fn workspace_bounds_cover_every_selected_engine() {
     for l in [32usize, 64, 128, 256] {
-        for objective in [AutoObjective::WorstCallback, AutoObjective::MeanLoad] {
-            let hints = AutoHints::DEFAULT
+        for objective in [Objective::WorstCallback, Objective::MeanLoad] {
+            let hints = Hints::DEFAULT
                 .with_callback_len(l)
                 .with_objective(objective);
             let (mut run_f32, mut run_q31) = (0usize, 0usize);
@@ -199,12 +199,12 @@ fn workspace_bounds_cover_every_selected_engine() {
 fn hinted_preparation_runs_the_selected_engine_in_the_promised_workspace() {
     for l in [32usize, 64, 256] {
         for taps in [200usize, 1500, 6000, 20_000] {
-            let hints = AutoHints::DEFAULT.with_callback_len(l);
+            let hints = Hints::DEFAULT.with_callback_len(l);
             let ir: Vec<f32> = (0..taps)
                 .map(|k| 0.1 * (-(k as f32) / taps as f32).exp() * (0.3 * k as f32).sin())
                 .collect();
             let mut ws = vec![0.0f32; engine_len_f32_with(taps, &hints)];
-            let mut c = AutoConvolver::prepare_f32_with(&ir, &mut ws, &hints).unwrap();
+            let mut c = Convolver::prepare_f32_with(&ir, &mut ws, &hints).unwrap();
             assert_eq!(c.info().engine, select_f32_with(taps, &hints));
             let x = vec![0.25f32; l];
             let mut y = vec![0.0f32; l];
@@ -234,8 +234,8 @@ fn the_non_uniform_engine_is_never_selected_below_its_gate() {
     ];
     let q31_profile = SelectionProfile::ESP32_C6_Q31;
     for &l in &callbacks {
-        for objective in [AutoObjective::WorstCallback, AutoObjective::MeanLoad] {
-            let hints = AutoHints::DEFAULT
+        for objective in [Objective::WorstCallback, Objective::MeanLoad] {
+            let hints = Hints::DEFAULT
                 .with_callback_len(l)
                 .with_objective(objective);
             let lengths = (1..=20_000usize).chain(
@@ -247,7 +247,7 @@ fn the_non_uniform_engine_is_never_selected_below_its_gate() {
                     if taps < p.nupc_gate(objective) {
                         assert_ne!(
                             p.select_f32(taps, &hints),
-                            AutoEngine::NonUniform,
+                            SelectedEngine::NonUniform,
                             "{} f32 L={l} {objective:?} taps={taps}",
                             p.name
                         );
@@ -256,7 +256,7 @@ fn the_non_uniform_engine_is_never_selected_below_its_gate() {
                 if taps < q31_profile.nupc_gate(objective) {
                     assert_ne!(
                         q31_profile.select_q31(taps, &hints),
-                        AutoEngine::Q31NonUniform,
+                        SelectedEngine::Q31NonUniform,
                         "q31 L={l} {objective:?} taps={taps}"
                     );
                 }

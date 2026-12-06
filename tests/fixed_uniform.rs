@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use rtconv_simd::dsp::fixed::{f64_to_q15, q15_to_f64};
-use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
+use rtconv_simd::q15::{Q15UniformConfig, Q15UniformConvolver};
 
 fn ref_convolve_q15_f64(ir: &[i16], input: &[i16]) -> Vec<f64> {
     let mut out = vec![0.0f64; input.len()];

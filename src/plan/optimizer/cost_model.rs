@@ -104,12 +104,12 @@ impl CostModel {
         }
     }
 
-    /// Runtime-matched `f32` cost model for a detected [`crate::dsp::backend::SimdBackend`].
+    /// Runtime-matched `f32` cost model for a detected [`crate::dsp::backend::Backend`].
     ///
     /// On x86/x86-64 selects [`Self::x86_avx2_calibrated`] when AVX2 or AVX-512 is active and
     /// [`Self::x86_sse2_calibrated`] otherwise; falls back to [`Self::for_target_f32`] on other
     /// architectures.
-    pub fn for_backend_f32(backend: crate::dsp::backend::SimdBackend) -> Self {
+    pub fn for_backend_f32(backend: crate::dsp::backend::Backend) -> Self {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
             let lvl = backend.level();

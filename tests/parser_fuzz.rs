@@ -10,7 +10,7 @@
 //! nothing panics; an accepted file is consistent (`frames > 0`, `channels > 0`, the bytes it
 //! claims fit in the input) and decodes without panicking into every supported format.
 
-use rtconv_simd::formats::artifact::{ArtifactError, FirArtifact, SampleEncoding};
+use rtconv_simd::formats::artifact::{Fir, FirError, SampleEncoding};
 
 struct Rng(u64);
 impl Rng {
@@ -53,7 +53,7 @@ fn wav(
 
 /// If the parser accepts `bytes`, the artifact must be consistent and fully decodable.
 fn check(bytes: &[u8]) {
-    let Ok(art) = FirArtifact::parse(bytes) else {
+    let Ok(art) = Fir::parse(bytes) else {
         return;
     };
     assert!(art.channels() > 0, "accepted a file with no channels");
@@ -104,13 +104,13 @@ fn every_truncation_of_a_valid_wav_is_handled() {
             // file cut inside the data chunk is refused (not turned into a shorter filter).
             if len < seed.len() && len >= 44 {
                 assert!(
-                    FirArtifact::parse_wav(cut).is_err(),
+                    Fir::parse_wav(cut).is_err(),
                     "a WAV cut at {len} of {} bytes was accepted",
                     seed.len()
                 );
             }
         }
-        assert!(FirArtifact::parse(&seed).is_ok());
+        assert!(Fir::parse(&seed).is_ok());
     }
 }
 
@@ -174,7 +174,7 @@ fn random_bytes_and_random_numeric_text_are_handled() {
             .collect();
         check(&text);
         if let Ok(s) = core::str::from_utf8(&text) {
-            let _ = FirArtifact::parse_text(s).map(|a| {
+            let _ = Fir::parse_text(s).map(|a| {
                 let mut o = vec![0.0f32; a.frames()];
                 let _ = a.decode_f32(0, &mut o);
             });
@@ -201,7 +201,7 @@ fn raw_layouts_with_hostile_frame_sizes_never_wrap() {
             SampleEncoding::F32,
             SampleEncoding::F64,
         ] {
-            match FirArtifact::parse_raw(&bytes, enc, channels) {
+            match Fir::parse_raw(&bytes, enc, channels) {
                 Ok(art) => {
                     assert_eq!(art.channels(), channels);
                     let claimed = art
@@ -212,9 +212,9 @@ fn raw_layouts_with_hostile_frame_sizes_never_wrap() {
                     assert_eq!(claimed, bytes.len(), "{enc:?} {channels:#x}");
                 }
                 Err(
-                    ArtifactError::InvalidChannelCount
-                    | ArtifactError::MisalignedRaw { .. }
-                    | ArtifactError::Empty,
+                    FirError::InvalidChannelCount
+                    | FirError::MisalignedRaw { .. }
+                    | FirError::Empty,
                 ) => {}
                 Err(e) => panic!("{enc:?} {channels:#x}: unexpected {e:?}"),
             }

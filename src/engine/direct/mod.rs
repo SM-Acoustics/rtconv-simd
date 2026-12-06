@@ -16,4 +16,4 @@ pub mod q31;
 #[cfg(rtconv_q31)]
 pub mod q31_approx;
 
-pub use f32::{DirectConfig, DirectConvolver, DirectMemoryRequirements};
+pub use f32::{DirectConfig, DirectConvolver, DirectMemoryReq};

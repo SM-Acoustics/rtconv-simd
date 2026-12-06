@@ -181,8 +181,9 @@ const SKIP: usize = 4096; // past the engine start-up and the filter support
 
 #[test]
 fn f32_uniform_engine_spectrum() {
-    use rtconv_simd::{FftSize, SimdBackend, SimdFft, UniformConfig, UniformConvolver};
-    let fft = SimdFft::new(SimdBackend::detect_or_baseline());
+    use rtconv_simd::fft::{Backend, FftSize, RtFft};
+    use rtconv_simd::{UniformConfig, UniformConvolver};
+    let fft = RtFft::new(Backend::detect_or_baseline());
     let b = FftSize::N1024.half_len();
     // Sparse multi-partition filter, DC gain 0.85, delay of 100 samples for the main tap.
     let mut ir = vec![0.0f32; 2 * b + 77];
@@ -200,7 +201,7 @@ fn f32_uniform_engine_spectrum() {
         let x: Vec<f32> = sine(amp, SKIP + M).iter().map(|&v| v as f32).collect();
         let mut ws = vec![0.0f32; req.total_f32];
         let mut conv =
-            UniformConvolver::prepare(&ir, cfg, &mut ws, SimdBackend::detect_or_baseline(), fft)
+            UniformConvolver::prepare(&ir, cfg, &mut ws, Backend::detect_or_baseline(), fft)
                 .unwrap();
         let mut y = vec![0.0f32; x.len()];
         for (i, o) in x.chunks_exact(b).zip(y.chunks_exact_mut(b)) {
@@ -214,7 +215,7 @@ fn f32_uniform_engine_spectrum() {
 #[cfg(feature = "q15-fft")]
 #[test]
 fn q15_uniform_engine_spectrum() {
-    use rtconv_simd::{Q15UniformConfig, Q15UniformConvolver};
+    use rtconv_simd::q15::{Q15UniformConfig, Q15UniformConvolver};
     let b = 256usize;
     let mut ir = vec![0i16; 2 * b];
     ir[100] = 20_000;
@@ -251,7 +252,7 @@ fn q15_uniform_engine_spectrum() {
 #[cfg(rtconv_q31)]
 #[test]
 fn q31_hybrid_engine_spectrum() {
-    use rtconv_simd::{Q31HybridConfig, Q31HybridConvolver};
+    use rtconv_simd::q31::{Q31HybridConfig, Q31HybridConvolver};
     let b = 128usize;
     let mut ir = vec![0i32; 3 * b + 9];
     ir[40] = (0.60 * 2147483648.0) as i32;

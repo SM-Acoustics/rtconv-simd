@@ -3,19 +3,15 @@
 
 //! Zero-configuration stereo convolution from FIR artifacts (WAV and raw binary).
 //!
-//! Demonstrates `FirArtifact::parse`, `FirArtifact::parse_raw_float_with_policy` with
-//! `RawFloatPolicy::Strict`, `AutoHints` (callback length + stream sample-rate guard), and
-//! `AutoStereoConvolver::from_artifact_with`.
+//! Demonstrates `Fir::parse`, `Fir::parse_raw_float_with_policy` with `RawFloatPolicy::Strict`,
+//! `Hints` (callback length + stream sample-rate guard), and `StereoConvolver::from_fir_with`.
 //!
 //! Run with: `cargo run --release --example auto_from_artifact`
 
 #[cfg(feature = "auto")]
 fn main() {
-    use rtconv_simd::HAS_HARDWARE_FPU;
-    use rtconv_simd::auto::{
-        AutoHints, AutoObjective, AutoStereoConvolver, NativeElem, stereo_workspace_len_with,
-    };
-    use rtconv_simd::formats::artifact::{FirArtifact, RawFloatPolicy};
+    use rtconv_simd::auto::{NativeElem, stereo_workspace_len_with};
+    use rtconv_simd::{Fir, Hints, Objective, RawFloatPolicy, StereoConvolver};
 
     const TAPS: usize = 2048;
 
@@ -24,7 +20,7 @@ fn main() {
         .iter()
         .flat_map(|v| v.to_le_bytes())
         .collect();
-    let raw = FirArtifact::parse_raw_float_with_policy(&raw_f32_bytes, RawFloatPolicy::Strict);
+    let raw = Fir::parse_raw_float_with_policy(&raw_f32_bytes, RawFloatPolicy::Strict);
     println!(
         "strict raw parse ({} B): {}",
         raw_f32_bytes.len(),
@@ -64,29 +60,29 @@ fn main() {
     wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
     wav.extend_from_slice(&data);
 
-    let artifact = FirArtifact::parse(&wav).expect("valid WAV");
-    let hints = AutoHints::DEFAULT
+    let fir = Fir::parse(&wav).expect("valid WAV");
+    let hints = Hints::DEFAULT
         .with_callback_len(64)
         .with_stream_rate(48_000)
-        .with_objective(AutoObjective::WorstCallback);
+        .with_objective(Objective::WorstCallback);
 
-    // On an MCU this would be a static `AutoWorkspace<{ stereo_workspace_len_with(TAPS, &hints) }>`.
+    // On an MCU this would be a static `Workspace<{ stereo_workspace_len_with(TAPS, &hints) }>`.
     let mut workspace: Vec<NativeElem> =
         vec![Default::default(); stereo_workspace_len_with(TAPS, &hints)];
     let workspace_bytes = core::mem::size_of_val(workspace.as_slice());
-    let mut stereo = AutoStereoConvolver::from_artifact_with(&artifact, &mut workspace, &hints)
-        .expect("prepare");
+    let mut stereo = StereoConvolver::from_fir_with(&fir, &mut workspace, &hints).expect("prepare");
 
     println!(
-        "artifact: {:?} {:?}, {} ch x {} taps @ {:?} Hz",
-        artifact.container(),
-        artifact.encoding(),
-        artifact.channels(),
-        artifact.frames(),
-        artifact.sample_rate()
+        "fir: {:?} {:?}, {} ch x {} taps @ {:?} Hz",
+        fir.container(),
+        fir.encoding(),
+        fir.channels(),
+        fir.frames(),
+        fir.sample_rate()
     );
     println!(
-        "hardware FPU: {HAS_HARDWARE_FPU}; selected: {:?}; workspace: {} B",
+        "hardware FPU: {}; selected: {:?}; workspace: {} B",
+        rtconv_simd::auto::HAS_HARDWARE_FPU,
         stereo.left().info(),
         workspace_bytes
     );

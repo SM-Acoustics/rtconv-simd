@@ -10,24 +10,6 @@ use super::{
 };
 use crate::dsp::fixed::fft_q31_tables::{Q31_TW_QUARTER, TWIDDLE_COS_Q31_2048};
 
-/// Deterministic operation counter for the unit tests (butterfly passes and complex products).
-#[cfg(test)]
-pub(super) mod opcount {
-    use core::cell::Cell;
-    std::thread_local! {
-        static PAIRS: Cell<u64> = const { Cell::new(0) };
-        static CMULS: Cell<u64> = const { Cell::new(0) };
-    }
-    pub(super) fn note(pairs: u64, cmuls: u64) {
-        PAIRS.with(|c| c.set(c.get() + pairs));
-        CMULS.with(|c| c.set(c.get() + cmuls));
-    }
-    /// Returns `(butterfly-equivalent pair operations, complex multiplications)` and resets.
-    pub(in super::super) fn take() -> (u64, u64) {
-        (PAIRS.with(|c| c.replace(0)), CMULS.with(|c| c.replace(0)))
-    }
-}
-
 #[inline(always)]
 fn count(_pairs: u64, _cmuls: u64) {
     #[cfg(test)]
@@ -350,5 +332,23 @@ pub(crate) fn q31_irfft_sample<B: Words32 + ?Sized>(buf: &B, n: usize, i: usize)
         buf.ld(zr0 + i / 2)
     } else {
         buf.ld(zr0 + n / 2 + i / 2)
+    }
+}
+
+/// Deterministic operation counter for the unit tests (butterfly passes and complex products).
+#[cfg(test)]
+pub(super) mod opcount {
+    use core::cell::Cell;
+    std::thread_local! {
+        static PAIRS: Cell<u64> = const { Cell::new(0) };
+        static CMULS: Cell<u64> = const { Cell::new(0) };
+    }
+    pub(super) fn note(pairs: u64, cmuls: u64) {
+        PAIRS.with(|c| c.set(c.get() + pairs));
+        CMULS.with(|c| c.set(c.get() + cmuls));
+    }
+    /// Returns `(butterfly-equivalent pair operations, complex multiplications)` and resets.
+    pub(in super::super) fn take() -> (u64, u64) {
+        (PAIRS.with(|c| c.replace(0)), CMULS.with(|c| c.replace(0)))
     }
 }

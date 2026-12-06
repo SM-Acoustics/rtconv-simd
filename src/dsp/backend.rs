@@ -11,12 +11,25 @@ use fearless_simd::Level;
 ///
 /// Selection happens strictly at initialization time — never inside the audio callback.
 #[derive(Clone, Copy, Debug)]
-pub struct SimdBackend {
+pub struct Backend {
     level: Level,
     scalar_override: bool,
 }
 
-impl SimdBackend {
+impl Default for Backend {
+    #[inline]
+    fn default() -> Self {
+        Self::auto()
+    }
+}
+
+impl Backend {
+    /// Selects the fastest available SIMD backend (runtime probe on `std`, baseline on `no_std`).
+    #[inline]
+    pub fn auto() -> Self {
+        Self::detect_or_baseline()
+    }
+
     /// Forces the pure scalar reference kernel (no SIMD dispatch).
     #[inline]
     pub const fn scalar() -> Self {
@@ -122,8 +135,14 @@ impl SimdBackend {
     /// Returns `true` if vector SIMD instructions are actually active
     /// (neither explicit scalar override nor `fearless_simd::Fallback`).
     #[inline]
-    pub fn is_simd_active(&self) -> bool {
+    pub fn is_simd(&self) -> bool {
         !self.scalar_override && !self.level.is_fallback()
+    }
+
+    /// Alias for [`Self::is_simd`].
+    #[inline]
+    pub fn is_simd_active(&self) -> bool {
+        self.is_simd()
     }
 
     /// Returns the underlying `fearless_simd::Level`.

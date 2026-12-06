@@ -5,7 +5,8 @@
 //!
 //! Run with: `cargo run --example direct_fir`
 
-use rtconv_simd::{DirectConfig, DirectConvolver, SimdBackend};
+use rtconv_simd::fft::Backend;
+use rtconv_simd::{DirectConfig, DirectConvolver};
 
 fn main() {
     let ir = [0.5f32, 0.25, -0.125, 0.0625];
@@ -15,7 +16,7 @@ fn main() {
     let req = DirectConvolver::memory_requirements(cfg).expect("valid config");
     let mut workspace = vec![0.0f32; req.total_f32];
 
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::auto();
     let mut conv = DirectConvolver::prepare(&ir, cfg, &mut workspace, backend).expect("prepare");
 
     let mut input = [0.0f32; 32];
@@ -31,7 +32,7 @@ fn main() {
     println!(
         "DirectConvolver ({}, simd={}) ws={} B, first 6: {:?}",
         backend.name(),
-        backend.is_simd_active(),
+        backend.is_simd(),
         req.total_bytes,
         &output[..6]
     );

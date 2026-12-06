@@ -1,0 +1,282 @@
+// SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
+// SPDX-License-Identifier: MPL-2.0
+
+//! Frequency-domain MIMO convolution: every input block is transformed **once**, every output
+//! block is inverse-transformed **once**, and only the spectral multiply-accumulates are per path
+//! (issue #18; Wefers 2015, §4.2 and §5.5).
+//!
+//! `P` inputs and `Q` outputs are connected by up to `P x Q` FIR paths `h_{io}`:
+//! `y_o = sum_i h_{io} * x_i`. Independent mono instances would need `P x Q` forward and `P x Q`
+//! inverse transforms per block; here `P` and `Q`.
+
+mod process;
+
+use crate::dsp::backend::Backend;
+use crate::dsp::fft::{FftEngine, FftSize};
+use crate::dsp::simd_fft::RtFft;
+use crate::engine::{Capabilities, EngineKind};
+use crate::error::ConvError;
+
+/// Configuration for [`MimoConvolver`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MimoConfig {
+    /// Partition block size `B` (a power of two supported by the FFT backend).
+    pub block_size: usize,
+    /// Number of inputs `P`.
+    pub inputs: usize,
+    /// Number of outputs `Q`.
+    pub outputs: usize,
+    /// Longest filter of any path, in taps.
+    pub max_ir_len: usize,
+}
+
+impl MimoConfig {
+    /// Workspace words for this configuration given the FFT backend's scratch length
+    /// (`FftEngine::scratch_len_f32`), as a `const fn` for static sizing.
+    pub const fn workspace_len(&self, fft_scratch_len: usize) -> usize {
+        let b = self.block_size;
+        let n = 2 * b;
+        let bins = b + 1;
+        let partitions = self.max_ir_len.div_ceil(b);
+        let plane = partitions * bins;
+        let ir = 2 * self.inputs * self.outputs * plane;
+        let fdl = 2 * self.inputs * plane;
+        ir + fdl + self.inputs * b + n + 2 * bins + fft_scratch_len
+    }
+}
+
+/// Checked workspace requirements of a [`MimoConvolver`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MimoMemoryReq {
+    /// Partition block size `B`.
+    pub block_size: usize,
+    /// FFT size `N = 2B`.
+    pub fft_size: FftSize,
+    /// Spectrum bins per partition (`B + 1`).
+    pub spectrum_bins: usize,
+    /// Partitions of every path (`ceil(max_ir_len / B)`).
+    pub partitions: usize,
+    /// Words of the IR spectra of all paths.
+    pub ir_spectra_f32: usize,
+    /// Words of the input spectral delay lines.
+    pub fdl_spectra_f32: usize,
+    /// Total `f32` words.
+    pub total_f32: usize,
+    /// Total bytes.
+    pub total_bytes: usize,
+}
+
+/// Zero-allocation `P x Q` frequency-domain convolver with shared transforms.
+pub struct MimoConvolver<'a, F: FftEngine = RtFft> {
+    pub(super) fft: F,
+    pub(super) backend: Backend,
+    pub(super) block_size: usize,
+    pub(super) fft_size: FftSize,
+    pub(super) bins: usize,
+    pub(super) inputs: usize,
+    pub(super) outputs: usize,
+    pub(super) max_ir_len: usize,
+    pub(super) partitions: usize,
+    pub(super) fdl_head: usize,
+    /// Words per `partitions x bins` plane.
+    pub(super) plane: usize,
+    pub(super) ir_re: &'a mut [f32],
+    pub(super) ir_im: &'a mut [f32],
+    pub(super) fdl_re: &'a mut [f32],
+    pub(super) fdl_im: &'a mut [f32],
+    pub(super) prev_input: &'a mut [f32],
+    pub(super) time_buf: &'a mut [f32],
+    pub(super) acc_re: &'a mut [f32],
+    pub(super) acc_im: &'a mut [f32],
+    pub(super) fft_scratch: &'a mut [f32],
+}
+
+impl<'a> MimoConvolver<'a, RtFft> {
+    /// Required `&mut [f32]` workspace elements for `config` using [`RtFft`].
+    pub fn workspace_len(config: MimoConfig) -> Result<usize, ConvError> {
+        Ok(Self::memory_requirements(config, &RtFft::auto())?.total_f32)
+    }
+
+    /// Initializes a silent [`MimoConvolver`] with [`Backend::auto()`] and [`RtFft::auto()`].
+    pub fn prepare_auto(config: MimoConfig, workspace: &'a mut [f32]) -> Result<Self, ConvError> {
+        Self::prepare(config, workspace, Backend::auto(), RtFft::auto())
+    }
+}
+
+impl<'a, F: FftEngine> MimoConvolver<'a, F> {
+    /// Checked workspace requirements for `config` and `fft`.
+    pub fn memory_requirements(config: MimoConfig, fft: &F) -> Result<MimoMemoryReq, ConvError> {
+        if config.max_ir_len == 0 {
+            return Err(ConvError::EmptyIr);
+        }
+        if config.inputs == 0 || config.outputs == 0 {
+            return Err(ConvError::InvalidNonUniformConfig);
+        }
+        let fft_size = FftSize::from_block_size(config.block_size)?;
+        if !fft.supports_size(fft_size) {
+            return Err(ConvError::UnsupportedFftSize {
+                fft_size: fft_size.len(),
+            });
+        }
+        let b = config.block_size;
+        let n = fft_size.len();
+        let bins = fft_size.spectrum_bins();
+        let partitions = config
+            .max_ir_len
+            .checked_add(b - 1)
+            .ok_or(ConvError::ArithmeticOverflow)?
+            / b;
+        let plane = partitions
+            .checked_mul(bins)
+            .ok_or(ConvError::ArithmeticOverflow)?;
+        let paths = config
+            .inputs
+            .checked_mul(config.outputs)
+            .ok_or(ConvError::ArithmeticOverflow)?;
+        let ir_spectra_f32 = plane
+            .checked_mul(paths)
+            .and_then(|v| v.checked_mul(2))
+            .ok_or(ConvError::ArithmeticOverflow)?;
+        let fdl_spectra_f32 = plane
+            .checked_mul(config.inputs)
+            .and_then(|v| v.checked_mul(2))
+            .ok_or(ConvError::ArithmeticOverflow)?;
+        let state = config
+            .inputs
+            .checked_mul(b)
+            .and_then(|v| v.checked_add(n))
+            .and_then(|v| v.checked_add(2 * bins))
+            .and_then(|v| v.checked_add(fft.scratch_len_f32(fft_size)))
+            .ok_or(ConvError::ArithmeticOverflow)?;
+        let total_f32 = ir_spectra_f32
+            .checked_add(fdl_spectra_f32)
+            .and_then(|v| v.checked_add(state))
+            .ok_or(ConvError::ArithmeticOverflow)?;
+        Ok(MimoMemoryReq {
+            block_size: b,
+            fft_size,
+            spectrum_bins: bins,
+            partitions,
+            ir_spectra_f32,
+            fdl_spectra_f32,
+            total_f32,
+            total_bytes: total_f32
+                .checked_mul(core::mem::size_of::<f32>())
+                .ok_or(ConvError::ArithmeticOverflow)?,
+        })
+    }
+
+    /// Prepares a convolver with every path silent (no filter set); call [`Self::set_path`] for
+    /// each path that carries one.
+    pub fn prepare(
+        config: MimoConfig,
+        workspace: &'a mut [f32],
+        backend: Backend,
+        fft: F,
+    ) -> Result<Self, ConvError> {
+        let req = Self::memory_requirements(config, &fft)?;
+        if workspace.len() < req.total_f32 {
+            return Err(ConvError::WorkspaceTooSmall {
+                required: req.total_f32,
+                provided: workspace.len(),
+            });
+        }
+        let b = config.block_size;
+        let n = req.fft_size.len();
+        let bins = req.spectrum_bins;
+        let plane = req.partitions * bins;
+        let paths = config.inputs * config.outputs;
+        let scratch_len = fft.scratch_len_f32(req.fft_size);
+        let (ir_re, rest) = workspace.split_at_mut(paths * plane);
+        let (ir_im, rest) = rest.split_at_mut(paths * plane);
+        let (fdl_re, rest) = rest.split_at_mut(config.inputs * plane);
+        let (fdl_im, rest) = rest.split_at_mut(config.inputs * plane);
+        let (prev_input, rest) = rest.split_at_mut(config.inputs * b);
+        let (time_buf, rest) = rest.split_at_mut(n);
+        let (acc_re, rest) = rest.split_at_mut(bins);
+        let (acc_im, rest) = rest.split_at_mut(bins);
+        let (fft_scratch, _) = rest.split_at_mut(scratch_len);
+        for s in [
+            &mut *ir_re,
+            &mut *ir_im,
+            &mut *fdl_re,
+            &mut *fdl_im,
+            &mut *prev_input,
+            &mut *time_buf,
+            &mut *acc_re,
+            &mut *acc_im,
+            &mut *fft_scratch,
+        ] {
+            s.fill(0.0);
+        }
+        Ok(Self {
+            fft,
+            backend,
+            block_size: b,
+            fft_size: req.fft_size,
+            bins,
+            inputs: config.inputs,
+            outputs: config.outputs,
+            max_ir_len: config.max_ir_len,
+            partitions: req.partitions,
+            fdl_head: 0,
+            plane,
+            ir_re,
+            ir_im,
+            fdl_re,
+            fdl_im,
+            prev_input,
+            time_buf,
+            acc_re,
+            acc_im,
+            fft_scratch,
+        })
+    }
+
+    /// Clears the input history and the accumulators (the filters stay).
+    pub fn reset(&mut self) {
+        self.fdl_re.fill(0.0);
+        self.fdl_im.fill(0.0);
+        self.prev_input.fill(0.0);
+        self.time_buf.fill(0.0);
+        self.acc_re.fill(0.0);
+        self.acc_im.fill(0.0);
+        self.fdl_head = 0;
+    }
+
+    /// Number of inputs.
+    pub const fn inputs(&self) -> usize {
+        self.inputs
+    }
+
+    /// Number of outputs.
+    pub const fn outputs(&self) -> usize {
+        self.outputs
+    }
+
+    /// Partition block size `B`.
+    pub const fn block_size(&self) -> usize {
+        self.block_size
+    }
+
+    /// Algorithmic latency beyond the host's `B`-sample framing (always `0`).
+    pub const fn latency_samples(&self) -> usize {
+        0
+    }
+
+    /// Engine capabilities and runtime metadata.
+    pub fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            engine: EngineKind::Uniform,
+            simd_backend: self.backend.name(),
+            simd_active: self.backend.is_simd_active(),
+            fft_backend: self.fft.name(),
+            fft_is_simd: self.fft.is_simd_accelerated(),
+            block_size: Some(self.block_size),
+            fft_size: Some(self.fft_size.len()),
+            max_ir_len: self.max_ir_len,
+            active_ir_len: self.max_ir_len,
+            latency_samples: 0,
+        }
+    }
+}

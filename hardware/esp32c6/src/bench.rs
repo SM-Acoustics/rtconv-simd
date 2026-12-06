@@ -22,10 +22,9 @@
 //! Workspaces are local arrays (up to 48 KiB for case B, Q1.31 2,048 taps): run on a stack of
 //! at least ~64 KiB, or move them into `static` storage (e.g. `static_cell`) on the device.
 
-use rtconv_simd::{
-    Q15NonUniformConvolver, Q31DirectConfig, Q31DirectConvolver,
-    Q31NonUniformConvolver, preset_esp32_c6_q31,
-};
+use rtconv_simd::nonuniform::preset_esp32_c6_q31;
+use rtconv_simd::q15::Q15NonUniformConvolver;
+use rtconv_simd::q31::{Q31DirectConfig, Q31DirectConvolver, Q31NonUniformConvolver};
 
 /// Reads the 64-bit machine cycle counter (`mcycleh:mcycle`, re-read on carry).
 #[cfg(target_arch = "riscv32")]

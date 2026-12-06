@@ -3,7 +3,7 @@
 
 //! Workspace sizing, layout planning, and IR preparation for [`Q15NonUniformConvolver`].
 
-use super::{FixedStageLayout, Q15NonUniformConvolver, Q15NonUniformMemoryRequirements};
+use super::{FixedStageLayout, Q15NonUniformConvolver, Q15NonUniformMemoryReq};
 use crate::dsp::fft::FftSize;
 use crate::dsp::fixed::block_float::{Q31Taps, TapSource};
 use crate::dsp::fixed::fft_q15::fixed_fft_supports_size;
@@ -18,9 +18,7 @@ use crate::plan::{
 
 impl<'a> Q15NonUniformConvolver<'a> {
     /// Computes the exact `&mut [i16]` workspace requirements for a validated [`NonUniformPlan`].
-    pub fn memory_requirements(
-        plan: &NonUniformPlan,
-    ) -> Result<Q15NonUniformMemoryRequirements, ConvError> {
+    pub fn memory_requirements(plan: &NonUniformPlan) -> Result<Q15NonUniformMemoryReq, ConvError> {
         let mut state_i16 = shared_input_ring_len(plan)?;
         let mut spectral_i16 = 0usize;
         let mut delay_i16 = 0usize;
@@ -79,7 +77,7 @@ impl<'a> Q15NonUniformConvolver<'a> {
             .checked_mul(core::mem::size_of::<i16>())
             .ok_or(ConvError::ArithmeticOverflow)?;
 
-        Ok(Q15NonUniformMemoryRequirements {
+        Ok(Q15NonUniformMemoryReq {
             state_i16,
             spectral_i16,
             delay_i16,

@@ -11,7 +11,7 @@
 #[cfg(feature = "q15")]
 fn main() {
     use rtconv_simd::dsp::fixed::{f32_to_q15, q15_to_f32};
-    use rtconv_simd::{Q15DirectConfig, Q15DirectConvolver};
+    use rtconv_simd::q15::{Q15DirectConfig, Q15DirectConvolver};
 
     let ir = [
         f32_to_q15(0.5),

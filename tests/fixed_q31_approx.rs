@@ -6,8 +6,9 @@
 //! wrap-around, accumulator headroom at the `‖h‖₁` limit, and typed refusals.
 #![cfg(rtconv_q31)]
 
-use rtconv_simd::{
-    ConvError, Q31ApproxDirectConfig, Q31ApproxDirectConvolver, Q31DirectConfig, Q31DirectConvolver,
+use rtconv_simd::ConvError;
+use rtconv_simd::q31::{
+    Q31ApproxDirectConfig, Q31ApproxDirectConvolver, Q31DirectConfig, Q31DirectConvolver,
 };
 
 struct Rng(u32);

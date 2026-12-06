@@ -6,9 +6,10 @@
 //! latency, saturation and typed refusals.
 #![cfg(rtconv_q31)]
 
-use rtconv_simd::{
-    ConvError, Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig, Q31HybridConvolver,
-    Q31UniformConfig, Q31UniformConvolver,
+use rtconv_simd::ConvError;
+use rtconv_simd::q31::{
+    Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig, Q31HybridConvolver, Q31UniformConfig,
+    Q31UniformConvolver,
 };
 
 struct Rng(u64);

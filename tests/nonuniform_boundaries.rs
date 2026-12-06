@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-use rtconv_simd::{NonUniformConvolver, NonUniformPlan, SimdBackend, SimdFft};
+use rtconv_simd::NonUniformConvolver;
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::nonuniform::NonUniformPlan;
 
 fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
     let mut out = vec![0.0f32; input.len()];
@@ -26,8 +28,8 @@ fn test_nupc_arbitrary_and_dynamic_host_block_fragmentation() {
     let expected = ref_convolve_f64(&ir, &input);
 
     let plan = NonUniformPlan::default_profile(ir.len(), 32).unwrap();
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::detect_or_baseline();
+    let fft = RtFft::new(backend);
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let mut conv = NonUniformConvolver::prepare(&ir, plan, &mut ws, backend, fft).unwrap();
@@ -74,8 +76,8 @@ fn test_nupc_multiple_independent_stereo_instances() {
     let ref_r = ref_convolve_f64(&ir_r, &in_r);
 
     let plan = NonUniformPlan::default_profile(600, 32).unwrap();
-    let backend = SimdBackend::detect_or_baseline();
-    let fft = SimdFft::new(backend);
+    let backend = Backend::detect_or_baseline();
+    let fft = RtFft::new(backend);
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
 
     let mut ws_l = vec![0.0f32; req.total_f32];

@@ -10,9 +10,8 @@
 //!
 //! `cargo bench --bench denormal_bench`
 
-use rtconv_simd::{
-    DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, SimdBackend, SimdFft,
-};
+use rtconv_simd::fft::{Backend, RtFft};
+use rtconv_simd::{DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, TailMode};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -29,18 +28,18 @@ fn time_us<F: FnMut()>(mut f: F) -> f64 {
 }
 
 fn run(label: &str, ir: &[f32], level: f32) {
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::auto();
     let taps = ir.len();
-    let fft = SimdFft::new(backend);
+    let fft = RtFft::new(backend);
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,
         max_ir_len: taps,
+        tail_mode: TailMode::Spread,
     };
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
-    let mut hybrid =
-        HybridConvolver::prepare_with_tail_spreading(ir, cfg, &mut ws, backend, fft, true).unwrap();
+    let mut hybrid = HybridConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
     let mut dws = vec![0.0f32; 2 * taps];
     let mut direct =
         DirectConvolver::prepare(ir, DirectConfig { max_ir_len: taps }, &mut dws, backend).unwrap();
@@ -68,7 +67,7 @@ fn main() {
     let deep: Vec<f32> = (0..taps)
         .map(|k| (0.5 * (-(k as f64) / 9.0).exp() * ((k as f64) * 0.3).sin()) as f32)
         .collect();
-    println!("backend: {}", SimdBackend::detect_or_baseline().name());
+    println!("backend: {}", Backend::auto().name());
     run("normal IR, input 0.1", &normal, 0.1);
     run(
         "normal IR, input 1e-35 (subnormal products)",

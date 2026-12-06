@@ -26,7 +26,7 @@ fn synth(len: usize, seed: u32) -> Vec<f32> {
 #[test]
 fn dot_product_scalar_and_simd_match_f64_reference_across_tails() {
     let level = Level::fallback();
-    let best = crate::dsp::backend::SimdBackend::detect_or_baseline().level();
+    let best = crate::dsp::backend::Backend::detect_or_baseline().level();
     for n in [0usize, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 64, 257] {
         let a = synth(n, 0x101 + n as u32);
         let b = synth(n, 0x202 + n as u32);
@@ -42,7 +42,7 @@ fn dot_product_scalar_and_simd_match_f64_reference_across_tails() {
 
 #[test]
 fn cmac_fdl_range_matches_naive_across_wrap_widths_and_strips() {
-    let best = crate::dsp::backend::SimdBackend::detect_or_baseline().level();
+    let best = crate::dsp::backend::Backend::detect_or_baseline().level();
     let cases = [
         (8usize, 33usize, 3usize, 0usize, 8usize),
         (8, 33, 1, 2, 7),
