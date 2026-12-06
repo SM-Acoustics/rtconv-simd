@@ -373,7 +373,7 @@ fn subnormal(ws: &mut [f32]) {
     run("subnormal", 1.0e-40);
     run("zero", 0.0);
     // The crate's direct engine flushes subnormals: its cost must not depend on them.
-    let backend = SimdBackend::detect_or_baseline();
+    let backend = Backend::auto();
     let mut ir = [0.0f32; 255];
     fill_ir(&mut ir);
     let cfg = DirectConfig { max_ir_len: 255 };

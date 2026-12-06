@@ -172,9 +172,9 @@ fn run_all(wav: &mut [u8], ws32: &mut [i32], ws16: &mut [i16], summary: &mut Sum
     println!("RTCONV|END");
 }
 
-fn domain_label(d: NumericDomain) -> &'static str {
+fn domain_label(d: Domain) -> &'static str {
     match d {
-        NumericDomain::Float32 => "f32",
+        Domain::Float32 => "f32",
         Domain::Q31 => "q31",
     }
 }
