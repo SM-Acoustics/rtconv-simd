@@ -64,7 +64,7 @@ pub(crate) use bfp::acc_i64_to_q31_spectrum_in_place;
 pub(crate) use bfp::q31_spectrum_to_i32;
 #[cfg(feature = "q15-fft")]
 pub(crate) use bfp::q31_spectrum_to_q15;
-#[cfg(rtconv_fft_q31)]
+#[cfg(any(rtconv_fft_q31, feature = "q15-fft"))]
 pub(crate) use bfp::scale_rne_sat;
 #[cfg(rtconv_fft_q31)]
 pub use conv::{

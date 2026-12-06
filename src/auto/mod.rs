@@ -91,6 +91,7 @@
 
 mod convolver;
 mod crossover;
+mod elem;
 mod in_place;
 mod process;
 mod select;
@@ -99,17 +100,18 @@ mod workspace;
 
 pub use convolver::{Convolver, ConvolverInfo};
 pub use crossover::crossover_from_fir;
+pub use elem::AutoElem;
 pub use select::{
     COST_SCALE, Cost, DEFAULT_CALLBACK_LEN, EngineCosts, Hints, KernelCosts, MAX_CALLBACK_LEN,
     Objective, Provenance, SelectionProfile,
 };
 pub use stereo::{StereoConvolver, stereo_workspace_len, stereo_workspace_len_with};
 pub use workspace::{
-    AUTO_MAX_TAPS, AutoElem, Domain, HAS_HARDWARE_FPU, NATIVE_DOMAIN, NativeElem,
-    Q31_DIRECT_MAX_TAPS, SelectedEngine, Workspace, engine_len_f32, engine_len_f32_with,
-    engine_len_q31, engine_len_q31_with, select_f32, select_f32_with, select_q31, select_q31_with,
-    workspace_len, workspace_len_f32, workspace_len_f32_with, workspace_len_q31,
-    workspace_len_q31_with, workspace_len_with,
+    AUTO_MAX_TAPS, Domain, HAS_HARDWARE_FPU, NATIVE_DOMAIN, NativeElem, Q31_DIRECT_MAX_TAPS,
+    SelectedEngine, Workspace, engine_len_f32, engine_len_f32_with, engine_len_q31,
+    engine_len_q31_with, select_f32, select_f32_with, select_q31, select_q31_with, workspace_len,
+    workspace_len_f32, workspace_len_f32_with, workspace_len_q31, workspace_len_q31_with,
+    workspace_len_with,
 };
 
 /// Conversion chunk of `i16` I/O on `f32` engines and interleaved `i16` stereo.

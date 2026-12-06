@@ -7,8 +7,9 @@ use super::IO_CHUNK;
 #[cfg(rtconv_q31)]
 use super::IO_CHUNK_Q31;
 use super::convolver::Convolver;
+use super::elem::AutoElem;
 use super::select::Hints;
-use super::workspace::{AutoElem, workspace_len, workspace_len_with};
+use super::workspace::{workspace_len, workspace_len_with};
 use crate::error::ConvError;
 use crate::formats::artifact::Fir;
 
