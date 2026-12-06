@@ -225,7 +225,7 @@ pub(crate) fn q31_spectrum_to_i32<B: Words32 + ?Sized>(
 }
 
 /// `RNE(v·2^sh)` saturated to `[min, max]` (`sh` of either sign), reporting saturation.
-#[cfg(any(rtconv_fft_q31, test))]
+#[cfg(any(rtconv_fft_q31, feature = "q15-fft", test))]
 #[inline(always)]
 pub(crate) fn scale_rne_sat(v: i32, sh: i32, min: i64, max: i64) -> (i64, bool) {
     let r = if sh >= 0 {

@@ -3,6 +3,7 @@
 
 //! [`Convolver`] preparation, configuration inspection, and reset.
 
+use super::elem::AutoElem;
 #[cfg(not(rtconv_no_fpu))]
 use super::select;
 use super::select::Hints;
@@ -10,7 +11,7 @@ use super::select::Hints;
 use super::workspace::{AUTO_F32_MAX_BLOCK, AUTO_F32_MAX_FDL_STAGES, select_f32_with};
 #[cfg(rtconv_q31)]
 use super::workspace::{AUTO_Q31_MAX_BLOCK, AUTO_Q31_MAX_FDL_STAGES, select_q31_with};
-use super::workspace::{AutoElem, Domain, NativeElem, SelectedEngine};
+use super::workspace::{Domain, NativeElem, SelectedEngine};
 #[cfg(not(rtconv_no_fpu))]
 use crate::dsp::backend::Backend;
 #[cfg(not(rtconv_no_fpu))]
