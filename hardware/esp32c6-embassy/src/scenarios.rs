@@ -229,7 +229,7 @@ pub fn drive_q15<C: Clock>(
 /// Scenario identifiers, in execution order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
-    /// `AutoConvolver` from a 2,048-tap PCM32 WAV, `i32` workspace (FPU-less default domain),
+    /// `Convolver` from a 2,048-tap PCM32 WAV, `i32` workspace (FPU-less default domain),
     /// `process_i32`.
     AutoQ31Long,
     /// Case A: 255-tap Type I in `Q31DirectConvolver`, folded.
