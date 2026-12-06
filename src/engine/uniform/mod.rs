@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Uniformly partitioned frequency-domain convolution (50 % overlap-save delay line), one file
-//! per numeric domain. The non-uniform counterpart is [`crate::engine::nonuniform`].
+//! per numeric domain. The non-uniform counterpart is `engine::nonuniform`.
 
 pub mod f32;
 pub mod mimo;

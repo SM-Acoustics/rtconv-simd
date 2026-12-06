@@ -276,8 +276,8 @@ impl NonUniformPlan {
     }
 
     /// Computes the globally optimal causal sample-time NUPC partition with an explicit upper cap
-    /// `max_block_size` (e.g. `1024` for [`crate::Q15NonUniformConvolver`], whose FFT ceiling
-    /// is `N2048`, or `8192` for [`crate::engine::nonuniform::NonUniformConvolver`]).
+    /// `max_block_size` (e.g. `1024` for `Q15NonUniformConvolver` / `Q31NonUniformConvolver`, whose FFT ceiling
+    /// is `N2048`, or `8192` for `NonUniformConvolver`).
     ///
     /// Uses caller-provided `scratch` of at least
     /// [`optimizer_scratch_len`]`(ir_len, max_block_size)` cells.

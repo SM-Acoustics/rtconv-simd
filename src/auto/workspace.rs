@@ -28,7 +28,7 @@ pub type NativeElem = f32;
 #[cfg(rtconv_no_fpu)]
 pub type NativeElem = i32;
 
-/// Numeric domain a [`Convolver`] runs in.
+/// Numeric domain a [`Convolver`](super::Convolver) runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
     /// IEEE `f32` engines (direct / hybrid / non-uniform, `fearless_simd` where available).
@@ -376,7 +376,8 @@ impl<const N: usize> Workspace<N> {
         }
     }
 
-    /// Mutable view passed to [`Convolver::from_fir`] / [`Convolver::from_bytes`].
+    /// Mutable view passed to [`Convolver::from_fir`](super::Convolver::from_fir) /
+    /// [`Convolver::from_bytes`](super::Convolver::from_bytes).
     pub fn as_mut_slice(&mut self) -> &mut [NativeElem] {
         &mut self.buf
     }

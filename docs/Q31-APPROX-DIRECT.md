@@ -7,7 +7,7 @@ SPDX-License-Identifier: MPL-2.0
 
 A separate, **opt-in and not bit-exact** engine for odd-length, even-symmetric (FIR Type I)
 filters such as a linear-phase crossover. `Q31DirectConvolver` stays the exact default and
-`AutoConvolver` never selects this engine. Source: `src/engine/direct/q31_approx.rs`; tests:
+[`Convolver`](../src/auto/mod.rs) never selects this engine. Source: `src/engine/direct/q31_approx.rs`; tests:
 `tests/fixed_q31_approx.rs`; device scenario: `hardware/esp32c6-embassy` (`run_approx`).
 
 Evidence labels: `HOST_TESTED` (tests below), `CROSS_COMPILE_VERIFIED` (RV32IMAC builds),
@@ -44,14 +44,14 @@ let mut lp = Q31ApproxDirectConvolver::prepare(&taps_q31, cfg, &mut ws)?;
 lp.process_block(&input_q31, &mut output_q31)?;
 ```
 
-## Using it from `AutoConvolver`: feature `q31-approx-direct`
+## Using it from `Convolver`: feature `q31-approx-direct`
 
-With the Cargo feature `q31-approx-direct` (implies `auto` and `q31`), `AutoConvolver` in
+With the Cargo feature `q31-approx-direct` (implies `auto` and `q31`), `Convolver` in
 the Q1.31 domain runs this engine instead of the exact direct engine **when the filter qualifies**:
 at most 256 taps (`Q31_DIRECT_MAX_TAPS`) and accepted by
 `Q31ApproxDirectConvolver::check_filter` (odd length, exactly even-symmetric, `‖h‖₁` below
 about 4.0). The choice depends on the tap values, so read it from `info().engine`
-(`AutoEngine::Q31ApproxDirect`); `select_q31(taps)` keeps answering by length only.
+(`SelectedEngine::Q31ApproxDirect`); `select_q31(taps)` keeps answering by length only.
 
 - Filters that do not qualify, filters above 256 taps and every build without the feature keep
   the exact engines unchanged (`tests/auto_approx.rs` checks the exact output bit for bit;
@@ -59,25 +59,25 @@ about 4.0). The choice depends on the tap values, so read it from `info().engine
 - `engine_len_q31` and `workspace_len_q31` grow with the feature so that one workspace fits
   whichever engine is chosen (the approximate engine keeps its own history).
 - **Feature unification:** Cargo enables a feature for the whole dependency graph, so turning it
-  on anywhere changes the numerics of every `AutoConvolver` in that build. Only an application
+  on anywhere changes the numerics of every `Convolver` in that build. Only an application
   should enable it, never a library on behalf of its users.
 - On the device the firmware feature `q31-approx-direct` checks the production dispatch:
-  `AutoConvolver::from_bytes` on a 255-tap Type I WAV artifact must report the approximate engine
+  `Convolver::from_bytes` on a 255-tap Type I WAV artifact must report the approximate engine
   and reproduce the pinned hash (`RTCONV|AUTOAPPROX|`).
 
 ### Device check of the production dispatch and its stack cost (`measurements/2026-11-29-run4-auto-approx/`)
 
-Firmware built with the feature: `AutoConvolver::from_bytes` on the 255-tap Type I WAV artifact
+Firmware built with the feature: `Convolver::from_bytes` on the 255-tap Type I WAV artifact
 reports `Q31ApproxDirect`, reproduces the pinned hash of the direct engine in all 3 runs and
 takes 62,574 cycles per 64-sample block (the direct engine alone: 62,492).
 
-**Stack with the feature on:** the measured peaks of every `AutoConvolver` path are 16 B higher
+**Stack with the feature on:** the measured peaks of every `Convolver` path are 16 B higher
 (Q1.31 native `process_i32` 496 raw / 476 net; `process_i16` 624; `process_f32` 896; the Q1.15
 compact `process_i16` 544 raw / 524 net, which leaves the 512 B budget it met at 508 without the
 feature). Cause, from the disassembly of both builds: the library functions that carry a symbol
 did not change (`process_q31_engine` 64 B, static path bounds 448 / 576 / 848 B are identical); what
 grew is the frame of the firmware's measuring closures, 32 → 48 B, which inline the public
-`process_*` dispatch of `AutoConvolver`. Its own `process_block` frame went from 192 to 224 B.
+`process_*` dispatch of `Convolver`. Its own `process_block` frame went from 192 to 224 B.
 The default build (feature off) is unchanged: all 181 function frames are identical to the
 previous build. The scope of the 512 B budget is still an open owner decision.
 

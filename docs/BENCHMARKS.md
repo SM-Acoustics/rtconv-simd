@@ -154,7 +154,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 - `SimdFixedFft(AVX2)` (in this pre-PR #55 snapshot) outperformed `MicroFft` across `N = 128..=8192` (up to `1.28×` at `N = 8192`) with `0 B` heap and a single `16,388 B` quarter-wave ROM. The historical `PhastFftBackend` column reached `3.18×–3.25×` at `N = 4096..16384` before PR #55's Stockham Radix-4/8 `SimdFft` surpassed it; `PhastFftBackend` and the `phastft` feature have since been removed.
 - Isolated CMAC calibration (`fft_backends_bench`): `CMAC AVX2` runs at `0.296–0.393 ns/bin` for `bins <= 1025` (L1 cache resident) and steps up to `0.479–0.488 ns/bin` for `bins = 2049..8193` (L1 cache boundary, matching Wefers Table 7.2); `DOT AVX2 (64 taps) = 0.234 ns/tap`, `DOT SSE2 = 0.240 ns/tap`, `DOT Scalar = 0.907 ns/tap`.
 
-### 7.2 16,384-Tap and 65,536-Tap NUPC vs Hybrid (32-Sample Host Blocks, `SimdFft`)
+### 7.2 16,384-Tap and 65,536-Tap NUPC vs Hybrid (32-Sample Host Blocks, `RtFft`)
 
 #### SSE2 Baseline (`--features nonuniform`, `n = 4096`, `warmup = 512`, `k = 2`)
 
@@ -288,7 +288,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
   - `cargo +1.100.0 bench --bench nonuniform_bench --features "nonuniform std"` (AVX2+FMA) and `--features nonuniform` (SSE2)
   - `cargo +1.100.0 bench --bench optimizer_prediction_bench --features "nonuniform std"`
 - **Environment**: Same Linux x86-64 Intel Xeon 2.30 GHz container (`rustc 1.100.0`, `HOST_ONLY`, `DEVICE_VERIFIED = NO`).
-- **Bit-Exactness (`HOST_TESTED`)**: Staged `SimdFft` (`N64..=N16384`, both `Scalar` and `AVX2+FMA`), staged `fft_q15` BFP (`N64..=N2048`), and full multi-stage `NonUniformConvolver` are **bit-for-bit identical** (`to_bits()` equality) to monolithic execution while holding `SNR > 100 dB` against an independent `f64` oracle (`tests/time_distributed_fft.rs`).
+- **Bit-Exactness (`HOST_TESTED`)**: Staged `RtFft` (`N64..=N16384`, both `Scalar` and `AVX2+FMA`), staged `fft_q15` BFP (`N64..=N2048`), and full multi-stage `NonUniformConvolver` are **bit-for-bit identical** (`to_bits()` equality) to monolithic execution while holding `SNR > 100 dB` against an independent `f64` oracle (`tests/time_distributed_fft.rs`).
 
 ### 9.1 Deterministic Operation-Count Flattening & Admission Bound Tightness (`HOST_TESTED`, exact under the crate's operation-count model)
 
@@ -356,7 +356,7 @@ Every sliding `H`-sample callback window across `lcm(B_max, H)` samples was trac
 - **Real tail-latency & RAM wins at `H = 32`**: Staged execution plus bitmask `2 * B_s` rings cut `p99` by **`16.3%–37.1%`** on large 6-stage Gardner NUPC schedules and `−21` to `−37 KiB` workspace RAM (`−56.9%` delay-ring RAM on high-offset `f32` plans; `−75.2%` on `Q1.15`). On `65,536` taps SSE2, `NUPC optimized (Strategy1)` (`8.78 ± 0.30 µs`, `p95 = 15.12 µs`, `p99 = 39.79 µs`) now beats `Hybrid(H512/T512) SPREAD` (`8.84 ± 0.20 µs`, `p95 = 17.59 µs`) on mean, median, and `p95` simultaneously. On `16,384` taps AVX2, `NUPC Strategy1` achieves **`p99 = 15.25 µs` (`2.29%` of budget)**, beating `Hybrid(H512/T512)` (`15.62 µs`).
 - **Honest mean-cost tradeoff at `H = 64` (`optimizer_prediction_bench`)**: Re-running `optimizer_prediction_bench` (`H = 64`) under PR-C showed `p95` on `64k AVX2 Strategy1` dropping by **`2.0×`** (`48.45 → 24.34 µs`), `p99` on `16k SSE2 Strategy1` dropping to `41.82 µs`, and `p99` on `64k AVX2 Strategy2` dropping from `86.99 → 78.43 µs`. However, mean `ns/smp` on `H = 64` increased modestly (`248.8 → 297.6 ns/smp` AVX2 64k Strategy1, `221.4 → 302.6 ns/smp` Strategy2; note the unmodified `Hybrid(H256)` reference in the same run also shifted `242.7 → 295 ± 16 ns/smp` due to shared-VM scheduling jitter). Beyond VM noise, splitting each `N`-point transform into `log2(N) - 1` separate calls interleaved with other stages trades a real microarchitectural cost — L1/L2 cache reload of the spectrum buffer and repeated `fearless_simd::dispatch!` overhead on tiny stages like `N = 64` — in exchange for guaranteed worst-case callback peak flattening (`1.21×–1.76×` peak/mean ops). Coalescing all steps of small FFTs (`N <= 128`) or caching SIMD dispatch tokens across steps is a natural future optimization (outside PR-C scope).
 
-## 10. `AutoConvolver` selection: measured cost model (#30, #24)
+## 10. `Convolver` selection: measured cost model (#30, #24)
 
 **Provenance**: the ESP32-C6 numbers are `DEVICE_VERIFIED` for the board and build they were read from; the x86 numbers are `HOST_ONLY` (one CPU under WSL2). Neither is a WCET proof. Raw data, with the exact commands and toolchains: `hardware/esp32c6-embassy/measurements/2026-11-29-run5-sweep` and `run6-sweep-lens` (cycles per callback of every Q1.31 candidate, 64-4096 taps, callbacks of 32, 64 and 128 samples; feature `sweep` of the firmware) and `docs/measurements/auto_selection_ryzen2300u_sse2.csv` (`benches/auto_selection_bench.rs`: 27 filter lengths x callbacks of 32, 64 and 128 samples, per-callback mean/p50/p99/p99.9/max, median of 5 runs, process pinned, timer overhead subtracted). The repository's `tests/auto_cost_model.rs` checks the profiles against those recorded rows (no timing), `tests/auto_hints.rs` the hints and the workspace bounds.
 
@@ -431,4 +431,40 @@ The exchanged block runs the same FFT and IFFT as a static block (`tests/filter_
 | 64 | +28 % | +29 % | +35 % | +42 % | +52 % | +76 % |
 | 128 | +26 % | +27 % | +32 % | +39 % | +49 % | +74 % |
 
-Wefers (2015, §4.4.2) reports +17-34 % for this method. The measured overhead is inside that range for `P <= 2` (`B = 64`) and `P <= 4` (`B = 128`) and **above it for longer filters**, where the second accumulation dominates (about +75 % at 64 partitions). The exchanged block is also the worst callback of the engine: a deadline must be met by it, not by the static block. The cost model of `AutoConvolver` does not know about exchange yet.
+Wefers (2015, §4.4.2) reports +17-34 % for this method. The measured overhead is inside that range for `P <= 2` (`B = 64`) and `P <= 4` (`B = 128`) and **above it for longer filters**, where the second accumulation dominates (about +75 % at 64 partitions). The exchanged block is also the worst callback of the engine: a deadline must be met by it, not by the static block. The cost model of `Convolver` does not know about exchange yet.
+
+---
+
+## 12. Post-Refactor Multi-Host Verification (2026-12-06, `rtfft` `aed8514c`)
+
+Measured after the human-API redesign, modular split (`<= 450` LoC/file), and `rtfft` synchronization (`aed8514c2cc0eaed0572901dfc48c12542970426`) with zero algorithm regressions.
+
+### 12.1 Isolated `RFFT + IFFT` Pairs (`fft_backends_bench`, median ns/call, `RtFft` vs `MicroFft`)
+
+| `N` | Ryzen 3 PRO 2300U (`AVX2+FMA`, `HOST_ONLY`) | Moto G53 5G (`NEON` BIG `cpu7`, `DEVICE_VERIFIED`) | ARM64 Cortex-A78 (`NEON` BIG `cpu7`, `DEVICE_VERIFIED`) |
+| ---: | ---: | ---: | ---: |
+| 64 | `281.2` (`1.48×` vs `MicroFft`) | `257.1` (`2.79×`) | `189.9` (`2.89×`) |
+| 128 | `481.2` (`1.86×`) | `496.4` (`2.99×`) | `353.4` (`3.14×`) |
+| 256 | `912.5` (`2.11×`) | `950.5` (`3.31×`) | `692.3` (`3.39×`) |
+| 512 | `1,912.5` (`2.08×`) | `2,032.9` (`3.27×`) | `1,478.4` (`3.47×`) |
+| 1024 | `3,825.0` (`2.33×`) | `4,153.6` (`3.53×`) | `3,067.4` (`3.55×`) |
+| 2048 | `8,225.0` (`2.29×`) | `9,160.2` (`3.40×`) | `6,644.2` (`3.54×`) |
+| 4096 | `17,150.0` (`2.29×`) | `19,115.0` (`3.54×`) | `13,961.5` (`3.65×`) |
+| 8192 | `38,950.0` (`2.11×`) | `42,734.5` (`3.40×`) | `30,500.0` (`3.55×`) |
+| 16384 | `82,000.0` (`2.08×`) | `97,525.5` (`3.19×`) | `68,307.5` (`3.35×`) |
+
+### 12.2 Real-Time Engines & Native Kernel Standing (`48 kHz`, `Blk = 32` deadline `666.67 µs`)
+
+- **AMD Ryzen 3 PRO 2300U (`x86_64-pc-windows-msvc`, CPU 2 affinity, `HOST_ONLY`):**
+  - `Hybrid(H128/T128) Spread`, 16,383 taps: `p99 = 2.50–2.70 µs` (**0.41 %** of deadline).
+  - `native_bench`: pure-Rust `RtFft` (`rust-simd`) beats `native Tier 1` at all 5 sizes (`N = 64..16384`: `211` vs `263`, `581` vs `785`, `2,156` vs `2,775`, `9,661` vs `12,878`, `45,055` vs `58,525 ns`), beats `pffft ordered` at all 5 sizes, beats `pffft zconvolve_accumulate` at all 5 CMAC sizes (`10..3,921` vs `19..4,370 ns/part`), and `NonUniformConvolver 64k optimizer Strategy2` reaches `P99 = 16.8 µs` (**2.52 %** of deadline, worst phase `21.5 µs`) vs `native Tier 1` `22.0 µs`.
+- **Motorola Moto G53 5G (`aarch64-unknown-linux-musl`, `SM4350-AC` BIG `cpu7`, `DEVICE_VERIFIED`):**
+  - `Direct(SIMD)` (`B = 32`): `0.78 µs` (64 taps, `2.07×`), `1.77 µs` (256 taps, `3.53×`), `5.73 µs` (1,024 taps, `4.34×`).
+  - `UniformConvolver(RtFft NEON)`: 2,048 taps (`B = 64`) `1.61 µs` med / `1.72 µs` p99 (`0.13 %`); 16,383 taps (`B = 128`) `15.31 µs` med / `16.67 µs` p99 (`0.63 %`).
+  - `Hybrid(H128/T128) Spread`, 16,383 taps: `p99 = 3.07–7.19 µs` (**1.08 %** of deadline).
+- **ARM64 Cortex-A78 (`aarch64-linux-android`, BIG `cpu7`, `DEVICE_VERIFIED`):**
+  - `Hybrid(H128/T128) Spread`, 16,383 taps: `p99 = 2.15–4.54 µs` (**0.68 %** of deadline).
+  - `native_bench`: `rust-simd` beats `native Tier 1` at `N = 64, 256, 4096, 16384` (`189` vs `225`, `710` vs `778`, `13,982` vs `14,901`, `69,661` vs `79,846 ns`) and matches at `N = 1024` (`3,071` vs `3,066 ns`).
+- **ESP32-C6 (`riscv32imac-unknown-none-elf`, `hardware/esp32c6` release ELF audit):**
+  - Default `auto-q31`: `.text = 53,712 B`, `.rodata = 8,726 B`, **`.text + .rodata = 62,438 B`** (`<= 81,196 B` budget; 0 soft-float, 0 Q1.15).
+  - Opt-in `manual-q15`: `.text = 27,534 B`, `.rodata = 4,652 B`, **`.text + .rodata = 32,186 B`** (`<= 81,196 B` budget; 0 soft-float, 0 Q31, 0 `rtconv_simd::auto::`).

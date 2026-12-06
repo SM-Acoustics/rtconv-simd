@@ -17,7 +17,7 @@ All core convolvers operate exclusively inside a single caller-owned workspace s
 3. **`HybridConvolver`** (`head_len = B_tail ∈ {32..=8192}`):
    - `DirectConvolver(B_tail)` + `UniformConvolver(B_tail, max_ir_len - B_tail)` + `2 * B_tail` (staging in/out).
 4. **`NonUniformConvolver`** (`feature = "nonuniform"`, up to `MAX_NONUNIFORM_STAGES = 8`, FDL `block_size ∈ {32..=8192}`):
-   - Direct stage (`2 * L_0`) + single shared real input history ring (`max_s(max(2 * B_s, D_s + 1))` across FDL stages, replacing per-stage `2 * B_s` overlap buffers) + FDL spectral buffers (`4 * P * bins + 2 * bins`, reusing the newest FDL slot for in-place staged RFFT and `acc` for in-place staged IFFT) + power-of-two causal output delay rings (`2 * B_s` per FDL stage, branchless bitmask wrap) + shared FFT scratch (`2 * max_fft_size`). `NonUniformMemoryRequirements` reports exact `state_f32`, `spectral_f32`, `delay_f32`, `scratch_f32`, `total_f32`, and `total_bytes`.
+   - Direct stage (`2 * L_0`) + single shared real input history ring (`max_s(max(2 * B_s, D_s + 1))` across FDL stages, replacing per-stage `2 * B_s` overlap buffers) + FDL spectral buffers (`4 * P * bins + 2 * bins`, reusing the newest FDL slot for in-place staged RFFT and `acc` for in-place staged IFFT) + power-of-two causal output delay rings (`2 * B_s` per FDL stage, branchless bitmask wrap) + shared FFT scratch (`2 * max_fft_size`). `NonUniformMemoryReq` reports exact `state_f32`, `spectral_f32`, `delay_f32`, `scratch_f32`, `total_f32`, and `total_bytes`.
 
 ## Fixed-Point Q1.15 / BFP Workspace (`i16` elements, 2 bytes each)
 
@@ -26,24 +26,24 @@ All core convolvers operate exclusively inside a single caller-owned workspace s
   - Split `ir_re`/`ir_im`/`ir_exp`, FDL ring + per-slot BFP exponents, workspace-packed `i64` spectral accumulators (`8 * bins` `i16` words, which also host the in-place `4 * N + 4`-word inverse transform of the 32-bit-mantissa core), and the forward transform buffer (`2 * N + 4` `i16` words). Since issue #23 the temporary 16-bit spectrum (`2 * bins`) and time scratch (`N`) are gone and the FFT buffer shrank from `4 * N` to `2 * N + 4` words.
   - Plans/configs with `B > 1024` (`N > 2048`) are rejected explicitly with `ConvError::UnsupportedFftSize`.
 - **`Q15NonUniformConvolver`** (`feature = "q15-nonuniform"`, FDL `B ∈ {32..=1024}`):
-  - `Q15NonUniformMemoryRequirements` breaks down `state_i16` (`2 * L_0` direct + single shared Q1.15 input history ring `max_s(max(2 * B_s, D_s + 1))`), `spectral_i16` (BFP spectra, exponents, and per-stage `i64` accumulators packed as `8 * bins = 4 * N + 8` `i16` words, which also host the in-place staged 32-bit-mantissa FFT (`2 * N + 4`) and IFFT (`4 * N + 4`, after normalizing the accumulators in place)), `delay_i16` (power-of-two `2 * B_s` Q1.23 output rings = `4 * B_s` `i16` words per FDL stage, summed before a single convergent RNE rounding), `scratch_i16` (`max_fft`, the shared overlap-save window — **zero separate FFT scratch and, since issue #23, no 16-bit spectrum scratch**), `total_i16`, `total_bytes`, and **`instance_bytes`**.
+  - `Q15NonUniformMemoryReq` breaks down `state_i16` (`2 * L_0` direct + single shared Q1.15 input history ring `max_s(max(2 * B_s, D_s + 1))`), `spectral_i16` (BFP spectra, exponents, and per-stage `i64` accumulators packed as `8 * bins = 4 * N + 8` `i16` words, which also host the in-place staged 32-bit-mantissa FFT (`2 * N + 4`) and IFFT (`4 * N + 4`, after normalizing the accumulators in place)), `delay_i16` (power-of-two `2 * B_s` Q1.23 output rings = `4 * B_s` `i16` words per FDL stage, summed before a single convergent RNE rounding), `scratch_i16` (`max_fft`, the shared overlap-save window — **zero separate FFT scratch and, since issue #23, no 16-bit spectrum scratch**), `total_i16`, `total_bytes`, and **`instance_bytes`**.
   - Because per-stage `i64` accumulators and staged BFP FFT/IFFT work arrays live in the caller `&mut [i16]` workspace, `instance_bytes` stays compact (**`< 4 KiB`**, down from `~16.5 KiB` previously) even with `N2048` stages, and is still counted by `NonUniformBudget` memory admission.
 
 ## ROM, External Scratch, and Peak Stack by FFT Backend
 
 | Backend | Supported `N` | Twiddle / Bitrev ROM (`.rodata`) | External Scratch | Peak Stack |
 | :--- | :--- | ---: | :--- | :--- |
-| **`SimdFft`** (`f32`) | `64..=16384` | **`163,616 B`** default `rtfft` ROM (`65,504 B` `W^1` + `98,112 B` packed `TW_R4_PKT`; `16,388 B` under `compact-fft-rom`, `0 B` bitrev ROM) | `N` `f32` (`256 B`–`64.00 KiB`); `0 B` extra for staged | `< 256 B` |
+| **`RtFft`** (`f32`) | `64..=16384` | **`163,616 B`** default `rtfft` ROM (`65,504 B` `W^1` + `98,112 B` packed `TW_R4_PKT`; `16,388 B` under `compact-fft-rom`, `0 B` bitrev ROM) | `N` `f32` (`256 B`–`64.00 KiB`); `0 B` extra for staged | `< 256 B` |
 | **`MicroFft`** (`f32`) | `64..=16384` | **`16,380 B`** (`microfft 0.6.0` `size-16384` sine table) | `N` `f32` (`256 B`–`64.00 KiB`) | `< 256 B` |
 | **`fft_q15` (`*_with_scratch`, public stand-alone API)** | `64..=2048` | **`1,026 B`** (`[i16; 513]` quarter-wave, `0 B` bitrev ROM) | `2 * N` `i32` (`512 B`–`16.00 KiB`) | `< 256 B` |
 | **`fft_q31` core (`Q15*` engines, issue #23)** | `64..=2048` | **`2,052 B`** (`[i32; 513]` Q1.31 quarter-wave) | forward `N + 2`, inverse `2 * N + 2` `i32` words (in the engine workspace) | `288 B` partitioned / `464 B` NUPC callback chain (static, RV32IMAC) |
 | **`fft_q15` (legacy `rfft_q15_bfp`)** | `64..=256` only | shares the `1,026 B` ROM (`N > 256` → `UnsupportedFftSize`) | `0 B` | `~2 KiB` (`[i32; 256] × 2`) |
 
-- **`SimdFft` twiddles**: generated in `f64` and rounded to `f32` under IEEE 754 round-to-nearest-even in `build.rs`. Owned by the external `rtfft` crate (`163,616 B` by default: 64 B-aligned `TW_W1_COS`/`TW_W1_SIN` `65,504 B` + packed Radix-4 `TW_R4_PKT` `98,112 B`); enabling `compact-fft-rom` switches to a single strided quarter-wave cosine table (`TW_COS_Q: [f32; 4097]`, `16,388 B`) for Flash-constrained FPU MCUs. Monolithic Stockham transforms need no bit-reversal; staged in-place DIT computes bit-reversal with `usize::reverse_bits()`.
+- **`RtFft` twiddles**: generated in `f64` and rounded to `f32` under IEEE 754 round-to-nearest-even in `build.rs`. Owned by the external `rtfft` crate (`163,616 B` by default: 64 B-aligned `TW_W1_COS`/`TW_W1_SIN` `65,504 B` + packed Radix-4 `TW_R4_PKT` `98,112 B`); enabling `compact-fft-rom` switches to a single strided quarter-wave cosine table (`TW_COS_Q: [f32; 4097]`, `16,388 B`) for Flash-constrained FPU MCUs. Monolithic Stockham transforms need no bit-reversal; staged in-place DIT computes bit-reversal with `usize::reverse_bits()`.
 - **`MicroFft` zero-stack inverse**: uses the Hermitian real-FFT identity (`rfft` on time-reversed real-symmetric input inside the caller's `N`-float scratch), eliminating the `[f32; N]` and `[Complex32; N]` stack arrays that previously overflowed MCU stacks for large `N`.
 - **`Q15UniformConvolver` & `Q15NonUniformConvolver` peak stack**: **`< 512 B`** across all sizes `N64..=N2048` (both `i64` spectral accumulators and FFT `re`/`im` work arrays live in the caller `&mut [i16]` workspace).
 
-## Concrete Footprint Table (`SimdFft` / `MicroFft` / `fft_q15`)
+## Concrete Footprint Table (`RtFft` / `MicroFft` / `fft_q15`)
 
 | Engine / Config | IR = 2,048 taps | IR = 16,384 taps | IR = 65,536 taps | IR = 131,072 taps | External FFT Scratch | Peak Stack |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -78,7 +78,7 @@ The Viterbi partition optimizer runs strictly at setup time (Class B, never insi
 | 16,384 taps | `246.3 KiB` | `119.1 KiB` | **`0 B`** |
 | 65,536 taps | `738.3 KiB` | `455.1 KiB` | **`0 B`** |
 
-- Inside `AutoConvolver::prepare_f32` / `prepare_q31`, the Viterbi DP runs **in-place inside the engine's own workspace** (`optimize_in_f32_scratch` / `optimize_in_i32_scratch`, capped at `B <= max(32, L/4)` and `4` / `3` FDL stages) before the convolver zeroes and initializes the workspace, requiring **zero extra permanent RAM** beyond the convolver workspace itself.
+- Inside `Convolver::prepare_f32` / `prepare_q31`, the Viterbi DP runs **in-place inside the engine's own workspace** (`optimize_in_f32_scratch` / `optimize_in_i32_scratch`, capped at `B <= max(32, L/4)` and `4` / `3` FDL stages) before the convolver zeroes and initializes the workspace, requiring **zero extra permanent RAM** beyond the convolver workspace itself.
 - Memory-constrained MCUs can bypass the DP entirely with `preset_esp32_p4_f32(ir_len, host_block_max)` or `preset_esp32_c6_q31(ir_len, host_block_max)` (`0 B` scratch).
 
 ## Automatic Layer (`auto`, default feature)
@@ -86,7 +86,7 @@ The Viterbi partition optimizer runs strictly at setup time (Class B, never insi
 - `auto::select_f32` evaluates `Direct`, `Hybrid(B)` (`B ∈ {32..=8192}`), and Strategy-2 `NonUniform` under `CostModel::for_target_f32()`.
 - `auto::select_q31` evaluates `Q31Direct`, `Q31Hybrid(B)`, and Strategy-2 `Q31NonUniform` (`B <= 1024 / N2048`) under the Q1.31 target profile (replacing `Q31Direct` with `Q31ApproxDirect` only when opt-in `q31-approx-direct` is enabled and the IR is an odd-length even-symmetric Type I FIR of `<= 256` taps).
 - `auto::workspace_len(max_taps)` (`const fn`) returns the elements of `auto::NativeElem` (`f32` with an FPU, `i32` without one or under `auto-q31`) needed for any IR of up to `max_taps` taps plus IR decode scratch (`max_taps` `f32` or `i32` words). Bytes per channel in Q1.31 (`auto::workspace_len_q31`): 255 taps `4,080 B` (direct); 1,024 taps `55,200 B`; 2,048 taps `110,240 B`; 4,096 taps `220,320 B` (manual Q1.15 engines under `q15-nonuniform` remain available separately if half-width `i16` storage is explicitly required).
-- `worst_engine_len_f32` evaluates in `O(1)` so `AutoWorkspace::<{ workspace_len(131_072) }>` compiles cleanly in `const` generics without hitting Rust's `const`-eval step limit (`tests/auto_convolver.rs::const_generic_workspace_len_evaluates_at_131072_taps`).
+- `worst_engine_len_f32` evaluates in `O(1)` so `Workspace::<{ workspace_len(131_072) }>` compiles cleanly in `const` generics without hitting Rust's `const`-eval step limit (`tests/auto_convolver.rs::const_generic_workspace_len_evaluates_at_131072_taps`).
 - `auto::engine_len_f32` / `engine_len_q31` are **exact** for `Direct`, `Hybrid`, `Q31Direct`, and `Q31Hybrid`, and return an **upper bound by construction** (derivation sketch in the doc comments of `src/auto/mod.rs`; verified exhaustively for `taps <= 20,000` and by spot checks up to 131,072, within about 1.4x-2.0x of the exact requirement, not proved formally) for cost-optimized `NonUniform` / `Q31NonUniform` (covering both in-place Viterbi DP scratch and the resulting convolver workspace, verified in `tests/auto_convolver.rs::const_sizing_matches_engine_requirements_exactly`).
 - `stereo_workspace_len` doubles `workspace_len`. The IR scratch tail of the workspace is used only during preparation.
 
