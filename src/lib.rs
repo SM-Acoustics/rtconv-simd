@@ -9,7 +9,7 @@
 //! - `#![no_std]` and `#![forbid(unsafe_code)]`; `alloc` is never used (the `std` feature only
 //!   enables runtime CPU detection via `fearless_simd::Level::new()`).
 //! - All working buffers are caller-supplied slices sized with checked arithmetic (or `const fn`
-//!   for [`auto`]); `prepare`, `process_*`, and `reset` never allocate.
+//!   for `auto`); `prepare`, `process_*`, and `reset` never allocate.
 //! - Phase-agnostic: any finite causal FIR is applied verbatim (order, gain, phase, delay).
 //!   The exception is magnitudes below [`dsp::simd_kernels::DENORMAL_GUARD`] (`2^-63`, ≈ −379 dBFS):
 //!   `f32` engines flush them to zero, an application-level substitution outside the arithmetic
@@ -17,8 +17,8 @@
 //!   orders of magnitude slower on x86 without FTZ/DAZ and about 10 % slower on the ESP32-P4 FPU.
 //!
 //! ## Entry points
-//! - [`Convolver`] / [`StereoConvolver`] (feature `auto`, default): load a WAV / raw / text FIR
-//!   ([`Fir`]) into a [`Workspace`] and let the crate pick the numeric domain (`f32` with an FPU,
+//! - `Convolver` / `StereoConvolver` (feature `auto`, default): load a WAV / raw / text FIR
+//!   ([`Fir`]) into a `Workspace` and let the crate pick the numeric domain (`f32` with an FPU,
 //!   Q1.31 / BFP-32 without), engine, and partition size.
 //! - [`DirectConvolver`]: time-domain FIR (sample, block, and zero-alloc in-place API).
 //! - [`UniformConvolver`]: uniform frequency-domain delay line with 50 % overlap-save.
@@ -27,12 +27,12 @@
 //!   FFT per input, one inverse per output): crossovers, binaural, true stereo.
 //! - [`HybridConvolver`]: zero-latency direct head + partitioned FFT tail ([`TailMode::Spread`] /
 //!   [`TailMode::Burst`]).
-//! - [`NonUniformConvolver`] / [`nonuniform`] (feature `nonuniform`): multi-stage zero-latency NUPC.
-//! - [`q31`] (feature `q31`, or automatic on FPU-less `auto` builds): 32-bit-mantissa Q1.31 /
+//! - `NonUniformConvolver` / `nonuniform` (feature `nonuniform`): multi-stage zero-latency NUPC.
+//! - `q31` (feature `q31`, or automatic on FPU-less `auto` builds): 32-bit-mantissa Q1.31 /
 //!   BFP-32 real FFT (`N64..=N2048`) and Q1.31 convolution engines (`Q31DirectConvolver`,
 //!   `Q31UniformConvolver`, `Q31HybridConvolver`, `Q31NonUniformConvolver`) for 24/32-bit audio
 //!   without an FPU, with zero dependency on Q1.15.
-//! - [`q15`] (opt-in legacy features `q15`, `q15-fft`, `q15-nonuniform`): manual Q1.15 / BFP
+//! - `q15` (opt-in legacy features `q15`, `q15-fft`, `q15-nonuniform`): manual Q1.15 / BFP
 //!   engines (never selected by `auto`).
 
 #![no_std]

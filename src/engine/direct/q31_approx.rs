@@ -3,8 +3,8 @@
 
 //! Opt-in **approximate** Q1.31 direct FIR for linear-phase (FIR Type I) filters.
 //!
-//! **Not bit-exact.** [`crate::Q31DirectConvolver`] stays the exact, default engine and
-//! `AutoConvolver` never selects this one. This engine trades a bounded, documented error for
+//! **Not bit-exact.** [`Q31DirectConvolver`](super::q31::Q31DirectConvolver) stays the exact, default engine and
+//! `Convolver` never selects this one (unless opt-in `q31-approx-direct` is enabled). This engine trades a bounded, documented error for
 //! speed on cores that have a `32 × 32 → high 32` multiplier but no cheap 64-bit accumulate
 //! (RV32IMAC): one `mulh` and one 32-bit add per tap pair, instead of `mul` + `mulh` + carry
 //! per product.

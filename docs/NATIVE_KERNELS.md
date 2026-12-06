@@ -19,7 +19,7 @@ Other architectures and ISAs (`ARMv7`, `Helium`, `RVV 1.0`, `WASM`, `AltiVec`, `
 
 | Crate | Contents | `unsafe` | Builds C |
 | :--- | :--- | :--- | :--- |
-| `rtconv-simd` | engines, `FftBackend`, Rust backends | forbidden | never |
+| `rtconv-simd` | engines, `FftEngine`, Rust backends | forbidden | never |
 | `crates/rtconv-kernels-native` | safe wrapper, `NativeFft`, backend selection | forbidden without `native-kernels` | never itself |
 | `crates/rtconv-kernels-native-sys` | `build.rs`, vendored pffft, pre-generated bindings | FFI declarations | only with `native-kernels` |
 
@@ -40,9 +40,9 @@ let mut conv = UniformConvolver::prepare(&ir, config, &mut workspace, backend.si
 conv.process_block(input, output)?;
 ```
 
-`NativeFft` can also be passed directly to any engine generic over `FftBackend`: uniform, hybrid,
-non-uniform, MIMO and `FilterBank`. `auto::AutoConvolver` does not take a custom backend and keeps using
-`SimdFft`. Only the transforms are native: the spectral multiply-accumulate of the engines is the
+`NativeFft` can also be passed directly to any engine generic over `FftEngine`: uniform, hybrid,
+non-uniform, MIMO and `FilterBank`. `auto::Convolver` does not take a custom backend and keeps using
+`RtFft`. Only the transforms are native: the spectral multiply-accumulate of the engines is the
 Rust kernel (`fearless_simd`, or scalar with `BackendChoice::Scalar`).
 
 ## Selection and the `auto` rule
@@ -50,7 +50,7 @@ Rust kernel (`fearless_simd`, or scalar with `BackendChoice::Scalar`).
 | Choice | Transform | Without `native-kernels` | With `native-kernels` |
 | :--- | :--- | :--- | :--- |
 | `Scalar` | `MicroFft` (and scalar spectral kernels) | same | same |
-| `RustSimd` | `SimdFft` | same | same |
+| `RustSimd` | `RtFft` | same | same |
 | `Native` | pffft | error `BackendUnavailable` (never a silent fallback) | `NativeFft` |
 | `Auto` (default) | **`RustSimd`** | `RustSimd` | **`RustSimd`** |
 
@@ -80,7 +80,7 @@ explicitly. The rule is pinned by `auto_is_rust_simd_whether_or_not_native_is_co
 | :--- | :--- |
 | `Setup::transform`, `Setup::transform_in_place`, `RealFft::transform`, either layout, either direction | **no**: `Backward(Forward(x)) = N * x` |
 | `Setup::zconvolve_accumulate` | multiplies by the `scaling` argument, nothing else |
-| `NativeFft::rfft_inverse` (the `FftBackend` contract) | **yes**, `1 / N`, as every Rust backend |
+| `NativeFft::rfft_inverse` (the `FftEngine` contract) | **yes**, `1 / N`, as every Rust backend |
 | `NativeFft::rfft_forward` | no, as every Rust backend |
 
 Tests: `raw_transforms_are_not_normalized_on_any_path`,
@@ -515,7 +515,7 @@ The pattern to repeat, keeping the isolation:
    scales; whether it overwrites its input; whether buffers may alias; alignment; work memory; global mutable
    state (for example shared twiddle tables) and thread safety; allocation during processing; supported sizes;
    run-time dispatch. Probe packing and scaling with a test; do not assume them.
-4. **A safe layer that implements `FftBackend`:** split-complex, `N / 2 + 1` bins, zero imaginary part at DC
+4. **A safe layer that implements `FftEngine`:** split-complex, `N / 2 + 1` bins, zero imaginary part at DC
    and Nyquist, inverse normalized by `1 / N`, a scratch size that does not depend on the slice's alignment,
    the same `ConvError` values, no allocation or panic after setup. Give it its own `BackendChoice` and
    `AnyFft` variants; do not change what `Native` means.

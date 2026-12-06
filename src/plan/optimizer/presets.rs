@@ -80,7 +80,7 @@ pub fn preset_esp32_p4_f32(
 /// `INFERRED / ESTIMATE`, `DEVICE_VERIFIED = NO`), requiring **0 B** of optimizer scratch RAM.
 ///
 /// Derived from [`super::CostModel::esp32_c6_q31_estimate`], strictly obeying `block_size <= 1024`
-/// for [`crate::Q15NonUniformConvolver`].
+/// for `Q31NonUniformConvolver` / `Q15NonUniformConvolver`.
 pub fn preset_esp32_c6_q31(
     ir_len: usize,
     host_block_max: usize,

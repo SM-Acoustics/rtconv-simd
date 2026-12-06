@@ -28,7 +28,7 @@
 //!      [`HybridConvolver`](crate::HybridConvolver) with tail spreading (`B ∈ {32..=8192}`), and
 //!      cost-optimized
 //!      [`NonUniformConvolver`](crate::engine::nonuniform::NonUniformConvolver) (Viterbi DP under
-//!      [`ClearancePolicy::Strategy2`], running zero-alloc in the caller workspace). On the
+//!      [`ClearancePolicy::Strategy2`](crate::plan::optimizer::ClearancePolicy::Strategy2), running zero-alloc in the caller workspace). On the
 //!      measured host the hybrid wins up to tens of thousands of taps in the worst callback; the
 //!      non-uniform engine wins the mean earlier but concentrates its transforms.
 //!    - `Q1.31`: chooses among `Q31DirectConvolver` (with FIR Type I folding where faster;
