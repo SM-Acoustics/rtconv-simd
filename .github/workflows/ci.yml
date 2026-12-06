@@ -25,10 +25,12 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
-      - name: Layering rules (docs/ARCHITECTURE.md)
+      - name: Layering & Institutional Policy Guards
         run: |
           python3 scripts/check-layering.py --self-test
           python3 scripts/check-layering.py
+          python3 scripts/agentic_guard.py --self-test
+          python3 scripts/agentic_guard.py --check-all
       - name: REUSE (SPDX header or REUSE.toml entry on every file)
         run: pipx run --spec reuse==6.3.0 reuse lint
       - run: cargo clippy --lib --no-default-features -- -D warnings

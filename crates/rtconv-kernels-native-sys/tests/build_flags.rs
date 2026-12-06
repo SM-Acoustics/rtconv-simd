@@ -61,7 +61,7 @@ fn every_fast_math_flag_is_refused_whatever_its_case() {
 fn a_path_or_definition_that_contains_ofast_is_not_a_flag() {
     // A checkout in `.../geofast/` used to stop the build.
     for list in [
-        &["-I/home/geofast/include"][..],
+        &["-I/opt/geofast/include"][..],
         &["-L/opt/ofast/lib"],
         &["-DOFAST=1", "-UOFAST"],
         &["-isystem", "/opt/ofast/inc"],

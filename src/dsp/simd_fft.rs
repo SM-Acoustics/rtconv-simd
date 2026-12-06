@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Thin `#![no_std]`, zero-allocation adapter exposing the external [`rtfft::SimdFft`] engine
+//! Thin `#![no_std]`, zero-allocation adapter exposing the external [`rtfft::RtFft`] engine
 //! under `rtconv_simd`'s [`FftBackend`] contract (`N = 64 ..= 16384`).
 //!
 //! All Stockham radix-4/8 butterfly passes, staged DIT execution, and `f64`-derived IEEE 754 RNE
@@ -11,7 +11,6 @@
 use crate::dsp::backend::SimdBackend;
 use crate::dsp::fft::{FftBackend, FftSize};
 use crate::error::ConvError;
-use rtfft::FftBackend as _;
 
 #[inline(always)]
 const fn to_rtfft_size(size: FftSize) -> rtfft::FftSize {
@@ -29,28 +28,28 @@ const fn to_rtfft_size(size: FftSize) -> rtfft::FftSize {
 }
 
 #[inline(always)]
-const fn to_rtfft_backend(backend: SimdBackend) -> rtfft::SimdBackend {
+const fn to_rtfft_backend(backend: SimdBackend) -> rtfft::Backend {
     if backend.is_scalar() {
-        rtfft::SimdBackend::scalar()
+        rtfft::Backend::scalar()
     } else {
-        rtfft::SimdBackend::from_level(backend.level())
+        rtfft::Backend::from_level(backend.level())
     }
 }
 
 #[inline(always)]
 const fn map_fft_error(err: rtfft::FftError) -> ConvError {
     match err {
-        rtfft::FftError::UnsupportedFftSize { fft_size } => {
-            ConvError::UnsupportedFftSize { fft_size }
+        rtfft::FftError::UnsupportedSize { size } => {
+            ConvError::UnsupportedFftSize { fft_size: size }
         }
         rtfft::FftError::BackendUnavailable => ConvError::BackendUnavailable,
-        rtfft::FftError::MismatchedBufferLength { expected, actual } => {
+        rtfft::FftError::BufferLenMismatch { expected, actual } => {
             ConvError::MismatchedBufferLength { expected, actual }
         }
-        rtfft::FftError::WorkspaceTooSmall { required, provided } => {
+        rtfft::FftError::ScratchTooSmall { required, provided } => {
             ConvError::WorkspaceTooSmall { required, provided }
         }
-        rtfft::FftError::InvalidStateTransition => ConvError::InvalidStateTransition,
+        rtfft::FftError::InvalidStep => ConvError::InvalidStateTransition,
     }
 }
 
@@ -59,7 +58,7 @@ const fn map_fft_error(err: rtfft::FftError) -> ConvError {
 #[derive(Clone, Copy, Debug)]
 pub struct SimdFft {
     backend: SimdBackend,
-    inner: rtfft::SimdFft,
+    inner: rtfft::RtFft,
 }
 
 impl SimdFft {
@@ -68,7 +67,7 @@ impl SimdFft {
     pub const fn new(backend: SimdBackend) -> Self {
         Self {
             backend,
-            inner: rtfft::SimdFft::new(to_rtfft_backend(backend)),
+            inner: rtfft::RtFft::with_backend(to_rtfft_backend(backend)),
         }
     }
 
@@ -83,7 +82,7 @@ impl SimdFft {
     /// `0 B` bit-reversal ROM).
     #[inline]
     pub const fn rom_table_bytes() -> usize {
-        rtfft::SimdFft::rom_table_bytes()
+        rtfft::RtFft::rom_bytes()
     }
 }
 
@@ -95,7 +94,7 @@ impl FftBackend for SimdFft {
 
     #[inline]
     fn is_simd_accelerated(&self) -> bool {
-        self.inner.is_simd_accelerated()
+        self.inner.is_simd()
     }
 
     #[inline]
@@ -105,7 +104,7 @@ impl FftBackend for SimdFft {
 
     #[inline]
     fn scratch_len_f32(&self, size: FftSize) -> usize {
-        self.inner.scratch_len_f32(to_rtfft_size(size))
+        self.inner.scratch_len(to_rtfft_size(size))
     }
 
     #[inline]
@@ -118,7 +117,7 @@ impl FftBackend for SimdFft {
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
         self.inner
-            .rfft_forward(to_rtfft_size(size), time_in, spec_re, spec_im, scratch)
+            .forward(to_rtfft_size(size), time_in, spec_re, spec_im, scratch)
             .map_err(map_fft_error)
     }
 
@@ -132,23 +131,23 @@ impl FftBackend for SimdFft {
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
         self.inner
-            .rfft_inverse(to_rtfft_size(size), spec_re, spec_im, time_out, scratch)
+            .inverse(to_rtfft_size(size), spec_re, spec_im, time_out, scratch)
             .map_err(map_fft_error)
     }
 
     #[inline]
     fn supports_staged_fft(&self) -> bool {
-        self.inner.supports_staged_fft()
+        self.inner.supports_staged()
     }
 
     #[inline]
     fn staged_forward_steps(&self, size: FftSize) -> usize {
-        self.inner.staged_forward_steps(to_rtfft_size(size))
+        self.inner.forward_steps(to_rtfft_size(size))
     }
 
     #[inline]
     fn staged_inverse_steps(&self, size: FftSize) -> usize {
-        self.inner.staged_inverse_steps(to_rtfft_size(size))
+        self.inner.inverse_steps(to_rtfft_size(size))
     }
 
     #[inline]
@@ -162,7 +161,7 @@ impl FftBackend for SimdFft {
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
         self.inner
-            .rfft_forward_step(
+            .forward_step(
                 to_rtfft_size(size),
                 step,
                 time_in,
@@ -184,7 +183,7 @@ impl FftBackend for SimdFft {
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
         self.inner
-            .rfft_inverse_step(
+            .inverse_step(
                 to_rtfft_size(size),
                 step,
                 spec_re,
