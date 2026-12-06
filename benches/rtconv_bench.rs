@@ -10,6 +10,8 @@
 //! Note: Measured percentiles and observed maxima are empirical host observations,
 //! NOT formal WCET proofs.
 
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+use rtconv_simd::dsp::simd_kernels::dot_product_simd;
 use rtconv_simd::dsp::simd_kernels::{cmac_fdl_scalar, cmac_fdl_simd, dot_product_scalar};
 use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft};
 use rtconv_simd::{
