@@ -263,7 +263,7 @@ mod bench {
 
         // NonUniform, cost-optimized for this backend and callback length
         if taps > 128 {
-            let fft = SimdFft::new(backend);
+            let fft = RtFft::new(backend);
             let model = CostModel::for_backend_f32(backend);
             let max_block = {
                 let cap = (taps / 4).clamp(32, 8192);
