@@ -1,34 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Direct FIR dot-product and circular-history block kernels (`scalar` and `fearless_simd`).
+//! Direct FIR dot-product and circular-history block kernels (`scalar` and `fearless_simd`),
+//! re-exporting `dot_product_scalar` and `dot_product_simd` from [`rtcore_dsp::vec::dot`].
 
 use super::flush_tiny;
 use fearless_simd::{Level, Simd, dispatch, prelude::*};
 use fearless_simd_macros::simd;
 
-/// Scalar reference dot product over two equal-length slices.
-///
-/// Uses 4 independent accumulators (`as_chunks::<4>()`) to break the serial FPU
-/// dependency chain on scalar/dual-issue FPU targets (e.g. RV32F) without `libm::fmaf`.
-#[inline]
-pub fn dot_product_scalar(a: &[f32], b: &[f32]) -> f32 {
-    let n = a.len().min(b.len());
-    let (a_chunks, a_rem) = a[..n].as_chunks::<4>();
-    let (b_chunks, b_rem) = b[..n].as_chunks::<4>();
-    let (mut acc0, mut acc1, mut acc2, mut acc3) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    for (&[a0, a1, a2, a3], &[b0, b1, b2, b3]) in a_chunks.iter().zip(b_chunks.iter()) {
-        acc0 += a0 * b0;
-        acc1 += a1 * b1;
-        acc2 += a2 * b2;
-        acc3 += a3 * b3;
-    }
-    let mut sum = (acc0 + acc1) + (acc2 + acc3);
-    for (&x, &y) in a_rem.iter().zip(b_rem.iter()) {
-        sum += x * y;
-    }
-    sum
-}
+pub use rtcore_dsp::vec::dot::{dot_product_scalar, dot_product_simd};
 
 #[inline(always)]
 fn dot_product_vec<S: Simd>(simd: S, a: &[f32], b: &[f32]) -> f32 {
@@ -63,17 +43,6 @@ fn dot_product_vec<S: Simd>(simd: S, a: &[f32], b: &[f32]) -> f32 {
         sum += x * y;
     }
     sum
-}
-
-#[simd]
-fn dot_product_simd_impl<S: Simd>(simd: S, a: &[f32], b: &[f32]) -> f32 {
-    dot_product_vec(simd, a, b)
-}
-
-/// Dispatched SIMD dot product using a pre-validated `fearless_simd::Level`.
-#[inline]
-pub fn dot_product_simd(level: Level, a: &[f32], b: &[f32]) -> f32 {
-    dispatch!(level, simd => dot_product_simd_impl(simd, a, b))
 }
 
 #[simd]

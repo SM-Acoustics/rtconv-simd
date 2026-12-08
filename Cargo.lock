@@ -140,7 +140,16 @@ dependencies = [
  "fearless_simd",
  "fearless_simd_macros",
  "microfft",
+ "rtcore-dsp",
  "rtfft",
+]
+
+[[package]]
+name = "rtcore-dsp"
+version = "0.1.0"
+dependencies = [
+ "fearless_simd",
+ "fearless_simd_macros",
 ]
 
 [[package]]
