@@ -104,7 +104,7 @@ const STAGE_LIMIT_BITS: u32 = 29;
 const PAIR_LIMIT_BITS: u32 = 28;
 
 /// Block exponent marking an all-zero spectrum (never the maximum of a product exponent set).
-pub(crate) const ZERO_SPECTRUM_EXP: i32 = i16::MIN as i32;
+pub(crate) use rtcore_dsp::fixed::bfp::ZERO_SPECTRUM_EXP;
 
 /// Returns `true` if `size` is supported by the Q1.31 BFP-32 real FFT (`N64` through `N2048`).
 #[cfg(rtconv_fft_q31)]
