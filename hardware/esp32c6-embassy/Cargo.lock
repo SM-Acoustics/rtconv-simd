@@ -1401,7 +1401,17 @@ dependencies = [
  "fearless_simd",
  "fearless_simd_macros",
  "microfft",
+ "rtcore-dsp",
  "rtfft",
+]
+
+[[package]]
+name = "rtcore-dsp"
+version = "0.1.0"
+source = "git+https://github.com/SM-Acoustics/rtcore-dsp?rev=133e984a553b235c9234d511629a26ee3744a050#133e984a553b235c9234d511629a26ee3744a050"
+dependencies = [
+ "fearless_simd",
+ "fearless_simd_macros",
 ]
 
 [[package]]
