@@ -25,7 +25,7 @@ pub(crate) mod spectral;
 
 #[cfg(feature = "q15-fft")]
 pub(crate) use rtcore_dsp::fixed::round::round_shift_even_i32;
-#[cfg(any(rtconv_fft_q31, feature = "q15-fft"))]
+#[cfg(any(rtconv_q31, feature = "q15-fft"))]
 pub(crate) use rtcore_dsp::fixed::round::round_shift_even_i64;
 
 #[cfg(feature = "q15-fft")]
