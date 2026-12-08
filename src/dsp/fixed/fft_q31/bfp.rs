@@ -6,9 +6,12 @@
 
 use super::PAIR_LIMIT_BITS;
 
+#[cfg(any(rtconv_fft_q31, test))]
+pub(crate) use rtcore_dsp::fixed::bfp::q31_spectrum_to_i32;
+#[cfg(any(feature = "q15-fft", test))]
+pub(crate) use rtcore_dsp::fixed::bfp::q31_spectrum_to_q15;
 pub(crate) use rtcore_dsp::fixed::bfp::{
-    bit_reverse, bitlen32 as bitlen, headroom_shift, q31_spectrum_to_i32, q31_spectrum_to_q15,
-    rne31, scale_rne_sat, scale_to_fit, shr_rne,
+    bit_reverse, bitlen32 as bitlen, headroom_shift, rne31, scale_rne_sat, scale_to_fit, shr_rne,
 };
 pub(crate) use rtcore_dsp::fixed::words::{Words32, Words64};
 
