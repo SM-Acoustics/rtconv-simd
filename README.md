@@ -5,7 +5,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # RTConv SIMD (`rtconv-simd`)
 
-**A zero-latency, zero-allocation convolution engine in pure Rust, from AVX2/NEON desktops to FPU-less RISC-V microcontrollers. Hand it coefficients from anywhere (a slice, a generator, a measurement, a file) and it delivers what the platform it runs on can sustain.**
+**[`UNDER DEVELOPMENT`]** **A zero-latency, zero-allocation convolution engine in pure Rust, from AVX2/NEON desktops to FPU-less RISC-V microcontrollers. Hand it coefficients from anywhere (a slice, a generator, a measurement, a file) and it delivers what the platform it runs on can sustain.**
 
 `#![no_std]` · `#![forbid(unsafe_code)]` · no heap (`alloc` is never used) · MSRV `1.89.0` · `MPL-2.0`
 
