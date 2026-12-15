@@ -44,7 +44,7 @@ The engine never reads a clock, never allocates, never spawns a thread and never
 - **Zero algorithmic latency on long IRs**: a direct-form head is combined with partitioned FFT tails (Gardner 1995), either in `HybridConvolver` (with time-distributed `SPREAD`) or in the multi-stage `NonUniformConvolver`.
 - **Desktop SIMD and FPU-less MCUs**:
   - `f32` is accelerated through the vendor-neutral `rtcore_dsp::simd` port (SSE2, SSE4.2, AVX2+FMA, AVX-512, NEON, WASM SIMD128), with real FFTs from `rtfft` (Stockham Radix-4/8), negative-FMA CMAC (`fmls`/`vfnmadd`), and cache-tiled FDL accumulation; on scalar FPU cores (ESP32-P4 RV32F), 4-way unrolled dot products beat hand-written assembly (`4.79` vs `6.07 cycles/MAC`).
-  - Without an FPU, the default **Q1.31 / BFP-32** stack (`fft_q31`, 24/32-bit audio, zero soft-float, `2,052 B` ROM) delivers **`158.8–163.5 dB`** forward SNR at `0 dBFS`, **`143.3–161.9 dB`** round-trip SNR, bit-exact reconstruction at `−60 dBFS`, and Parseval error `<= 3.62e-9`. Legacy opt-in **Q1.15 / BFP** engines remain available for manual use behind explicit feature flags.
+  - Without an FPU, the default **Q1.31 / BFP-32** stack runs on `rtfft::q31` (radix-4, 24/32-bit audio, zero soft-float, `2,052 B` ROM), which `rtfft` verifies at **`160.7–164.2 dB`** forward and **`157.0–162.9 dB`** round-trip SNR at `0 dBFS`, with full dynamic range at `−60 dBFS`. Legacy opt-in **Q1.15 / BFP** engines remain available for manual use behind explicit feature flags.
 - **Phase-agnostic and bit-honest**: any finite causal FIR is processed as given. Tap order, gain, phase and delay are preserved, with no hidden normalization or windowing. The one exception is that magnitudes below `2^-63` (≈ −379 dBFS) are flushed to zero, an application-level substitution outside the arithmetic (which stays IEEE 754 conforming), to stay out of subnormal arithmetic (see [Real-Time Guarantees](#real-time-guarantees-and-limits)).
 - **Evidence-labelled claims**: `HOST_TESTED`, `CI_VERIFIED`, `CROSS_COMPILE_VERIFIED` and `DEVICE_VERIFIED` are kept separate. Cycle counts are read from the device's own counter on the boards named below or not claimed, and there are no WCET promises.
 
@@ -81,7 +81,7 @@ Stereo artifacts use `StereoConvolver` (planar `process_f32` / `process_i16` / `
 
 **How `Convolver` chooses an engine.** For every candidate (direct, hybrid with a block `B`, cost-optimized non-uniform; in Q1.31 the burst hybrid) a per-target cost model predicts the mean cost of a callback and the cost of its **worst** callback, and by default it minimizes the worst one: that is what a real-time deadline sees, and a partitioned engine that is cheaper on average but concentrates its FFTs in a few callbacks misses deadlines first. The inputs are the filter length, the numeric domain, the compilation target (each target has a profile of constants fitted to measurements and labelled `DeviceVerified`, `HostOnly` or `Estimate`) and, optionally, `Hints`: the host callback length (default 64), the `Objective` (`WorstCallback`, or `MeanLoad` for deeply buffered systems) and the stream sample rate (checked against the artifact's). `Convolver::from_fir_with`, `prepare_f32_with` and the `*_with` sizing functions take the hints; the calls without them behave as before. Measured, not assumed: on the ESP32-C6 the Q1.31 hybrid keeps a 256-to-600-tap filter inside the 64-sample, 48 kHz budget where the non-uniform engine did not (`docs/BENCHMARKS.md`, section 10), and on an AMD Ryzen 3 PRO 2300U the hybrid has the lower p99 callback up to about 128k taps.
 
-The FPU is detected by `build.rs` from the target ISA string. Stable Rust does not expose the RISC-V `F` extension as a `cfg`. Without an FPU the native domain is Q1.31 (`NativeElem = i32`): 24/32-bit audio, 150–191 dB against an `f64` oracle. `auto-q31` forces Q1.31 on any target; passing an `&mut [i32]` workspace with `q31` selects Q1.31 per instance on FPU hosts. Legacy Q1.15 engines (`Q15*`, `dsp::fixed::fft_q15`) remain available for explicit manual use behind the opt-in `q15` / `q15-fft` / `q15-nonuniform` features and are never compiled or selected by `auto`. FPU-less `auto` builds link no `f32` engine, no Q1.15 engine, no soft-float routine and no decimal-to-float table (CI-guarded on the ESP32-C6 harness).
+The FPU is detected by `build.rs` from the target ISA string. Stable Rust does not expose the RISC-V `F` extension as a `cfg`. Without an FPU the native domain is Q1.31 (`NativeElem = i32`): 24/32-bit audio, 150–191 dB against an `f64` oracle. `auto-q31` forces Q1.31 on any target; passing an `&mut [i32]` workspace with `q31` selects Q1.31 per instance on FPU hosts. Legacy Q1.15 engines (`Q15*`) remain available for explicit manual use behind the opt-in `q15` / `q15-fft` / `q15-nonuniform` features and are never compiled or selected by `auto`. FPU-less `auto` builds link no `f32` engine, no Q1.15 engine, no soft-float routine and no decimal-to-float table (CI-guarded on the ESP32-C6 harness).
 
 ---
 
@@ -107,7 +107,7 @@ All core engines are mono; use one instance per channel, or the `auto` stereo wr
 
 ¹ The output for an input block is produced in the same call. A host that delivers fewer than `B` samples per callback adds `B` samples of framing delay, which is why the hybrid and NUPC engines exist.
 
-> **Large FFTs, Viterbi optimizer & time-distributed transforms (#14, #15, #16, #23)**: every `f32` FFT backend supports `N ∈ {64..=16384}` (`B ∈ {32..=8192}`), `fft_q31` (default FPU-less) and `fft_q15` (legacy opt-in) support `N ∈ {64..=2048}` (`B ∈ {32..=1024}`), `NonUniformPlan::optimize` finds globally optimal causal NUPC schedules under `CostModel` and `ClearancePolicy` with zero heap allocation, and `RtFft` / `fft_q31` / `fft_q15` time-distribute RFFT/CMAC/IFFT across each stage's causal clearance with power-of-two `2 * B_s` output delay rings. Remaining roadmap tracks (#17–#24) are documented in [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+> **Large FFTs, Viterbi optimizer & time-distributed transforms (#14, #15, #16, #23)**: every `f32` FFT backend supports `N ∈ {64..=16384}` (`B ∈ {32..=8192}`), the fixed-point engines run on `rtfft::q31` with `N ∈ {64..=2048}` (`B ∈ {32..=1024}`), `NonUniformPlan::optimize` finds globally optimal causal NUPC schedules under `CostModel` and `ClearancePolicy` with zero heap allocation, and `RtFft` / `rtfft::q31` time-distribute RFFT/CMAC/IFFT across each stage's causal clearance with power-of-two `2 * B_s` output delay rings. Remaining roadmap tracks (#17–#24) are documented in [`docs/ROADMAP.md`](./docs/ROADMAP.md).
 
 ---
 
@@ -129,15 +129,14 @@ Typed errors (`FirError`) cover truncation, unsupported formats, non-finite samp
 
 | Feature | Enables | Adds `std`? |
 | :--- | :--- | :---: |
-| `auto` *(default)* | `Convolver`, `StereoConvolver`, `Workspace`; implies `nonuniform` (and Q1.31 / `fft_q31` automatically on FPU-less targets, zero Q1.15) | No |
-| `q31-fft` | Public 32-bit-mantissa Q1.31 / BFP-32 real FFT (`dsp::fixed::fft_q31`, `N64..=N2048`, `2,052 B` ROM, burst & staged) and Q1.31 helpers; zero Q1.15 dependency | No |
-| `q31` | `q31::{Q31DirectConvolver, Q31UniformConvolver, Q31HybridConvolver, Q31NonUniformConvolver}`, `AutoElem for i32`; implies `nonuniform` and `q31-fft` (zero Q1.15 dependency) | No |
+| `auto` *(default)* | `Convolver`, `StereoConvolver`, `Workspace`; implies `nonuniform` and `rtfft/q31` (the Q1.31 engines are selected and linked only on FPU-less targets, zero Q1.15) | No |
+| `q31` | `q31::{Q31DirectConvolver, Q31UniformConvolver, Q31HybridConvolver, Q31NonUniformConvolver}`, `AutoElem for i32`, Q1.31 conversion helpers; implies `nonuniform` and `rtfft/q31` (zero Q1.15 dependency) | No |
 | `auto-q31` | Forces the Q1.31 auto domain on any target (already the FPU-less default) | No |
 | `q31-approx-direct` | **Opt-in, not bit-exact**: in the Q1.31 domain `Convolver` runs the approximate `Q31ApproxDirect` engine (about 2.7x faster on the ESP32-C6) for Type I filters up to 256 taps that it accepts; reported in `info().engine`. Features unify across a dependency graph, so a library should not enable it for its users ([docs](./docs/Q31-APPROX-DIRECT.md)) | No |
 | `compact-fft-rom` | Replaces `RtFft`'s default `163,616 B` twiddle ROM (`65,504 B` `W^1` + `98,112 B` packed `TW_R4_PKT`) with a `16,388 B` quarter-wave ROM for Flash-constrained FPU MCUs | No |
 | `nonuniform` | `NonUniformConvolver`, `NonUniformPlan`, `NonUniformBudget`, `NonUniformScheduler` | No |
 | `q15` | *(Legacy opt-in)* `Q15DirectConvolver` and Q1.15 helpers (manual use only) | No |
-| `q15-fft` | *(Legacy opt-in)* BFP `rfft_q15_bfp_with_scratch` / `irfft_q15_bfp_with_scratch` (`N64..=N2048`, `1,026 B` ROM) and `Q15UniformConvolver` (manual use only) | No |
+| `q15-fft` | *(Legacy opt-in)* `Q15UniformConvolver` (`B ∈ {32..=1024}`) on `rtfft::q31` (manual use only). The standalone Q1.15 FFT is `rtfft::q15` (`rtfft` feature `q15`) | No |
 | `q15-nonuniform` | *(Legacy opt-in)* `Q15NonUniformConvolver` (manual use only) | No |
 | `std` | Runtime CPU detection (`Backend::auto()`) | Yes |
 
@@ -205,8 +204,8 @@ More: [`examples/`](./examples) (`auto_from_artifact`, `deadline_admission`, `di
 | Backend | Crate / Feature | Precision | Supported `N` | SIMD transform | External scratch | ROM / Peak stack |
 | :--- | :--- | :--- | :--- | :---: | :--- | :--- |
 | **`RtFft`** | `rtfft` (re-exported as `rtconv_simd::fft::RtFft`, the default engine) | `f32` | `64..=16384` | Yes (`rtcore_dsp::simd`, Stockham Radix-4/8; scalar on RISC-V) | `N` `f32` (`256 B`–`64 KiB`) | `163,616 B` ROM (`16,388 B` with `compact-fft-rom`) / `< 256 B` stack |
-| **`fft_q31` (BFP-32 real-packed)** | `rtconv-simd` (`q31-fft`) | Q1.31 `i32` mantissa + `i32` exp | `64..=2048` | No (FPU-free `i32×i32→i64` butterflies) | `N + 2` fwd / `2N + 2` inv `i32` | `2,052 B` ROM / `< 512 B` stack |
-| **`fft_q15` (BFP radix-2)** | `rtconv-simd` (`q15-fft`, opt-in) | Q1.15 mantissa + `i8` exp | `64..=2048` | No (FPU-free `i32` butterflies) | `2N` `i32` / `4N` `i16` (`in ws`) | `1,026 B` ROM / `< 512 B` stack (engines) |
+| **`rtfft::q31` (BFP-32 radix-4, real-packed)** | `rtfft` (`q31`; enabled by `q31`, `auto` and `q15-fft`) | Q1.31 `i32` mantissa + `i32` exp | `64..=2048` | No (FPU-free `i32×i32→i64` butterflies) | `N + 2` fwd / `2N + 2` inv `i32` | `2,052 B` ROM / `< 512 B` stack |
+| **`rtfft::q15` (BFP-16)** | `rtfft` (`q15`, standalone; no `rtconv-simd` engine uses it) | Q1.15 mantissa + `i8` exp | `64..=2048` | No (FPU-free `i32` butterflies) | see `rtfft` | `1,026 B` ROM |
 | **`NativeFft`** | `rtconv-kernels-native` (`native-kernels`, opt-in workspace crate) | `f32` | `64..=16384` | Yes (vendored `pffft v1.3.2`, x86-64 SSE + AArch64/NEON) | `2N + 3` `f32` | ~128 KB setup (`malloc`) / 0 allocs in audio callback (`Linux glibc` verified on x86-64 & `ubuntu-24.04-arm`) |
 | **`EspDspFft`** | `rtconv-kernels-esp-dsp` (`esp-dsp-pie` / `esp-dsp-ansi`, opt-in `#![no_std]` workspace crate) | `f32` | `64..=16384` | No (`xesploop` + RV32F; ESP32-P4 `xespv` is integer-only) | `N + 3` `f32` | `72 KiB` `.rodata` / `0 B` heap (`#![no_std]`, zero-alloc) |
 
@@ -260,20 +259,20 @@ How to read it. The ESP32-C6 has no FPU and 160 MHz: with 64-sample callbacks it
 
 ### Numerical accuracy (`HOST_TESTED`)
 
-Measured with `tests/fft_backends_suite.rs`, `tests/fixed_fft_q31.rs`, `tests/adversarial_reference.rs`, `tests/aes17_audio_metrics.rs`, and `tests/auto_convolver.rs`.
+Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `tests/aes17_audio_metrics.rs`, and `tests/auto_convolver.rs`.
 
 - **`f32` FFT `f64` DFT oracle (`N64..=N16384`, all `f32` backends):** forward SNR **`132.5–143.0 dB`**, roundtrip SNR **`131.9–140.1 dB`** (`> 120 dB` gate).
-- **Q1.31 / BFP-32 `fft_q31` (`N64..=N2048`, FPU-less default):** forward SNR **`158.8–163.5 dB`** at `0 dBFS`, roundtrip SNR **`143.3–161.9 dB`**, **bit-exact** at `−60 dBFS`, Parseval relative error **`<= 3.62e-9`**; `Q31HybridConvolver` reaches `>= 154 dB` at `0 dBFS` and `>= 121 dB` at `−40 dBFS` with wide intermediate staging (`±2^61`) preventing partial-sum saturation.
+- **Q1.31 / BFP-32 on `rtfft::q31` (`N64..=N2048`, FPU-less default):** the transform itself is verified in `rtfft` (`160.7–164.2 dB` forward, `157.0–162.9 dB` round-trip SNR at `0 dBFS`); `Q31HybridConvolver` reaches `>= 154 dB` at `0 dBFS` and `>= 121 dB` at `−40 dBFS` with wide intermediate staging (`±2^61`) preventing partial-sum saturation.
 - **`f32` engines** (all backends, IR lengths `1..=131,072`, random host fragmentation `1..3·B`): SNR **`> 100 dB`** against an independent `f64` oracle (`131.77 dB` on 131,072-tap NUPC up to `N16384`).
 - **AES17-style stimulus (`997 Hz` @ `48 kHz`; oracle-null residual, not an AES17 conformance claim) with the ITU-R BS.1770-5 Annex 2 true peak read by a test meter**:
   - `f32` (`N512..=N16384`): SNR/THD+N **`127.9–135.9 dB`** across `−60 / −1 / 0 dBFS`, DR **`193.4–201.8 dB`** at `−60 dBFS`, zero overshoot.
-  - Legacy opt-in `Q1.15` (`N64..=N2048`): at `−60 dBFS`, input-block BFP preserves **`97.87–98.65 dB` DR** (`0.00 dB` loss vs Q1.15 ceiling). Backed by the shared 32-bit-mantissa `fft_q31` core (issue #23), at `−1 dBFS` a pure tone is limited by the 16-bit BFP storage of the partition spectra (`81.89 dB` unity impulse at `N=64`, previously `76.72 dB`), and a 4,096-tap rePhase-style FIR on noise reaches **`82.36 dB`** against an `85.18 dB` output-rounding ceiling (previously `72.00 dB`).
+  - Legacy opt-in `Q1.15` (`N64..=N2048`): at `−60 dBFS`, input-block BFP preserves **`97.87–98.65 dB` DR** (`0.00 dB` loss vs Q1.15 ceiling). Backed by the shared 32-bit-mantissa `rtfft::q31` core (issue #23), at `−1 dBFS` a pure tone is limited by the 16-bit BFP storage of the partition spectra (`81.88 dB` unity impulse at `N=64`), and a 4,096-tap rePhase-style FIR on noise reaches **`82.36 dB`** against an `85.18 dB` output-rounding ceiling.
 - **Legacy opt-in `Q15Uniform` / `Q15NonUniform`** (decaying 1,500-tap IR):
 
   | Input level | Partitioned | NonUniform | Q1.15 output-rounding ceiling |
   | :--- | ---: | ---: | ---: |
-  | 0 dBFS | 68.75 dB | 69.58 dB | 70.38 dB |
-  | −20 dBFS | 50.38 dB | 50.40 dB | 50.40 dB |
+  | 0 dBFS | 70.24 dB | 70.31 dB | 70.38 dB |
+  | −20 dBFS | 50.40 dB | 50.40 dB | 50.40 dB |
   | −40 dBFS | 30.53 dB | 30.53 dB | 30.53 dB |
 
 ---

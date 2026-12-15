@@ -429,11 +429,11 @@ pub const EXPECTED_APPROX: u64 = 0xef9a_5399_0c2b_e59b;
 /// Output hashes computed on the host (`tests/esp32c6_device_scenarios.rs` asserts them), in
 /// the order of [`SCENARIOS`]. The device must reproduce every one.
 pub const EXPECTED: [u64; 7] = [
-    0xd5a049248c1516a2, // auto_q31_2048_i32 (Q31Hybrid B = 64, selected by the C6 cost model)
+    0x6633b488a0a76122, // auto_q31_2048_i32 (Q31Hybrid B = 64, selected by the C6 cost model)
     0xdb93a6d007741614, // xover_q31_255_folded
     0xdb93a6d007741614, // xover_q31_255_unfolded (identical by construction)
-    0x7ede4d4e3bc3f867, // nupc_q31_1024
+    0xa70abd04caedd503, // nupc_q31_1024
     0xdc3424b3af20b20e, // nupc_q15_1024
-    0xa632d2bb678a3620, // nupc_q31_2048
-    0x27e4a69f6956b421, // nupc_q15_2048
+    0xf1b8856bcc4924d2, // nupc_q31_2048
+    0xb86927a301f6bf80, // nupc_q15_2048
 ];

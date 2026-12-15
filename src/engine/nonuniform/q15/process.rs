@@ -5,14 +5,14 @@
 //! for [`Q15NonUniformConvolver`].
 
 use super::{Q15NonUniformConvolver, RING_FRAC_BITS, ring_load, ring_store};
-use crate::dsp::fixed::fft_q31::{
-    Q31FftState, acc_i64_to_q31_spectrum_in_place, q31_irfft_sample, q31_irfft_step, q31_rfft_step,
-    q31_spectrum_to_q15, scale_rne_sat,
-};
 use crate::dsp::fixed::q15::round_even_sat_q15_from_i64;
 use crate::dsp::fixed::spectral::{cmac_guard_bits, cmac_partition, exp_to_word};
 use crate::error::ConvError;
 use crate::plan::StageWorkItem;
+use rtfft::q31::raw::{
+    Q31FftState, acc_i64_to_q31_spectrum_in_place, q31_irfft_sample, q31_irfft_step, q31_rfft_step,
+    q31_spectrum_to_q15, scale_rne_sat,
+};
 
 /// Runs forward-transform `steps` of one FDL stage in place inside its accumulator region
 /// (`acc_off`, `8 * bins` words) from the shared overlap-save window at `time_off`, and on the

@@ -5,9 +5,6 @@
 
 use super::{Q31NonUniformConvolver, Q31NonUniformMemoryReq, Q31StageLayout};
 use crate::dsp::fft::FftSize;
-use crate::dsp::fixed::fft_q31::{
-    Q31FftState, ZERO_SPECTRUM_EXP, fft_q31_supports_size, q31_fft_steps,
-};
 use crate::dsp::fixed::spectral::{prepare_partition_q31, q31_storage_bits};
 use crate::engine::direct::q31::q31_product_shift_with;
 use crate::error::ConvError;
@@ -16,6 +13,7 @@ use crate::plan::{
     BudgetVerdict, MAX_NONUNIFORM_STAGES, NonUniformBudget, NonUniformPlan, NonUniformScheduler,
     NonUniformStageKind,
 };
+use rtfft::q31::raw::{Q31FftState, ZERO_SPECTRUM_EXP, fft_q31_supports_size, q31_fft_steps};
 
 impl<'a> Q31NonUniformConvolver<'a> {
     /// Exact `&mut [i32]` workspace requirements for a validated [`NonUniformPlan`].

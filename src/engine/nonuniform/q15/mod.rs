@@ -10,11 +10,11 @@
 mod layout;
 mod process;
 
-use crate::dsp::fixed::fft_q31::{Q31FftState, ZERO_SPECTRUM_EXP};
 use crate::dsp::fixed::spectral::exp_to_word;
 #[cfg(doc)]
 use crate::plan::NonUniformBudget;
 use crate::plan::{BudgetVerdict, MAX_NONUNIFORM_STAGES, NonUniformPlan, NonUniformScheduler};
+use rtfft::q31::raw::{Q31FftState, ZERO_SPECTRUM_EXP};
 
 /// Extra fractional bits carried by FDL stage outputs in the causal delay rings (`Q1.23` in
 /// `i32`, stored as two `i16` words). All stage contributions and the direct head are summed

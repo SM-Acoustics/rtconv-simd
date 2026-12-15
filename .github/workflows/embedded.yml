@@ -37,8 +37,8 @@ jobs:
         run: cargo build --release --lib --no-default-features --target ${{ matrix.target }}
       - name: Default features (auto + NUPC; Q1.31 on FPU-less targets, no Q1.15)
         run: cargo build --release --lib --target ${{ matrix.target }}
-      - name: Public Q1.31 BFP real FFT standalone (q31-fft)
-        run: cargo build --release --lib --no-default-features --features q31-fft --target ${{ matrix.target }}
+      - name: Opt-in manual Q1.15 FDL engine without NUPC (q15-fft)
+        run: cargo build --release --lib --no-default-features --features q15-fft --target ${{ matrix.target }}
       - name: Opt-in manual Q1.15 stack without auto (q15-nonuniform)
         run: cargo build --release --lib --no-default-features --features q15-nonuniform --target ${{ matrix.target }}
       - name: Q1.31 engines and forced Q1.31 auto domain (q31 / auto-q31)

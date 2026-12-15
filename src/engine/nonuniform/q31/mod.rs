@@ -25,10 +25,10 @@
 mod layout;
 mod process;
 
-use crate::dsp::fixed::fft_q31::{Q31FftState, ZERO_SPECTRUM_EXP};
 #[cfg(doc)]
 use crate::plan::NonUniformBudget;
 use crate::plan::{BudgetVerdict, MAX_NONUNIFORM_STAGES, NonUniformPlan, NonUniformScheduler};
+use rtfft::q31::raw::{Q31FftState, ZERO_SPECTRUM_EXP};
 
 /// Fractional bits of the `i64` stage-output rings (`Q16.47`): 16 bits below the Q1.31 LSB so
 /// head and stages are rounded to the output grid exactly once.

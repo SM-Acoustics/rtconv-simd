@@ -12,21 +12,21 @@
 //! Per block: forward real FFT of the overlap-save window → Q1.15 BFP slot; exponent-aligned
 //! complex multiply-accumulate of all partitions into exact `i64` accumulators with guard bits
 //! ([`cmac_guard_bits`]); in-place normalization of the accumulators to `i32` mantissas
-//! ([`crate::dsp::fixed::fft_q31::acc_i64_to_q31_spectrum_in_place`]) and inverse real FFT inside
+//! ([`rtfft::q31::raw::acc_i64_to_q31_spectrum_in_place`]) and inverse real FFT inside
 //! the same accumulator region. No intermediate 16-bit requantization of the result spectrum.
 
 #[cfg(feature = "q15-fft")]
 use crate::dsp::fixed::block_float::{TapSource, load_i64_from_i16, store_i64_to_i16};
-#[cfg(feature = "q15-fft")]
-use crate::dsp::fixed::fft_q31::q31_spectrum_to_q15;
-use crate::dsp::fixed::fft_q31::{Q31FftState, ZERO_SPECTRUM_EXP, q31_fft_steps, q31_rfft_step};
 use crate::dsp::fixed::round_shift_even_i64;
+#[cfg(feature = "q15-fft")]
+use rtfft::q31::raw::q31_spectrum_to_q15;
+use rtfft::q31::raw::{Q31FftState, ZERO_SPECTRUM_EXP, q31_fft_steps, q31_rfft_step};
 
 /// `i16` words of the forward transform buffer for FFT length `n` (`2 · (N + 2)`).
 #[cfg(feature = "q15-fft")]
 #[inline]
 pub(crate) const fn rfft_buf_i16(n: usize) -> usize {
-    2 * crate::dsp::fixed::fft_q31::q31_rfft_words(n)
+    2 * rtfft::q31::raw::q31_rfft_words(n)
 }
 
 /// `i16` words that the in-place inverse transform needs inside an accumulator region
@@ -34,7 +34,7 @@ pub(crate) const fn rfft_buf_i16(n: usize) -> usize {
 #[cfg(feature = "q15-fft")]
 #[inline]
 pub(crate) const fn irfft_buf_i16(n: usize) -> usize {
-    2 * crate::dsp::fixed::fft_q31::q31_irfft_words(n)
+    2 * rtfft::q31::raw::q31_irfft_words(n)
 }
 
 /// Stores an exponent in an `i16` workspace word (saturating; real exponents are tiny).
@@ -162,7 +162,7 @@ pub(crate) fn prepare_partition_q31(
             e = v;
         }
     }
-    crate::dsp::fixed::fft_q31::q31_spectrum_to_i32(buf, n, e, bits, re, im)
+    rtfft::q31::raw::q31_spectrum_to_i32(buf, n, e, bits, re, im)
 }
 
 /// Accumulates one `i32`-mantissa partition product `X·H` into the `i64` accumulators at

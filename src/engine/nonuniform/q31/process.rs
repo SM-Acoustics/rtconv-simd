@@ -5,15 +5,15 @@
 //! for [`Q31NonUniformConvolver`].
 
 use super::{Q31NonUniformConvolver, RING_FRAC_BITS, ring_load, ring_store};
-use crate::dsp::fixed::fft_q31::{
-    acc_i64_to_q31_spectrum_in_place, q31_irfft_sample, q31_irfft_step, q31_rfft_step,
-    q31_spectrum_to_i32, scale_rne_sat,
-};
 use crate::dsp::fixed::round_shift_even_i64;
 use crate::dsp::fixed::spectral::cmac_partition_q31;
 use crate::engine::direct::q31::round_sat_q31_sym;
 use crate::error::ConvError;
 use crate::plan::StageWorkItem;
+use rtfft::q31::raw::{
+    acc_i64_to_q31_spectrum_in_place, q31_irfft_sample, q31_irfft_step, q31_rfft_step,
+    q31_spectrum_to_i32, scale_rne_sat,
+};
 
 impl<'a> Q31NonUniformConvolver<'a> {
     /// Processes an arbitrary-length block of Q1.31 samples (`input.len() == output.len()`).

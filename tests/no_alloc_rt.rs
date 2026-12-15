@@ -545,88 +545,6 @@ fn verify_auto() {
     assert_zero_alloc("auto::stereo::reset", || stereo.reset());
 }
 
-#[cfg(rtconv_fft_q31)]
-fn verify_fixed_fft_q31() {
-    use rtconv_simd::dsp::fixed::fft_q31::{
-        Q31StagedFftState, fft_q31_staged_steps, irfft_q31_bfp_step_with_scratch,
-        irfft_q31_bfp_with_scratch, irfft_q31_scratch_len_i32, rfft_q31_bfp_step_with_scratch,
-        rfft_q31_bfp_with_scratch, rfft_q31_scratch_len_i32,
-    };
-    use rtconv_simd::fft::FftSize;
-
-    for &size in &[
-        FftSize::N64,
-        FftSize::N256,
-        FftSize::N512,
-        FftSize::N1024,
-        FftSize::N2048,
-    ] {
-        let n = size.len();
-        let bins = size.bins();
-        let x = vec![1i32 << 28; n];
-        let mut re = vec![0i32; bins];
-        let mut im = vec![0i32; bins];
-        let mut out = vec![0i32; n];
-        let mut sc_fwd = vec![0i32; rfft_q31_scratch_len_i32(size)];
-        let mut sc_inv = vec![0i32; irfft_q31_scratch_len_i32(size)];
-
-        assert_zero_alloc("fixed_fft_q31::rfft_irfft", || {
-            let exp = rfft_q31_bfp_with_scratch(size, &x, &mut re, &mut im, &mut sc_fwd).unwrap();
-            let sats =
-                irfft_q31_bfp_with_scratch(size, &re, &im, exp, &mut out, &mut sc_inv).unwrap();
-            black_box((sats, &out));
-        });
-
-        assert_zero_alloc("fixed_fft_q31::staged_steps", || {
-            let steps = fft_q31_staged_steps(size);
-            let mut fstate = Q31StagedFftState::new();
-            let mut exp = 0i32;
-            for step in 0..steps {
-                let t_in: &[i32] = if step == 0 { &x } else { &[] };
-                let (r_out, i_out): (&mut [i32], &mut [i32]) = if step + 1 == steps {
-                    (&mut re, &mut im)
-                } else {
-                    (&mut [], &mut [])
-                };
-                if let Some(e) = rfft_q31_bfp_step_with_scratch(
-                    size,
-                    step,
-                    t_in,
-                    r_out,
-                    i_out,
-                    &mut sc_fwd,
-                    &mut fstate,
-                )
-                .unwrap()
-                {
-                    exp = e;
-                }
-            }
-            let mut istate = Q31StagedFftState::new();
-            let mut sats = 0u64;
-            for step in 0..steps {
-                let (sr, si): (&[i32], &[i32]) = if step == 0 { (&re, &im) } else { (&[], &[]) };
-                let t_out: &mut [i32] = if step + 1 == steps { &mut out } else { &mut [] };
-                if let Some(s) = irfft_q31_bfp_step_with_scratch(
-                    size,
-                    step,
-                    sr,
-                    si,
-                    exp,
-                    t_out,
-                    &mut sc_inv,
-                    &mut istate,
-                )
-                .unwrap()
-                {
-                    sats = s;
-                }
-            }
-            black_box((sats, &out));
-        });
-    }
-}
-
 #[cfg(rtconv_q31)]
 fn verify_fixed_q31() {
     use rtconv_simd::nonuniform::NonUniformPlan;
@@ -893,70 +811,8 @@ fn verify_large_ffts_f32(backend: Backend) {
 }
 
 #[cfg(feature = "q15-fft")]
-fn verify_large_ffts_q15() {
-    use rtconv_simd::dsp::fixed::{
-        Q15StagedFftState, fixed_fft_scratch_len_i32, fixed_fft_staged_steps,
-        irfft_q15_bfp_step_with_scratch, irfft_q15_bfp_with_scratch,
-        rfft_q15_bfp_step_with_scratch, rfft_q15_bfp_with_scratch,
-    };
-    use rtconv_simd::fft::FftSize;
+fn verify_fixed_q15_partitioned_n2048() {
     use rtconv_simd::q15::{Q15UniformConfig, Q15UniformConvolver};
-
-    for &size in &[FftSize::N512, FftSize::N1024, FftSize::N2048] {
-        let n = size.len();
-        let bins = size.bins();
-        let x = vec![4096i16; n];
-        let mut re = vec![0i16; bins];
-        let mut im = vec![0i16; bins];
-        let mut out = vec![0i16; n];
-        let mut sc = vec![0i32; fixed_fft_scratch_len_i32(size)];
-        assert_zero_alloc("fixed_fft_large::rfft_irfft", || {
-            let exp = rfft_q15_bfp_with_scratch(size, &x, &mut re, &mut im, &mut sc).unwrap();
-            let sats = irfft_q15_bfp_with_scratch(size, &re, &im, exp, &mut out, &mut sc).unwrap();
-            black_box((sats, &out));
-        });
-        assert_zero_alloc("fixed_fft_large::staged_steps", || {
-            let steps = fixed_fft_staged_steps(size);
-            let mut fstate = Q15StagedFftState::new();
-            let mut exp = 0i8;
-            for step in 0..steps {
-                let t_in: &[i16] = if step == 0 { &x } else { &[] };
-                if let Some(e) = rfft_q15_bfp_step_with_scratch(
-                    size,
-                    step,
-                    t_in,
-                    &mut re,
-                    &mut im,
-                    &mut sc,
-                    &mut fstate,
-                )
-                .unwrap()
-                {
-                    exp = e;
-                }
-            }
-            let mut istate = Q15StagedFftState::new();
-            let mut sats = 0u64;
-            for step in 0..steps {
-                let t_out: &mut [i16] = if step + 1 == steps { &mut out } else { &mut [] };
-                if let Some(s) = irfft_q15_bfp_step_with_scratch(
-                    size,
-                    step,
-                    &re,
-                    &im,
-                    exp,
-                    t_out,
-                    &mut sc,
-                    &mut istate,
-                )
-                .unwrap()
-                {
-                    sats = s;
-                }
-            }
-            black_box((sats, &out));
-        });
-    }
 
     let ir = vec![64i16; 2048];
     let input = vec![4096i16; 1024];
@@ -1143,11 +999,9 @@ fn main() {
     #[cfg(feature = "q15-fft")]
     verify_fixed_q15_partitioned();
     #[cfg(feature = "q15-fft")]
-    verify_large_ffts_q15();
+    verify_fixed_q15_partitioned_n2048();
     #[cfg(feature = "q15-nonuniform")]
     verify_fixed_q15_nonuniform();
-    #[cfg(rtconv_fft_q31)]
-    verify_fixed_fft_q31();
     #[cfg(feature = "auto")]
     verify_auto();
     #[cfg(rtconv_q31)]

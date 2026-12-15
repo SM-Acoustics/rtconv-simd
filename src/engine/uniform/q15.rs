@@ -13,13 +13,13 @@
 //! partition spectra and the output sample (see `crate::dsp::fixed::spectral`).
 
 use crate::dsp::fixed::block_float::{Q31Taps, TapSource};
-use crate::dsp::fixed::fft_q15::fixed_fft_supports_size;
-use crate::dsp::fixed::fft_q31::{
-    Q31FftState, acc_i64_to_q31_spectrum_in_place, q31_fft_steps, q31_irfft_sample, q31_irfft_step,
-    q31_rfft_step, q31_spectrum_to_q15, scale_rne_sat,
-};
 use crate::dsp::fixed::spectral::{
     cmac_guard_bits, cmac_partition, exp_to_word, irfft_buf_i16, prepare_partition, rfft_buf_i16,
+};
+use rtfft::q31::raw::fft_q31_supports_size;
+use rtfft::q31::raw::{
+    Q31FftState, acc_i64_to_q31_spectrum_in_place, q31_fft_steps, q31_irfft_sample, q31_irfft_step,
+    q31_rfft_step, q31_spectrum_to_q15, scale_rne_sat,
 };
 const _: () = assert!(irfft_buf_i16(2048) <= 8 * (2048 / 2 + 1));
 use crate::dsp::fft::{FftSize, size_for_block};
@@ -97,7 +97,7 @@ impl<'a> Q15UniformConvolver<'a> {
             return Err(ConvError::EmptyIr);
         }
         let fft = size_for_block(config.block_size)?;
-        if !fixed_fft_supports_size(fft) {
+        if !fft_q31_supports_size(fft) {
             return Err(ConvError::UnsupportedFftSize {
                 fft_size: fft.len(),
             });
@@ -209,7 +209,7 @@ impl<'a> Q15UniformConvolver<'a> {
         workspace[..req.total_i16].fill(0);
         // Empty FDL slots carry the zero-spectrum exponent so they never set the alignment.
         for e in &mut workspace[fdl_exp_off..fdl_exp_off + p_total] {
-            *e = exp_to_word(crate::dsp::fixed::fft_q31::ZERO_SPECTRUM_EXP);
+            *e = exp_to_word(rtfft::q31::raw::ZERO_SPECTRUM_EXP);
         }
 
         let active_partitions = ir.len().div_ceil(b);
@@ -377,7 +377,7 @@ impl<'a> Q15UniformConvolver<'a> {
         self.workspace[self.fdl_re_off..self.fdl_re_off + part_bins].fill(0);
         self.workspace[self.fdl_im_off..self.fdl_im_off + part_bins].fill(0);
         self.workspace[self.fdl_exp_off..self.fdl_exp_off + self.num_partitions]
-            .fill(exp_to_word(crate::dsp::fixed::fft_q31::ZERO_SPECTRUM_EXP));
+            .fill(exp_to_word(rtfft::q31::raw::ZERO_SPECTRUM_EXP));
         self.workspace[self.acc_off..self.acc_off + 8 * self.bins].fill(0);
         self.fdl_head = 0;
         self.saturation_count = 0;
