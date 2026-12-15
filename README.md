@@ -7,7 +7,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **[`UNDER DEVELOPMENT`]** **A zero-latency, zero-allocation convolution engine in pure Rust, from AVX2/NEON desktops to FPU-less RISC-V microcontrollers. Hand it coefficients from anywhere (a slice, a generator, a measurement, a file) and it delivers what the platform it runs on can sustain.**
 
-`#![no_std]` · `#![forbid(unsafe_code)]` · no heap (`alloc` is never used) · MSRV `1.89.0` · `MPL-2.0`
+`#![no_std]` · `#![forbid(unsafe_code)]` · no heap (`alloc` is never used) · MSRV `1.93.0` · `MPL-2.0`
 
 `rtconv-simd` (library crate `rtconv_simd`) is a real-time FIR convolution **engine**: the part of an audio product that turns an impulse response into samples, and nothing else. It provides:
 
@@ -301,7 +301,7 @@ Measured with `tests/fft_backends_suite.rs`, `tests/adversarial_reference.rs`, `
 
 | Target | Build | Tests | Hardware | Numeric path |
 | :--- | :--- | :--- | :---: | :--- |
-| **Linux x86-64** | `CI_VERIFIED` (stable + MSRV 1.89.0, incl. `rtconv-kernels-native` & `esp-dsp-ansi`) | `CI_VERIFIED` | `CI_HOST_ONLY`; cost-model calibration, Stockham/PR #61 benches and exchange cost `HOST_ONLY` on a Ryzen 3 PRO 2300U under WSL2 | SSE2/SSE4.2/AVX2+FMA + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
+| **Linux x86-64** | `CI_VERIFIED` (stable + MSRV 1.93.0, incl. `rtconv-kernels-native` & `esp-dsp-ansi`) | `CI_VERIFIED` | `CI_HOST_ONLY`; cost-model calibration, Stockham/PR #61 benches and exchange cost `HOST_ONLY` on a Ryzen 3 PRO 2300U under WSL2 | SSE2/SSE4.2/AVX2+FMA + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
 | **Linux / Android AArch64 (NEON)** | `CI_VERIFIED` (`ubuntu-24.04-arm`, core NEON + `rtconv-kernels-native` + `esp-dsp-ansi`) | `CI_VERIFIED` (incl. `no_alloc_rt` & `no_c_alloc`) + `DEVICE_VERIFIED` | `DEVICE_VERIFIED` on Motorola Moto G53 5G (`SM4350-AC`, Cortex-A76 BIG `cpu7` + Cortex-A55 LITTLE): Stockham NEON, FMLS CMAC, cache-tiled FDL, `NativeFft` Tier 1 | NEON + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
 | **Windows x86-64** (MSVC & GNU) | `CI_VERIFIED` + `HOST_TESTED` | `CI_VERIFIED` + `HOST_TESTED` | `HOST_ONLY` | SSE2/SSE4.2/AVX2+FMA + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
 | **macOS Apple Silicon** | `CI_VERIFIED` | `CI_VERIFIED` | `CI_HOST_ONLY` | NEON + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
