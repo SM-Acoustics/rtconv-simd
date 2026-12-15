@@ -41,7 +41,7 @@ pub struct Capabilities {
     /// Selected SIMD backend label.
     pub simd_backend: &'static str,
     /// Whether vector SIMD instructions are actually executed for FIR/CMAC kernels
-    /// (`false` when scalar override or `fearless_simd::Fallback` is active).
+    /// (`false` when scalar override or the scalar `rtcore_dsp` fallback ISA is active).
     pub simd_active: bool,
     /// Active FFT backend label (or `"none"` for `DirectConvolver`).
     pub fft_backend: &'static str,

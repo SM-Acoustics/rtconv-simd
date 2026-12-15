@@ -3,7 +3,10 @@
 
 //! Public API surface, `Capabilities`, submodules, and feature-flag contract tests.
 
-use rtconv_simd::fft::{Backend, FftEngine, FftSize, Level, MicroFft, RtFft, RtFftPlan};
+mod common;
+
+use common::monolithic::MonolithicFft;
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft, size_for_block};
 use rtconv_simd::{
     Capabilities, ConvError, DirectConfig, DirectConvolver, EngineKind, FilterBank, Fir, FirError,
     HybridConfig, HybridConvolver, MimoConfig, MimoConvolver, TailMode, UniformConfig,
@@ -16,7 +19,7 @@ fn test_capabilities_distinguish_scalar_vs_simd_and_fft_simd() {
     let scalar = Backend::scalar();
     assert!(scalar.is_scalar());
     assert!(!scalar.is_simd());
-    let _: Level = scalar.level();
+    assert_eq!(scalar.name(), "scalar-reference");
 
     let dcfg = DirectConfig { max_ir_len: 8 };
     let mut dws = [0.0f32; 16];
@@ -27,12 +30,12 @@ fn test_capabilities_distinguish_scalar_vs_simd_and_fft_simd() {
     assert!(!dcaps.fft_is_simd);
     assert_eq!(dcaps.latency_samples, 0);
 
-    let micro = MicroFft::new();
-    assert!(!micro.is_simd_accelerated());
-    assert_eq!(micro.scratch_len_f32(FftSize::N64), 64);
+    let micro = MonolithicFft::new();
+    assert!(!micro.is_simd());
+    assert_eq!(micro.scratch_len(FftSize::N64), 64);
     for size in FftSize::ALL {
         assert!(micro.supports_size(size));
-        assert_eq!(micro.scratch_len_f32(size), size.len());
+        assert_eq!(micro.scratch_len(size), size.len());
     }
 
     let pcfg = UniformConfig {
@@ -49,16 +52,16 @@ fn test_capabilities_distinguish_scalar_vs_simd_and_fft_simd() {
     assert_eq!(pcaps.block_size, Some(32));
     assert_eq!(pcaps.fft_size, Some(64));
 
-    let fixed_sc = RtFft::new(scalar);
-    assert!(!fixed_sc.is_simd_accelerated());
-    assert_eq!(fixed_sc.scratch_len_f32(FftSize::N64), 64);
+    let fixed_sc = RtFft::with_backend(scalar.into());
+    assert!(!fixed_sc.is_simd());
+    assert_eq!(fixed_sc.scratch_len(FftSize::N64), 64);
     #[cfg(feature = "compact-fft-rom")]
-    assert_eq!(RtFft::rom_table_bytes(), 16_388);
+    assert_eq!(RtFft::rom_bytes(), 16_388);
     #[cfg(not(feature = "compact-fft-rom"))]
-    assert_eq!(RtFft::rom_table_bytes(), 163_616);
+    assert_eq!(RtFft::rom_bytes(), 163_616);
     for size in FftSize::ALL {
         assert!(fixed_sc.supports_size(size));
-        assert_eq!(fixed_sc.scratch_len_f32(size), size.len());
+        assert_eq!(fixed_sc.scratch_len(size), size.len());
     }
 
     let hcfg = HybridConfig::new(64, 128);
@@ -78,8 +81,20 @@ fn test_capabilities_distinguish_scalar_vs_simd_and_fft_simd() {
 
 #[test]
 fn test_ergonomic_constructors_and_submodules() {
-    let fft = RtFft::auto();
-    let plan: RtFftPlan = fft.plan(FftSize::N64);
+    let fft = RtFft::new();
+    let plan = fft.plan(FftSize::N64);
+    assert_eq!(size_for_block(32), Ok(FftSize::N64));
+    assert_eq!(size_for_block(8192), Ok(FftSize::N16384));
+    assert_eq!(
+        size_for_block(48),
+        Err(ConvError::InvalidBlockSize { block_size: 48 })
+    );
+    assert_eq!(
+        size_for_block(usize::MAX),
+        Err(ConvError::InvalidBlockSize {
+            block_size: usize::MAX
+        })
+    );
     assert_eq!(plan.size(), FftSize::N64);
     assert_eq!(plan.bins(), 33);
     let mut time = [0.0f32; 64];
@@ -176,7 +191,7 @@ fn test_checked_arithmetic_overflow_fails_cleanly() {
     .unwrap_err();
     assert_eq!(err, ConvError::ArithmeticOverflow);
 
-    let fft = MicroFft::new();
+    let fft = MonolithicFft::new();
     let err = UniformConvolver::memory_requirements(
         UniformConfig {
             block_size: 64,

@@ -23,7 +23,7 @@ fn ref_convolve_f64(ir: &[f32], input: &[f32]) -> Vec<f32> {
 fn test_set_tail_spreading_rejects_mid_cycle_transition() {
     let ir: Vec<f32> = (0..512).map(|k| (-0.01 * k as f32).exp() * 0.2).collect();
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,
@@ -72,7 +72,7 @@ fn test_hybrid_spread_arbitrary_and_partial_block_sizes() {
     let reference = ref_convolve_f64(&ir, &input);
 
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,

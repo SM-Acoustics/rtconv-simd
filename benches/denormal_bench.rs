@@ -30,7 +30,7 @@ fn time_us<F: FnMut()>(mut f: F) -> f64 {
 fn run(label: &str, ir: &[f32], level: f32) {
     let backend = Backend::auto();
     let taps = ir.len();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,

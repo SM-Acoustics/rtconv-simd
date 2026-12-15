@@ -28,7 +28,7 @@ pub enum Direction {
 pub enum Layout {
     /// Canonical: `N / 2` interleaved complex values (`re[k], im[k]`), with the real DC value in
     /// the real part of entry 0 and the real Nyquist value in its imaginary part (the same packing
-    /// as `microfft`). Costs a reorder pass inside pffft.
+    /// as `rtfft`). Costs a reorder pass inside pffft.
     Ordered,
     /// pffft's internal SIMD-friendly order: opaque, only meaningful to
     /// [`Setup::zconvolve_accumulate`], [`Setup::reorder`] and the backward unordered transform.

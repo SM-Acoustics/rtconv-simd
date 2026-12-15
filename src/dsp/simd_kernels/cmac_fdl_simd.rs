@@ -7,13 +7,12 @@ use super::cmac_basic::cmac_vec;
 use super::cmac_fdl_tiled::{
     accum_fdl_seg_2p_vec, accum_fdl_seg_stream_vec, cmac_fdl_seg_vec_tiled,
 };
-use fearless_simd::{Level, Simd, dispatch};
-use fearless_simd_macros::simd;
+use rtcore_dsp::simd::{Backend, Isa, Kernel};
 
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn cmac_fdl_seg_vec<S: Simd>(
-    simd: S,
+fn cmac_fdl_seg_vec<I: Isa>(
+    isa: I,
     acc_re: &mut [f32],
     acc_im: &mut [f32],
     fdl_re: &[f32],
@@ -24,20 +23,20 @@ fn cmac_fdl_seg_vec<S: Simd>(
     seg_p: usize,
 ) {
     if seg_p == 1 {
-        cmac_vec(simd, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im);
+        cmac_vec(isa, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im);
     } else if bins <= 257 && seg_p >= 4 {
-        cmac_fdl_seg_vec_tiled(simd, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im, bins);
+        cmac_fdl_seg_vec_tiled(isa, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im, bins);
     } else if bins <= 513 {
-        accum_fdl_seg_2p_vec(simd, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im, bins);
+        accum_fdl_seg_2p_vec(isa, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im, bins);
     } else {
-        accum_fdl_seg_stream_vec(simd, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im, bins);
+        accum_fdl_seg_stream_vec(isa, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im, bins);
     }
 }
 
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn cmac_fdl_range_vec<S: Simd>(
-    simd: S,
+fn cmac_fdl_range_vec<I: Isa>(
+    isa: I,
     acc_re: &mut [f32],
     acc_im: &mut [f32],
     fdl_re: &[f32],
@@ -72,7 +71,7 @@ fn cmac_fdl_range_vec<S: Simd>(
         let ia_end = (start_p + seg_a) * bins;
 
         cmac_fdl_seg_vec(
-            simd,
+            isa,
             &mut acc_re[..n],
             &mut acc_im[..n],
             &fdl_re[fa_start..fa_end],
@@ -86,7 +85,7 @@ fn cmac_fdl_range_vec<S: Simd>(
             let fb_start = (num_partitions - seg_b) * bins;
             let ib_end = limit * bins;
             cmac_fdl_seg_vec(
-                simd,
+                isa,
                 &mut acc_re[..n],
                 &mut acc_im[..n],
                 &fdl_re[fb_start..total],
@@ -111,7 +110,7 @@ fn cmac_fdl_range_vec<S: Simd>(
             && h_off + bins <= ir_im.len()
         {
             cmac_vec(
-                simd,
+                isa,
                 acc_re,
                 acc_im,
                 &fdl_re[x_off..x_off + bins],
@@ -129,44 +128,53 @@ fn cmac_fdl_range_vec<S: Simd>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[simd]
-fn cmac_fdl_impl<S: Simd>(
-    simd: S,
-    acc_re: &mut [f32],
-    acc_im: &mut [f32],
-    fdl_re: &[f32],
-    fdl_im: &[f32],
-    ir_re: &[f32],
-    ir_im: &[f32],
+/// One FDL range: partitions `[start_p, end_p)` against the ring read backwards from
+/// `ring_start_idx`.
+struct FdlRange<'a> {
+    acc_re: &'a mut [f32],
+    acc_im: &'a mut [f32],
+    fdl_re: &'a [f32],
+    fdl_im: &'a [f32],
+    ir_re: &'a [f32],
+    ir_im: &'a [f32],
     num_partitions: usize,
     bins: usize,
-    fdl_head: usize,
-) {
-    if num_partitions == 0 || bins == 0 {
-        return;
-    }
-    cmac_fdl_range_vec(
-        simd,
-        acc_re,
-        acc_im,
-        fdl_re,
-        fdl_im,
-        ir_re,
-        ir_im,
-        num_partitions,
-        bins,
-        fdl_head,
-        0,
-        num_partitions,
-    );
+    ring_start_idx: usize,
+    start_p: usize,
+    end_p: usize,
 }
 
-/// Accumulates all FDL partitions in a single `dispatch!` call.
+impl Kernel for FdlRange<'_> {
+    type Output = ();
+    #[inline(always)]
+    fn run<I: Isa>(self, isa: I) {
+        if self.num_partitions == 0 || self.bins == 0 || self.start_p >= self.end_p {
+            return;
+        }
+        let limit = self.end_p.min(self.num_partitions);
+        let ring_start = self.ring_start_idx % self.num_partitions;
+        cmac_fdl_range_vec(
+            isa,
+            self.acc_re,
+            self.acc_im,
+            self.fdl_re,
+            self.fdl_im,
+            self.ir_re,
+            self.ir_im,
+            self.num_partitions,
+            self.bins,
+            ring_start,
+            self.start_p,
+            limit,
+        );
+    }
+}
+
+/// Accumulates all FDL partitions in a single dispatch.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn cmac_fdl_simd(
-    level: Level,
+    backend: Backend,
     acc_re: &mut [f32],
     acc_im: &mut [f32],
     fdl_re: &[f32],
@@ -177,46 +185,7 @@ pub fn cmac_fdl_simd(
     bins: usize,
     fdl_head: usize,
 ) {
-    dispatch!(
-        level,
-        simd => cmac_fdl_impl(
-            simd,
-            acc_re,
-            acc_im,
-            fdl_re,
-            fdl_im,
-            ir_re,
-            ir_im,
-            num_partitions,
-            bins,
-            fdl_head
-        )
-    );
-}
-
-#[simd]
-#[allow(clippy::too_many_arguments)]
-fn cmac_fdl_range_impl<S: Simd>(
-    simd: S,
-    acc_re: &mut [f32],
-    acc_im: &mut [f32],
-    fdl_re: &[f32],
-    fdl_im: &[f32],
-    ir_re: &[f32],
-    ir_im: &[f32],
-    num_partitions: usize,
-    bins: usize,
-    ring_start_idx: usize,
-    start_p: usize,
-    end_p: usize,
-) {
-    if num_partitions == 0 || bins == 0 || start_p >= end_p {
-        return;
-    }
-    let limit = end_p.min(num_partitions);
-    let ring_start = ring_start_idx % num_partitions;
-    cmac_fdl_range_vec(
-        simd,
+    backend.dispatch(FdlRange {
         acc_re,
         acc_im,
         fdl_re,
@@ -225,17 +194,17 @@ fn cmac_fdl_range_impl<S: Simd>(
         ir_im,
         num_partitions,
         bins,
-        ring_start,
-        start_p,
-        limit,
-    );
+        ring_start_idx: fdl_head,
+        start_p: 0,
+        end_p: num_partitions,
+    });
 }
 
-/// Accumulates a partition sub-range `[start_p, end_p)` in a single `dispatch!` call.
+/// Accumulates a partition sub-range `[start_p, end_p)` in a single dispatch.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn cmac_fdl_range_simd(
-    level: Level,
+    backend: Backend,
     acc_re: &mut [f32],
     acc_im: &mut [f32],
     fdl_re: &[f32],
@@ -248,21 +217,17 @@ pub fn cmac_fdl_range_simd(
     start_p: usize,
     end_p: usize,
 ) {
-    dispatch!(
-        level,
-        simd => cmac_fdl_range_impl(
-            simd,
-            acc_re,
-            acc_im,
-            fdl_re,
-            fdl_im,
-            ir_re,
-            ir_im,
-            num_partitions,
-            bins,
-            ring_start_idx,
-            start_p,
-            end_p
-        )
-    );
+    backend.dispatch(FdlRange {
+        acc_re,
+        acc_im,
+        fdl_re,
+        fdl_im,
+        ir_re,
+        ir_im,
+        num_partitions,
+        bins,
+        ring_start_idx,
+        start_p,
+        end_p,
+    });
 }

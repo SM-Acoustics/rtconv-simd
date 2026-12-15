@@ -34,7 +34,7 @@ fn auto_max_block_test(taps: usize, ceiling: usize) -> usize {
 fn actual_engine_len_f32(taps: usize) -> usize {
     match select_f32(taps) {
         SelectedEngine::Hybrid { block_size } => {
-            let fft = RtFft::new(Backend::scalar());
+            let fft = RtFft::with_backend(Backend::scalar().into());
             HybridConvolver::memory_requirements(
                 HybridConfig {
                     head_len: block_size,
@@ -48,7 +48,7 @@ fn actual_engine_len_f32(taps: usize) -> usize {
             .total_f32
         }
         SelectedEngine::NonUniform => {
-            let fft = RtFft::new(Backend::scalar());
+            let fft = RtFft::with_backend(Backend::scalar().into());
             let max_b = auto_max_block_test(taps, 8192);
             let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(taps, max_b)];
             let (plan, _) = NonUniformPlan::optimize_with_max_block_size(

@@ -4,7 +4,7 @@
 //! Backend selection, made once at setup: `scalar`, `rust-simd`, `native` or `auto`.
 
 use rtconv_simd::ConvError;
-use rtconv_simd::fft::{Backend as SimdBackend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::fft::{Backend as SimdBackend, FftEngine, FftSize, RtFft};
 
 #[cfg(feature = "native-kernels")]
 use crate::fft_backend::NativeFft;
@@ -13,9 +13,9 @@ use crate::fft_backend::NativeFft;
 ///
 /// | Choice | Transform | Spectral multiply-accumulate |
 /// | :--- | :--- | :--- |
-/// | `Scalar` | `MicroFft` | scalar Rust (the reference oracle) |
-/// | `RustSimd` | `RtFft` | `fearless_simd` |
-/// | `Native` | pffft ([`NativeFft`](crate::NativeFft)) | `fearless_simd` |
+/// | `Scalar` | `RtFft` on the scalar reference | scalar Rust (the reference oracle) |
+/// | `RustSimd` | `RtFft` on the detected SIMD backend | `rtcore_dsp::simd` |
+/// | `Native` | pffft ([`NativeFft`](crate::NativeFft)) | `rtcore_dsp::simd` |
 /// | `Auto` | as `RustSimd` (see below) | as `RustSimd` |
 ///
 /// ## The `Auto` rule
@@ -35,7 +35,7 @@ use crate::fft_backend::NativeFft;
 pub enum BackendChoice {
     /// Scalar Rust.
     Scalar,
-    /// The repository's `fearless_simd` backend.
+    /// The Rust SIMD backend (`rtfft` and the `rtcore_dsp::simd` kernels).
     RustSimd,
     /// pffft transforms (feature `native-kernels`).
     Native,
@@ -49,7 +49,7 @@ pub enum BackendChoice {
 pub enum BackendKind {
     /// Scalar Rust.
     Scalar,
-    /// `fearless_simd`.
+    /// `rtfft` and the `rtcore_dsp::simd` kernels.
     RustSimd,
     /// pffft transforms.
     Native,
@@ -59,9 +59,9 @@ pub enum BackendKind {
 /// engine can be declared once. Static `match` dispatch: no allocation, no trait object.
 #[derive(Debug)]
 pub enum AnyFft {
-    /// `microfft`.
-    Scalar(MicroFft),
-    /// `RtFft`.
+    /// `RtFft` on the scalar reference.
+    Scalar(RtFft),
+    /// `RtFft` on a SIMD backend.
     RustSimd(RtFft),
     /// pffft.
     #[cfg(feature = "native-kernels")]
@@ -95,22 +95,22 @@ impl AnyFft {
 // silently drop the staged transform of `RtFft`.
 impl FftEngine for AnyFft {
     fn name(&self) -> &'static str {
-        delegate!(self, fft => fft.name())
+        delegate!(self, fft => FftEngine::name(fft))
     }
 
-    fn is_simd_accelerated(&self) -> bool {
-        delegate!(self, fft => fft.is_simd_accelerated())
+    fn is_simd(&self) -> bool {
+        delegate!(self, fft => FftEngine::is_simd(fft))
     }
 
     fn supports_size(&self, size: FftSize) -> bool {
-        delegate!(self, fft => fft.supports_size(size))
+        delegate!(self, fft => FftEngine::supports_size(fft, size))
     }
 
-    fn scratch_len_f32(&self, size: FftSize) -> usize {
-        delegate!(self, fft => fft.scratch_len_f32(size))
+    fn scratch_len(&self, size: FftSize) -> usize {
+        delegate!(self, fft => FftEngine::scratch_len(fft, size))
     }
 
-    fn rfft_forward(
+    fn forward(
         &self,
         size: FftSize,
         time_in: &[f32],
@@ -118,10 +118,10 @@ impl FftEngine for AnyFft {
         spec_im: &mut [f32],
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
-        delegate!(self, fft => fft.rfft_forward(size, time_in, spec_re, spec_im, scratch))
+        delegate!(self, fft => FftEngine::forward(fft, size, time_in, spec_re, spec_im, scratch))
     }
 
-    fn rfft_inverse(
+    fn inverse(
         &self,
         size: FftSize,
         spec_re: &[f32],
@@ -129,22 +129,22 @@ impl FftEngine for AnyFft {
         time_out: &mut [f32],
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
-        delegate!(self, fft => fft.rfft_inverse(size, spec_re, spec_im, time_out, scratch))
+        delegate!(self, fft => FftEngine::inverse(fft, size, spec_re, spec_im, time_out, scratch))
     }
 
-    fn supports_staged_fft(&self) -> bool {
-        delegate!(self, fft => fft.supports_staged_fft())
+    fn supports_staged(&self) -> bool {
+        delegate!(self, fft => FftEngine::supports_staged(fft))
     }
 
-    fn staged_forward_steps(&self, size: FftSize) -> usize {
-        delegate!(self, fft => fft.staged_forward_steps(size))
+    fn forward_steps(&self, size: FftSize) -> usize {
+        delegate!(self, fft => FftEngine::forward_steps(fft, size))
     }
 
-    fn staged_inverse_steps(&self, size: FftSize) -> usize {
-        delegate!(self, fft => fft.staged_inverse_steps(size))
+    fn inverse_steps(&self, size: FftSize) -> usize {
+        delegate!(self, fft => FftEngine::inverse_steps(fft, size))
     }
 
-    fn rfft_forward_step(
+    fn forward_step(
         &self,
         size: FftSize,
         step: usize,
@@ -153,10 +153,10 @@ impl FftEngine for AnyFft {
         spec_im: &mut [f32],
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
-        delegate!(self, fft => fft.rfft_forward_step(size, step, time_in, spec_re, spec_im, scratch))
+        delegate!(self, fft => FftEngine::forward_step(fft, size, step, time_in, spec_re, spec_im, scratch))
     }
 
-    fn rfft_inverse_step(
+    fn inverse_step(
         &self,
         size: FftSize,
         step: usize,
@@ -165,7 +165,7 @@ impl FftEngine for AnyFft {
         time_out: &mut [f32],
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
-        delegate!(self, fft => fft.rfft_inverse_step(size, step, spec_re, spec_im, time_out, scratch))
+        delegate!(self, fft => FftEngine::inverse_step(fft, size, step, spec_re, spec_im, time_out, scratch))
     }
 }
 
@@ -187,13 +187,13 @@ pub fn select(choice: BackendChoice) -> Result<Backend, ConvError> {
     match choice {
         BackendChoice::Scalar => Ok(Backend {
             simd: SimdBackend::scalar(),
-            fft: AnyFft::Scalar(MicroFft::new()),
+            fft: AnyFft::Scalar(RtFft::scalar()),
         }),
         BackendChoice::RustSimd | BackendChoice::Auto => {
             let simd = SimdBackend::detect_or_baseline();
             Ok(Backend {
                 simd,
-                fft: AnyFft::RustSimd(RtFft::new(simd)),
+                fft: AnyFft::RustSimd(RtFft::with_backend(simd.into())),
             })
         }
         BackendChoice::Native => native(),

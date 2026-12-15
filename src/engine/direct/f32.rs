@@ -7,7 +7,7 @@
 //! reverse-indexed circular buffer so both the impulse response and history
 //! segments are traversed in forward unit-stride order for SIMD dot products.
 
-use crate::dsp::backend::Backend;
+use crate::dsp::Backend;
 use crate::dsp::simd_kernels::{
     copy_flush_tiny, dot_product_scalar, dot_two_segments_simd, fir_block_scalar, fir_block_simd,
     flush_tiny,
@@ -152,7 +152,7 @@ impl<'a> DirectConvolver<'a> {
                 + dot_product_scalar(&ir_active[first_len..ir_len], &hist_active[..pos])
         } else {
             dot_two_segments_simd(
-                self.backend.level(),
+                self.backend,
                 &ir_active[..first_len],
                 &hist_active[pos..ir_len],
                 &ir_active[first_len..ir_len],
@@ -179,7 +179,7 @@ impl<'a> DirectConvolver<'a> {
             fir_block_scalar(ir_active, hist_active, &mut self.write_pos, input, output);
         } else {
             fir_block_simd(
-                self.backend.level(),
+                self.backend,
                 ir_active,
                 hist_active,
                 &mut self.write_pos,

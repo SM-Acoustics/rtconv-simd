@@ -11,9 +11,9 @@
 
 mod process;
 
-use crate::dsp::backend::Backend;
-use crate::dsp::fft::{FftEngine, FftSize};
-use crate::dsp::simd_fft::RtFft;
+use crate::dsp::Backend;
+use crate::dsp::fft::RtFft;
+use crate::dsp::fft::{FftEngine, FftSize, size_for_block};
 use crate::engine::{Capabilities, EngineKind};
 use crate::error::ConvError;
 
@@ -32,7 +32,7 @@ pub struct MimoConfig {
 
 impl MimoConfig {
     /// Workspace words for this configuration given the FFT backend's scratch length
-    /// (`FftEngine::scratch_len_f32`), as a `const fn` for static sizing.
+    /// (`FftEngine::scratch_len`), as a `const fn` for static sizing.
     pub const fn workspace_len(&self, fft_scratch_len: usize) -> usize {
         let b = self.block_size;
         let n = 2 * b;
@@ -94,12 +94,12 @@ pub struct MimoConvolver<'a, F: FftEngine = RtFft> {
 impl<'a> MimoConvolver<'a, RtFft> {
     /// Required `&mut [f32]` workspace elements for `config` using [`RtFft`].
     pub fn workspace_len(config: MimoConfig) -> Result<usize, ConvError> {
-        Ok(Self::memory_requirements(config, &RtFft::auto())?.total_f32)
+        Ok(Self::memory_requirements(config, &RtFft::new())?.total_f32)
     }
 
-    /// Initializes a silent [`MimoConvolver`] with [`Backend::auto()`] and [`RtFft::auto()`].
+    /// Initializes a silent [`MimoConvolver`] with [`Backend::auto()`] and [`RtFft::new()`].
     pub fn prepare_auto(config: MimoConfig, workspace: &'a mut [f32]) -> Result<Self, ConvError> {
-        Self::prepare(config, workspace, Backend::auto(), RtFft::auto())
+        Self::prepare(config, workspace, Backend::auto(), RtFft::new())
     }
 }
 
@@ -112,7 +112,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
         if config.inputs == 0 || config.outputs == 0 {
             return Err(ConvError::InvalidNonUniformConfig);
         }
-        let fft_size = FftSize::from_block_size(config.block_size)?;
+        let fft_size = size_for_block(config.block_size)?;
         if !fft.supports_size(fft_size) {
             return Err(ConvError::UnsupportedFftSize {
                 fft_size: fft_size.len(),
@@ -120,7 +120,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
         }
         let b = config.block_size;
         let n = fft_size.len();
-        let bins = fft_size.spectrum_bins();
+        let bins = fft_size.bins();
         let partitions = config
             .max_ir_len
             .checked_add(b - 1)
@@ -146,7 +146,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
             .checked_mul(b)
             .and_then(|v| v.checked_add(n))
             .and_then(|v| v.checked_add(2 * bins))
-            .and_then(|v| v.checked_add(fft.scratch_len_f32(fft_size)))
+            .and_then(|v| v.checked_add(fft.scratch_len(fft_size)))
             .ok_or(ConvError::ArithmeticOverflow)?;
         let total_f32 = ir_spectra_f32
             .checked_add(fdl_spectra_f32)
@@ -186,7 +186,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
         let bins = req.spectrum_bins;
         let plane = req.partitions * bins;
         let paths = config.inputs * config.outputs;
-        let scratch_len = fft.scratch_len_f32(req.fft_size);
+        let scratch_len = fft.scratch_len(req.fft_size);
         let (ir_re, rest) = workspace.split_at_mut(paths * plane);
         let (ir_im, rest) = rest.split_at_mut(paths * plane);
         let (fdl_re, rest) = rest.split_at_mut(config.inputs * plane);
@@ -271,7 +271,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
             simd_backend: self.backend.name(),
             simd_active: self.backend.is_simd_active(),
             fft_backend: self.fft.name(),
-            fft_is_simd: self.fft.is_simd_accelerated(),
+            fft_is_simd: self.fft.is_simd(),
             block_size: Some(self.block_size),
             fft_size: Some(self.fft_size.len()),
             max_ir_len: self.max_ir_len,

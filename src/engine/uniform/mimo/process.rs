@@ -57,7 +57,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
             }
             flush_tiny_in_place(&mut self.time_buf[..chunk]);
             let off = base + p * self.bins;
-            self.fft.rfft_forward(
+            self.fft.forward(
                 self.fft_size,
                 self.time_buf,
                 &mut self.ir_re[off..off + self.bins],
@@ -122,7 +122,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
             copy_flush_tiny(&mut self.time_buf[b..2 * b], x);
             prev.copy_from_slice(&self.time_buf[b..2 * b]);
             let off = i * self.plane + self.fdl_head * self.bins;
-            self.fft.rfft_forward(
+            self.fft.forward(
                 self.fft_size,
                 self.time_buf,
                 &mut self.fdl_re[off..off + self.bins],
@@ -155,7 +155,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
                     );
                 } else {
                     cmac_fdl_simd(
-                        self.backend.level(),
+                        self.backend,
                         self.acc_re,
                         self.acc_im,
                         &self.fdl_re[fdl.clone()],
@@ -170,7 +170,7 @@ impl<'a, F: FftEngine> MimoConvolver<'a, F> {
             }
             flush_tiny_in_place(self.acc_re);
             flush_tiny_in_place(self.acc_im);
-            self.fft.rfft_inverse(
+            self.fft.inverse(
                 self.fft_size,
                 self.acc_re,
                 self.acc_im,

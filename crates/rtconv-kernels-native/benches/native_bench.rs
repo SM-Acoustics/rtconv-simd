@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Scalar Rust vs Rust SIMD (`fearless_simd`) vs pffft, on this host.
+//! Scalar Rust vs Rust SIMD (`rtfft` and `rtcore_dsp::simd`) vs pffft, on this host.
 //!
 //! Sections: transform pair, spectral multiply-accumulate, FFI boundary, per-callback latency of
 //! `UniformConvolver` and `NonUniformConvolver`. `pffft Tier 2` is a **reference loop only**
@@ -23,7 +23,7 @@ use rtconv_kernels_native_sys as ffi;
 use rtconv_simd::dsp::simd_kernels::{
     cmac_fdl_scalar, cmac_fdl_simd, copy_flush_tiny, flush_tiny_in_place,
 };
-use rtconv_simd::fft::{Backend as SimdBackend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::fft::{Backend as SimdBackend, FftEngine, FftSize, RtFft};
 use rtconv_simd::nonuniform::{
     NonUniformConfig, NonUniformConvolver, NonUniformPlan, NonUniformStageConfig,
 };
@@ -105,14 +105,14 @@ fn four_lane_backend() -> Option<SimdBackend> {
 
 /// One forward plus one inverse through the `FftEngine` contract.
 fn contract_pair(fft: &dyn FftEngine, size: FftSize) -> f64 {
-    let (n, bins) = (size.len(), size.spectrum_bins());
+    let (n, bins) = (size.len(), size.bins());
     let x = noise(n, 1);
     let (mut re, mut im, mut y) = (vec![0.0; bins], vec![0.0; bins], vec![0.0; n]);
-    let mut scratch = vec![0.0; fft.scratch_len_f32(size)];
+    let mut scratch = vec![0.0; fft.scratch_len(size)];
     ns_per_call(|| {
-        fft.rfft_forward(size, black_box(&x), &mut re, &mut im, &mut scratch)
+        fft.forward(size, black_box(&x), &mut re, &mut im, &mut scratch)
             .unwrap();
-        fft.rfft_inverse(size, &re, &im, black_box(&mut y), &mut scratch)
+        fft.inverse(size, &re, &im, black_box(&mut y), &mut scratch)
             .unwrap();
     })
 }
@@ -162,12 +162,14 @@ fn transforms(simd: SimdBackend) {
         FftSize::N16384,
     ] {
         let setup = Setup::new_real(size.len()).unwrap();
-        let four = four_lane_backend().map_or(f64::NAN, |b| contract_pair(&RtFft::new(b), size));
+        let four = four_lane_backend().map_or(f64::NAN, |b| {
+            contract_pair(&RtFft::with_backend(b.into()), size)
+        });
         println!(
             "| {} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
             size.len(),
-            contract_pair(&MicroFft::new(), size),
-            contract_pair(&RtFft::new(simd), size),
+            contract_pair(&RtFft::scalar(), size),
+            contract_pair(&RtFft::with_backend(simd.into()), size),
             four,
             contract_pair(&native, size),
             raw_pair(&setup, Layout::Ordered),
@@ -206,7 +208,7 @@ fn spectral_mac(simd: SimdBackend) {
                         0,
                     ),
                     Some(b) => cmac_fdl_simd(
-                        b.level(),
+                        b,
                         &mut ar,
                         &mut ai,
                         black_box(&xr),

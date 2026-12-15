@@ -34,7 +34,8 @@
 
 mod common;
 
-use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft, RtFft};
+use common::monolithic::MonolithicFft;
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft};
 use rtconv_simd::{UniformConfig, UniformConvolver};
 use std::f64::consts::PI;
 
@@ -250,11 +251,14 @@ fn run_f32_aes17_for_backend<F: FftEngine + Clone>(label: &str, fft: F) {
 }
 
 #[test]
-fn aes17_f32_large_ffts_simd_and_microfft() {
+fn aes17_f32_large_ffts_simd_and_monolithic() {
     let backend = Backend::detect_or_baseline();
-    run_f32_aes17_for_backend("SimdFixedFft(Auto)", RtFft::new(backend));
-    run_f32_aes17_for_backend("SimdFixedFft(Scalar)", RtFft::new(Backend::scalar()));
-    run_f32_aes17_for_backend("MicroFft", MicroFft::new());
+    run_f32_aes17_for_backend("SimdFixedFft(Auto)", RtFft::with_backend(backend.into()));
+    run_f32_aes17_for_backend(
+        "SimdFixedFft(Scalar)",
+        RtFft::with_backend(Backend::scalar().into()),
+    );
+    run_f32_aes17_for_backend("MonolithicFft", MonolithicFft::new());
 }
 
 #[cfg(feature = "q15-fft")]

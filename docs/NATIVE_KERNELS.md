@@ -43,13 +43,13 @@ conv.process_block(input, output)?;
 `NativeFft` can also be passed directly to any engine generic over `FftEngine`: uniform, hybrid,
 non-uniform, MIMO and `FilterBank`. `auto::Convolver` does not take a custom backend and keeps using
 `RtFft`. Only the transforms are native: the spectral multiply-accumulate of the engines is the
-Rust kernel (`fearless_simd`, or scalar with `BackendChoice::Scalar`).
+Rust kernel (`rtcore_dsp::simd`, or scalar with `BackendChoice::Scalar`).
 
 ## Selection and the `auto` rule
 
 | Choice | Transform | Without `native-kernels` | With `native-kernels` |
 | :--- | :--- | :--- | :--- |
-| `Scalar` | `MicroFft` (and scalar spectral kernels) | same | same |
+| `Scalar` | `RtFft` on the scalar reference (and scalar spectral kernels) | same | same |
 | `RustSimd` | `RtFft` | same | same |
 | `Native` | pffft | error `BackendUnavailable` (never a silent fallback) | `NativeFft` |
 | `Auto` (default) | **`RustSimd`** | `RustSimd` | **`RustSimd`** |
@@ -80,8 +80,8 @@ explicitly. The rule is pinned by `auto_is_rust_simd_whether_or_not_native_is_co
 | :--- | :--- |
 | `Setup::transform`, `Setup::transform_in_place`, `RealFft::transform`, either layout, either direction | **no**: `Backward(Forward(x)) = N * x` |
 | `Setup::zconvolve_accumulate` | multiplies by the `scaling` argument, nothing else |
-| `NativeFft::rfft_inverse` (the `FftEngine` contract) | **yes**, `1 / N`, as every Rust backend |
-| `NativeFft::rfft_forward` | no, as every Rust backend |
+| `NativeFft::inverse` (the `FftEngine` contract) | **yes**, `1 / N`, as every Rust backend |
+| `NativeFft::forward` | no, as every Rust backend |
 
 Tests: `raw_transforms_are_not_normalized_on_any_path`,
 `every_backend_keeps_the_spectrum_layout_and_normalizes_the_inverse`.
@@ -442,13 +442,13 @@ workspace crates wraps a pinned subset of **`espressif/esp-dsp` v1.8.2** (Apache
 - **Honest ISA scope on ESP32-P4:** ESP32-P4's 128-bit PIE SIMD extension (`xespv`) is **integer-only**
   (`s8`/`u8`/`s16`/`u16`/`sc16`). Every `f32` `*_arp4.S` kernel in `esp-dsp v1.8.2` emits `0` `esp.v*`
   instructions and accelerates via hardware zero-overhead loops (`xesploop`: `esp.lp.setup`) plus
-  hand-scheduled RV32F (`flw`/`fmadd.s`/`fnmsub.s`/`fsw`). Consequently `EspDspFft::is_simd_accelerated()`
+  hand-scheduled RV32F (`flw`/`fmadd.s`/`fnmsub.s`/`fsw`). Consequently `EspDspFft::is_simd()`
   returns `false`. Q1.15/`sc16` PIE is deliberately excluded because 16-bit audio does not meet this
   repository's precision targets.
 - **Zero global state & zero `malloc` on ESP32-P4 (`esp-dsp-pie`):** calls `dsps_fft2r_fc32_arp4_`,
   `dsps_fft4r_fc32_arp4_` and `dsps_dotprod_f32_arp4` directly with 16-byte-aligned `.rodata` twiddle
   tables (`32 KiB` bit-reversed radix-2 + `24 KiB` linear radix-4 + `16 KiB` quarter-wave real untangle),
-  `scratch_len_f32(size) == size.len() + 3` (guarantees internal 16-byte alignment for any 4-byte-aligned
+  `scratch_len(size) == size.len() + 3` (guarantees internal 16-byte alignment for any 4-byte-aligned
   caller slice, satisfying C `fc32_t`'s 8-byte union alignment under UBSan), and `0 B` per instance
   (`Send + Sync + Copy`). `esp-dsp-pie` is refused on any target whose `target_arch != "riscv32"` and
   uses `-march=rv32imafc_zicsr_zifencei_xespv_xesploop -mabi=ilp32f -ffp-contract=off`.

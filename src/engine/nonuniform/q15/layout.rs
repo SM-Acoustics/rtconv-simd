@@ -43,7 +43,7 @@ impl<'a> Q15NonUniformConvolver<'a> {
                             fft_size: st.fft_size,
                         });
                     }
-                    let bins = fft.spectrum_bins();
+                    let bins = fft.bins();
                     let part_bins = st
                         .num_partitions
                         .checked_mul(bins)
@@ -194,7 +194,7 @@ impl<'a> Q15NonUniformConvolver<'a> {
                 }
                 NonUniformStageKind::Fdl => {
                     let fft = FftSize::from_len(st.fft_size)?;
-                    let bins = fft.spectrum_bins();
+                    let bins = fft.bins();
                     let part_bins = st.num_partitions * bins;
                     let dlen = stage_delay_ring_len(st.block_size)?;
                     let defer_samples = st

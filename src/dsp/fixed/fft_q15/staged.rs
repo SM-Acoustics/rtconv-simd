@@ -34,7 +34,7 @@ pub fn rfft_q15_bfp_step_with_scratch(
     if step >= total_steps {
         return Err(ConvError::InvalidStateTransition);
     }
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     if spec_re.len() != bins || spec_im.len() != bins {
         return Err(ConvError::MismatchedBufferLength {
             expected: bins,
@@ -125,7 +125,7 @@ pub fn irfft_q15_bfp_step_with_scratch(
         return Err(ConvError::InvalidStateTransition);
     }
     let half = size.half_len();
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     let req_scratch = fixed_fft_scratch_len_i32(size);
     if scratch.len() < req_scratch {
         return Err(ConvError::WorkspaceTooSmall {

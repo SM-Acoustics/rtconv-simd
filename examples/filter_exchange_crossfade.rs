@@ -15,7 +15,7 @@ fn main() {
     let ir_b = [1.0f32, -0.5, 0.25, -0.125];
 
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = UniformConfig {
         block_size: block,
         max_ir_len: 128,

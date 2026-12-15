@@ -3,7 +3,7 @@
 
 //! Single-input crossover from a multi-channel FIR artifact.
 
-use crate::dsp::backend::Backend;
+use crate::dsp::Backend;
 use crate::dsp::fft::FftEngine;
 use crate::engine::uniform::mimo::{MimoConfig, MimoConvolver};
 use crate::error::ConvError;

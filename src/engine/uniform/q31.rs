@@ -17,7 +17,7 @@
 //! nearest even) and one final round-to-nearest-even per output sample, with symmetric
 //! saturation to `±(2^31 − 1)`.
 
-use crate::dsp::fft::FftSize;
+use crate::dsp::fft::size_for_block;
 use crate::dsp::fixed::fft_q31::{
     Q31FftState, ZERO_SPECTRUM_EXP, acc_i64_to_q31_spectrum_in_place, fft_q31_supports_size,
     q31_fft_steps, q31_irfft_sample, q31_irfft_step, q31_rfft_step, q31_spectrum_to_i32,
@@ -96,14 +96,14 @@ impl<'a> Q31UniformConvolver<'a> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
-        let fft = FftSize::from_block_size(config.block_size)?;
+        let fft = size_for_block(config.block_size)?;
         if !fft_q31_supports_size(fft) {
             return Err(ConvError::UnsupportedFftSize {
                 fft_size: fft.len(),
             });
         }
         let n = fft.len();
-        let bins = fft.spectrum_bins();
+        let bins = fft.bins();
         let num_partitions = config.max_ir_len.div_ceil(config.block_size);
         let part_bins = num_partitions
             .checked_mul(bins)

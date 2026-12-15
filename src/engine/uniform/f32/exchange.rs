@@ -77,7 +77,7 @@ impl<'a> FilterBank<'a> {
         req.ir_spectra_f32
             .checked_add(2 * req.spectrum_bins)
             .and_then(|v| v.checked_add(n))
-            .and_then(|v| v.checked_add(fft.scratch_len_f32(req.fft_size)))
+            .and_then(|v| v.checked_add(fft.scratch_len(req.fft_size)))
             .ok_or(ConvError::ArithmeticOverflow)
     }
 
@@ -102,7 +102,7 @@ impl<'a> FilterBank<'a> {
         let (acc_re, rest) = rest.split_at_mut(bins);
         let (acc_im, rest) = rest.split_at_mut(bins);
         let (time_buf, rest) = rest.split_at_mut(n);
-        let (fft_scratch, _) = rest.split_at_mut(fft.scratch_len_f32(req.fft_size));
+        let (fft_scratch, _) = rest.split_at_mut(fft.scratch_len(req.fft_size));
         for s in [&mut *ir_re, ir_im, acc_re, acc_im, time_buf, fft_scratch] {
             s.fill(0.0);
         }
@@ -149,7 +149,7 @@ impl<'a> FilterBank<'a> {
             self.time_buf.fill(0.0);
             copy_flush_tiny(&mut self.time_buf[..end - start], &ir[start..end]);
             let off = p * self.bins;
-            fft.rfft_forward(
+            fft.forward(
                 self.fft_size,
                 self.time_buf,
                 &mut self.ir_re[off..off + self.bins],
@@ -280,7 +280,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
             );
         } else {
             cmac_fdl_simd(
-                self.backend.level(),
+                self.backend,
                 self.acc_re,
                 self.acc_im,
                 self.fdl_re,
@@ -292,7 +292,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
                 self.fdl_head,
             );
             cmac_fdl_simd(
-                self.backend.level(),
+                self.backend,
                 next.acc_re,
                 next.acc_im,
                 self.fdl_re,
@@ -312,7 +312,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
         crossfade_spectra(self.acc_re, self.acc_im, next.acc_re, next.acc_im);
         flush_tiny_in_place(self.acc_re);
         flush_tiny_in_place(self.acc_im);
-        self.fft.rfft_inverse(
+        self.fft.inverse(
             self.fft_size,
             self.acc_re,
             self.acc_im,

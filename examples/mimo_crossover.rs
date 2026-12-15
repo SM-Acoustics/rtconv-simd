@@ -21,7 +21,7 @@ fn main() {
         })
         .collect();
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
 
     let cfg = MimoConfig {
         block_size: block,

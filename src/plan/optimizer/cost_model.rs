@@ -104,16 +104,16 @@ impl CostModel {
         }
     }
 
-    /// Runtime-matched `f32` cost model for a detected [`crate::dsp::backend::Backend`].
+    /// Runtime-matched `f32` cost model for a detected [`crate::dsp::Backend`].
     ///
     /// On x86/x86-64 selects [`Self::x86_avx2_calibrated`] when AVX2 or AVX-512 is active and
     /// [`Self::x86_sse2_calibrated`] otherwise; falls back to [`Self::for_target_f32`] on other
     /// architectures.
-    pub fn for_backend_f32(backend: crate::dsp::backend::Backend) -> Self {
+    pub fn for_backend_f32(backend: crate::dsp::Backend) -> Self {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
-            let lvl = backend.level();
-            if !backend.is_scalar() && (lvl.as_avx2().is_some() || lvl.as_avx512().is_some()) {
+            // On x86 a native width of 8 or more `f32` lanes is the AVX2 or AVX-512 tier.
+            if crate::dsp::simd_kernels::native_f32_lanes(backend) >= 8 {
                 return Self::x86_avx2_calibrated();
             }
             Self::x86_sse2_calibrated()

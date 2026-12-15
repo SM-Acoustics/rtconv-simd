@@ -3,7 +3,10 @@
 
 //! Cross-backend equivalence tests across SIMD levels and FFT backends.
 
-use rtconv_simd::fft::{Backend, FftEngine, MicroFft, RtFft};
+mod common;
+
+use common::monolithic::MonolithicFft;
+use rtconv_simd::fft::{Backend, FftEngine, RtFft};
 use rtconv_simd::{HybridConfig, HybridConvolver, TailMode};
 
 fn run_hybrid_stream<F: FftEngine>(
@@ -50,10 +53,22 @@ fn test_all_available_backends_agree() {
     let baseline = Backend::baseline();
     let best = Backend::detect_or_baseline();
 
-    let y_micro_sc = run_hybrid_stream(&ir, &input, scalar, MicroFft::new(), false);
-    let y_fixed_sc = run_hybrid_stream(&ir, &input, scalar, RtFft::new(scalar), true);
-    let y_fixed_base = run_hybrid_stream(&ir, &input, baseline, RtFft::new(baseline), true);
-    let y_fixed_best = run_hybrid_stream(&ir, &input, best, RtFft::new(best), true);
+    let y_micro_sc = run_hybrid_stream(&ir, &input, scalar, MonolithicFft::new(), false);
+    let y_fixed_sc = run_hybrid_stream(
+        &ir,
+        &input,
+        scalar,
+        RtFft::with_backend(scalar.into()),
+        true,
+    );
+    let y_fixed_base = run_hybrid_stream(
+        &ir,
+        &input,
+        baseline,
+        RtFft::with_backend(baseline.into()),
+        true,
+    );
+    let y_fixed_best = run_hybrid_stream(&ir, &input, best, RtFft::with_backend(best.into()), true);
 
     for (label, candidate) in [
         ("SimdFixed(Scalar)", &y_fixed_sc),
@@ -67,7 +82,7 @@ fn test_all_available_backends_agree() {
             .fold(0.0f64, f64::max);
         assert!(
             max_diff < 5e-5,
-            "{label} diverged from MicroFft(Scalar): max_diff={max_diff:.3e}"
+            "{label} diverged from MonolithicFft(Scalar): max_diff={max_diff:.3e}"
         );
     }
 }

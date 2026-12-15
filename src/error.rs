@@ -8,6 +8,7 @@ use core::fmt;
 
 /// Error returned during convolver configuration, preparation, or contract-checked calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ConvError {
     /// Impulse response slice is empty.
     EmptyIr,
@@ -92,6 +93,25 @@ pub enum ConvError {
     FilterBankMismatch,
     /// A FIR artifact (WAV / raw / text) could not be parsed or decoded.
     Artifact(FirError),
+}
+
+impl From<rtfft::FftError> for ConvError {
+    #[inline]
+    fn from(err: rtfft::FftError) -> Self {
+        match err {
+            rtfft::FftError::UnsupportedSize { size } => {
+                Self::UnsupportedFftSize { fft_size: size }
+            }
+            rtfft::FftError::BackendUnavailable => Self::BackendUnavailable,
+            rtfft::FftError::BufferLenMismatch { expected, actual } => {
+                Self::MismatchedBufferLength { expected, actual }
+            }
+            rtfft::FftError::ScratchTooSmall { required, provided } => {
+                Self::WorkspaceTooSmall { required, provided }
+            }
+            rtfft::FftError::InvalidStep => Self::InvalidStateTransition,
+        }
+    }
 }
 
 impl From<FirError> for ConvError {

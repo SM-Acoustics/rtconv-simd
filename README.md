@@ -7,7 +7,7 @@ SPDX-License-Identifier: MPL-2.0
 
 **[`UNDER DEVELOPMENT`]** **A zero-latency, zero-allocation convolution engine in pure Rust, from AVX2/NEON desktops to FPU-less RISC-V microcontrollers. Hand it coefficients from anywhere (a slice, a generator, a measurement, a file) and it delivers what the platform it runs on can sustain.**
 
-`#![no_std]` · `#![forbid(unsafe_code)]` · no heap (`alloc` is never used) · MSRV `1.89.0` · `MPL-2.0`
+`#![no_std]` · `#![forbid(unsafe_code)]` · no heap (`alloc` is never used) · MSRV `1.93.0` · `MPL-2.0`
 
 `rtconv-simd` (library crate `rtconv_simd`) is a real-time FIR convolution **engine**: the part of an audio product that turns an impulse response into samples, and nothing else. It provides:
 
@@ -43,7 +43,7 @@ The engine never reads a clock, never allocates, never spawns a thread and never
   - Library code has no `unwrap`/`expect`/`panic!` outside unit tests (a source scan in CI), and the public API is driven with absurd lengths, non-finite and subnormal data and hostile files in `tests/absurd_use_cases.rs`.
 - **Zero algorithmic latency on long IRs**: a direct-form head is combined with partitioned FFT tails (Gardner 1995), either in `HybridConvolver` (with time-distributed `SPREAD`) or in the multi-stage `NonUniformConvolver`.
 - **Desktop SIMD and FPU-less MCUs**:
-  - `f32` is accelerated with `fearless_simd 1.3.0` (SSE2, SSE4.2, AVX2+FMA, NEON, WASM SIMD128) using Stockham Radix-4/8 FFTs, negative-FMA CMAC (`fmls`/`vfnmadd`), and cache-tiled FDL accumulation; on scalar FPU cores (ESP32-P4 RV32F), 4-way unrolled dot products beat hand-written assembly (`4.79` vs `6.07 cycles/MAC`).
+  - `f32` is accelerated through the vendor-neutral `rtcore_dsp::simd` port (SSE2, SSE4.2, AVX2+FMA, AVX-512, NEON, WASM SIMD128), with real FFTs from `rtfft` (Stockham Radix-4/8), negative-FMA CMAC (`fmls`/`vfnmadd`), and cache-tiled FDL accumulation; on scalar FPU cores (ESP32-P4 RV32F), 4-way unrolled dot products beat hand-written assembly (`4.79` vs `6.07 cycles/MAC`).
   - Without an FPU, the default **Q1.31 / BFP-32** stack (`fft_q31`, 24/32-bit audio, zero soft-float, `2,052 B` ROM) delivers **`158.8–163.5 dB`** forward SNR at `0 dBFS`, **`143.3–161.9 dB`** round-trip SNR, bit-exact reconstruction at `−60 dBFS`, and Parseval error `<= 3.62e-9`. Legacy opt-in **Q1.15 / BFP** engines remain available for manual use behind explicit feature flags.
 - **Phase-agnostic and bit-honest**: any finite causal FIR is processed as given. Tap order, gain, phase and delay are preserved, with no hidden normalization or windowing. The one exception is that magnitudes below `2^-63` (≈ −379 dBFS) are flushed to zero, an application-level substitution outside the arithmetic (which stays IEEE 754 conforming), to stay out of subnormal arithmetic (see [Real-Time Guarantees](#real-time-guarantees-and-limits)).
 - **Evidence-labelled claims**: `HOST_TESTED`, `CI_VERIFIED`, `CROSS_COMPILE_VERIFIED` and `DEVICE_VERIFIED` are kept separate. Cycle counts are read from the device's own counter on the boards named below or not claimed, and there are no WCET promises.
@@ -163,7 +163,7 @@ use rtconv_simd::{HybridConfig, HybridConvolver};
 
 let ir = [0.5f32, 0.25, -0.125, 0.0625];
 let cfg = HybridConfig::new(64, 128); // head = tail = 64, TailMode::Spread
-let req = HybridConvolver::memory_requirements(cfg, &RtFft::auto()).unwrap();
+let req = HybridConvolver::memory_requirements(cfg, &RtFft::new()).unwrap();
 let mut workspace = vec![0.0f32; req.total_f32];
 let mut conv = HybridConvolver::prepare_auto(&ir, cfg, &mut workspace).unwrap();
 let mut input = [0.0f32; 32];
@@ -186,7 +186,7 @@ use rtconv_simd::NonUniformConvolver;
 
 let ir: Vec<f32> = (0..2048).map(|k| if k == 0 { 0.5 } else { 1e-4 }).collect();
 let plan = NonUniformPlan::default_profile(ir.len(), 64).unwrap();
-let req = NonUniformConvolver::memory_requirements(&plan, &RtFft::auto()).unwrap();
+let req = NonUniformConvolver::memory_requirements(&plan, &RtFft::new()).unwrap();
 let mut ws = vec![0.0f32; req.total_f32];
 let mut conv = NonUniformConvolver::prepare_auto(&ir, plan, &mut ws).unwrap();
 let mut out = [0.0f32; 64];
@@ -204,8 +204,7 @@ More: [`examples/`](./examples) (`auto_from_artifact`, `deadline_admission`, `di
 
 | Backend | Crate / Feature | Precision | Supported `N` | SIMD transform | External scratch | ROM / Peak stack |
 | :--- | :--- | :--- | :--- | :---: | :--- | :--- |
-| **`MicroFft`** | `rtconv-simd` (core) | `f32` | `64..=16384` | No (radix-2 + Hermitian inverse) | `N` `f32` (`256 B`–`64 KiB`) | `16,380 B` ROM / `< 256 B` stack |
-| **`RtFft`** | `rtconv-simd` (`fft`) | `f32` | `64..=16384` | Yes (`fearless_simd`, Stockham Radix-4/8; scalar on RISC-V) | `N` `f32` (`256 B`–`64 KiB`) | `163,616 B` ROM (`16,388 B` with `compact-fft-rom`) / `< 256 B` stack |
+| **`RtFft`** | `rtfft` (re-exported as `rtconv_simd::fft::RtFft`, the default engine) | `f32` | `64..=16384` | Yes (`rtcore_dsp::simd`, Stockham Radix-4/8; scalar on RISC-V) | `N` `f32` (`256 B`–`64 KiB`) | `163,616 B` ROM (`16,388 B` with `compact-fft-rom`) / `< 256 B` stack |
 | **`fft_q31` (BFP-32 real-packed)** | `rtconv-simd` (`q31-fft`) | Q1.31 `i32` mantissa + `i32` exp | `64..=2048` | No (FPU-free `i32×i32→i64` butterflies) | `N + 2` fwd / `2N + 2` inv `i32` | `2,052 B` ROM / `< 512 B` stack |
 | **`fft_q15` (BFP radix-2)** | `rtconv-simd` (`q15-fft`, opt-in) | Q1.15 mantissa + `i8` exp | `64..=2048` | No (FPU-free `i32` butterflies) | `2N` `i32` / `4N` `i16` (`in ws`) | `1,026 B` ROM / `< 512 B` stack (engines) |
 | **`NativeFft`** | `rtconv-kernels-native` (`native-kernels`, opt-in workspace crate) | `f32` | `64..=16384` | Yes (vendored `pffft v1.3.2`, x86-64 SSE + AArch64/NEON) | `2N + 3` `f32` | ~128 KB setup (`malloc`) / 0 allocs in audio callback (`Linux glibc` verified on x86-64 & `ubuntu-24.04-arm`) |
@@ -303,7 +302,7 @@ Measured with `tests/fft_backends_suite.rs`, `tests/fixed_fft_q31.rs`, `tests/ad
 
 | Target | Build | Tests | Hardware | Numeric path |
 | :--- | :--- | :--- | :---: | :--- |
-| **Linux x86-64** | `CI_VERIFIED` (stable + MSRV 1.89.0, incl. `rtconv-kernels-native` & `esp-dsp-ansi`) | `CI_VERIFIED` | `CI_HOST_ONLY`; cost-model calibration, Stockham/PR #61 benches and exchange cost `HOST_ONLY` on a Ryzen 3 PRO 2300U under WSL2 | SSE2/SSE4.2/AVX2+FMA + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
+| **Linux x86-64** | `CI_VERIFIED` (stable + MSRV 1.93.0, incl. `rtconv-kernels-native` & `esp-dsp-ansi`) | `CI_VERIFIED` | `CI_HOST_ONLY`; cost-model calibration, Stockham/PR #61 benches and exchange cost `HOST_ONLY` on a Ryzen 3 PRO 2300U under WSL2 | SSE2/SSE4.2/AVX2+FMA + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
 | **Linux / Android AArch64 (NEON)** | `CI_VERIFIED` (`ubuntu-24.04-arm`, core NEON + `rtconv-kernels-native` + `esp-dsp-ansi`) | `CI_VERIFIED` (incl. `no_alloc_rt` & `no_c_alloc`) + `DEVICE_VERIFIED` | `DEVICE_VERIFIED` on Motorola Moto G53 5G (`SM4350-AC`, Cortex-A76 BIG `cpu7` + Cortex-A55 LITTLE): Stockham NEON, FMLS CMAC, cache-tiled FDL, `NativeFft` Tier 1 | NEON + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
 | **Windows x86-64** (MSVC & GNU) | `CI_VERIFIED` + `HOST_TESTED` | `CI_VERIFIED` + `HOST_TESTED` | `HOST_ONLY` | SSE2/SSE4.2/AVX2+FMA + Q1.31/BFP-32 (+ opt-in manual Q1.15) |
 | **macOS Apple Silicon** | `CI_VERIFIED` | `CI_VERIFIED` | `CI_HOST_ONLY` | NEON + Q1.31/BFP-32 (+ opt-in manual Q1.15) |

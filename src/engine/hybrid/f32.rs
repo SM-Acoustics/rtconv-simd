@@ -27,9 +27,9 @@
 //!   synchronously inside `process_block`. Worst-case single-callback time must
 //!   therefore accommodate both the direct head and one tail FFT step.
 
-use crate::dsp::backend::Backend;
-use crate::dsp::fft::{FftEngine, FftSize};
-use crate::dsp::simd_fft::RtFft;
+use crate::dsp::Backend;
+use crate::dsp::fft::RtFft;
+use crate::dsp::fft::{FftEngine, size_for_block};
 use crate::dsp::simd_kernels::flush_tiny;
 use crate::engine::Capabilities;
 use crate::engine::EngineKind;
@@ -112,16 +112,16 @@ pub struct HybridConvolver<'a, F: FftEngine = RtFft> {
 impl<'a> HybridConvolver<'a, RtFft> {
     /// Required `&mut [f32]` workspace elements using the default [`RtFft`] engine.
     pub fn workspace_len(config: HybridConfig) -> Result<usize, ConvError> {
-        Ok(Self::memory_requirements(config, &RtFft::auto())?.total_f32)
+        Ok(Self::memory_requirements(config, &RtFft::new())?.total_f32)
     }
 
-    /// Initializes [`HybridConvolver`] with [`Backend::auto()`] and [`RtFft::auto()`].
+    /// Initializes [`HybridConvolver`] with [`Backend::auto()`] and [`RtFft::new()`].
     pub fn prepare_auto(
         ir: &[f32],
         config: HybridConfig,
         workspace: &'a mut [f32],
     ) -> Result<Self, ConvError> {
-        Self::prepare(ir, config, workspace, Backend::auto(), RtFft::auto())
+        Self::prepare(ir, config, workspace, Backend::auto(), RtFft::new())
     }
 }
 
@@ -134,7 +134,7 @@ impl<'a, F: FftEngine> HybridConvolver<'a, F> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
-        let fft_size = FftSize::from_block_size(config.tail_block_size)?;
+        let fft_size = size_for_block(config.tail_block_size)?;
         if !fft.supports_size(fft_size) {
             return Err(ConvError::UnsupportedFftSize {
                 fft_size: fft_size.len(),
@@ -220,7 +220,7 @@ impl<'a, F: FftEngine> HybridConvolver<'a, F> {
         }
 
         let fft_name = fft.name();
-        let fft_is_simd = fft.is_simd_accelerated();
+        let fft_is_simd = fft.is_simd();
         let fft_size = config.tail_block_size * 2;
 
         let (direct_ws, rest) = workspace.split_at_mut(req.direct_f32);

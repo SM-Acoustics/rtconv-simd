@@ -22,9 +22,9 @@ mod process;
 
 pub use exchange::FilterBank;
 
-use crate::dsp::backend::Backend;
-use crate::dsp::fft::{FftEngine, FftSize};
-use crate::dsp::simd_fft::RtFft;
+use crate::dsp::Backend;
+use crate::dsp::fft::RtFft;
+use crate::dsp::fft::{FftEngine, FftSize, size_for_block};
 use crate::dsp::simd_kernels::{copy_flush_tiny, flush_tiny_in_place};
 use crate::engine::{Capabilities, EngineKind};
 use crate::error::ConvError;
@@ -88,16 +88,16 @@ pub struct UniformConvolver<'a, F: FftEngine = RtFft> {
 impl<'a> UniformConvolver<'a, RtFft> {
     /// Required `&mut [f32]` workspace length for `config` using [`RtFft`].
     pub fn workspace_len(config: UniformConfig) -> Result<usize, ConvError> {
-        Ok(Self::memory_requirements(config, &RtFft::auto())?.total_f32)
+        Ok(Self::memory_requirements(config, &RtFft::new())?.total_f32)
     }
 
-    /// Initializes [`UniformConvolver`] with [`Backend::auto()`] and [`RtFft::auto()`].
+    /// Initializes [`UniformConvolver`] with [`Backend::auto()`] and [`RtFft::new()`].
     pub fn prepare_auto(
         ir: &[f32],
         config: UniformConfig,
         workspace: &'a mut [f32],
     ) -> Result<Self, ConvError> {
-        Self::prepare(ir, config, workspace, Backend::auto(), RtFft::auto())
+        Self::prepare(ir, config, workspace, Backend::auto(), RtFft::new())
     }
 }
 
@@ -110,7 +110,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
-        let fft_size = FftSize::from_block_size(config.block_size)?;
+        let fft_size = size_for_block(config.block_size)?;
         if !fft.supports_size(fft_size) {
             return Err(ConvError::UnsupportedFftSize {
                 fft_size: fft_size.len(),
@@ -119,7 +119,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
 
         let b = config.block_size;
         let n = fft_size.len();
-        let bins = fft_size.spectrum_bins();
+        let bins = fft_size.bins();
         let max_partitions = config
             .max_ir_len
             .checked_add(b - 1)
@@ -134,7 +134,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
             .ok_or(ConvError::ArithmeticOverflow)?;
         let fdl_spectra_f32 = ir_spectra_f32;
 
-        let fft_scratch_len = fft.scratch_len_f32(fft_size);
+        let fft_scratch_len = fft.scratch_len(fft_size);
         let acc_total = bins.checked_mul(2).ok_or(ConvError::ArithmeticOverflow)?;
         let scratch_and_state_f32 = b
             .checked_add(n)
@@ -198,7 +198,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
         let n = req.fft_size.len();
         let bins = req.spectrum_bins;
         let plane = req.max_partitions * bins;
-        let fft_scratch_len = fft.scratch_len_f32(req.fft_size);
+        let fft_scratch_len = fft.scratch_len(req.fft_size);
 
         let (ir_re, rest) = workspace.split_at_mut(plane);
         let (ir_im, rest) = rest.split_at_mut(plane);
@@ -232,7 +232,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
             copy_flush_tiny(&mut time_buf[..chunk_len], &ir[start..end]);
 
             let off = p * bins;
-            fft.rfft_forward(
+            fft.forward(
                 req.fft_size,
                 time_buf,
                 &mut ir_re[off..off + bins],
@@ -305,7 +305,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
             simd_backend: self.backend.name(),
             simd_active: self.backend.is_simd_active(),
             fft_backend: self.fft.name(),
-            fft_is_simd: self.fft.is_simd_accelerated(),
+            fft_is_simd: self.fft.is_simd(),
             block_size: Some(self.block_size),
             fft_size: Some(self.fft_size.len()),
             max_ir_len: self.max_ir_len,

@@ -138,7 +138,7 @@ fn bench_nupc(label: &str, ir: &[f32], plan: NonUniformPlan, backend: Backend, f
 
 fn main() {
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
 
     println!(
         "=== NUPC (Large FFTs + Optimizer + Time-Distributed FFT) vs Hybrid Benchmark (48 kHz, block={HOST_BLOCK}, budget=666.67 us, backend={}, warmup={WARMUP_ITERS}, n={MEAS_ITERS}, k=2) ===",

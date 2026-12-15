@@ -10,6 +10,25 @@ All notable changes to `rtconv-simd` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - unreleased
+
+The FFT and the numeric primitives leave the convolution engine: SIMD comes from the `rtcore-dsp 0.2` port and transforms from `rtfft`, both behind contracts this crate owns. Breaking, by design (pre-1.0).
+
+### Changed
+- **One FFT port, owned by the engines:** `fft::FftEngine` keeps its shape and takes the method names of `rtfft`: `rfft_forward` → `forward`, `rfft_inverse` → `inverse`, `rfft_forward_step` / `rfft_inverse_step` → `forward_step` / `inverse_step`, `supports_staged_fft` → `supports_staged`, `staged_forward_steps` / `staged_inverse_steps` → `forward_steps` / `inverse_steps`, `scratch_len_f32` → `scratch_len`, `is_simd_accelerated` → `is_simd`. It is implemented directly for `rtfft::RtFft` (no wrapper type).
+- **`RtFft` and `FftSize` are `rtfft`'s own types**, re-exported from `fft`: `RtFft::new(backend)` → `RtFft::with_backend(backend.into())`, `RtFft::auto()` → `RtFft::new()`, `RtFft::rom_table_bytes()` → `RtFft::rom_bytes()`, `FftSize::spectrum_bins()` → `FftSize::bins()`, `FftSize::from_block_size(b)` → `fft::size_for_block(b)`.
+- **`fft::Backend` is `rtcore_dsp::Backend`** (same constructors: `scalar`, `baseline`, `auto`, `detect_or_baseline`, `try_sse2` … `try_avx512`). The SIMD kernels (`dot_product_simd`, `cmac_simd`, `cmac_fdl_simd`, `cmac_fdl_range_simd`, …) take a `Backend` instead of a `fearless_simd::Level`, and are written once as `rtcore_dsp::simd::Kernel`s; outputs are bit-identical to `0.1.0` with the same `rtfft` (all `f32` engines, scalar and SIMD backends, `tests` plus a dump of every engine compared byte for byte).
+- `ConvError` is `#[non_exhaustive]` and implements `From<rtfft::FftError>`.
+- `rtconv-kernels-native::AnyFft::Scalar` holds the scalar `RtFft`.
+- MSRV 1.93 (that of `rtcore-dsp 0.2` and `rtfft`).
+
+### Removed
+- `MicroFft` and the `microfft` dependency (the scalar `RtFft` is the reference transform), `RtFftPlan` from `fft` (use `rtfft::RtFftPlan`), `fft::Level`, `dsp::backend`, `dsp::simd_fft`, and the `fearless_simd` / `fearless_simd_macros` dependencies.
+
+### Added
+- `fft::size_for_block`, `dsp::simd_kernels::native_f32_lanes`.
+- `scripts/check-layering.py` rejects any SIMD library or intrinsics path in `src/` and any `fearless_simd` / `microfft` dependency, so vector code stays behind `rtcore_dsp::simd`.
+
 ## [0.1.0] - unreleased
 
 The crate has never been published before (no release tags). Pre-publication commits prior to 2026-11-25 were under `MIT OR Apache-2.0`; this entire first release is numbered `0.1.0` under `MPL-2.0` (see `docs/LICENSING.md`).

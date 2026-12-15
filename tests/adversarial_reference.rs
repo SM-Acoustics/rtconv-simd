@@ -7,7 +7,10 @@
 //! (including 1-sample and larger-than-partition callbacks), every FFT backend, scalar and
 //! detected SIMD levels, BURST and SPREAD hybrid modes, and NUPC plans with positive slack.
 
-use rtconv_simd::fft::{Backend, FftEngine, MicroFft, RtFft};
+mod common;
+
+use common::monolithic::MonolithicFft;
+use rtconv_simd::fft::{Backend, FftEngine, RtFft};
 use rtconv_simd::{
     DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, UniformConfig, UniformConvolver,
 };
@@ -159,8 +162,8 @@ fn run_partitioned<F: FftEngine + Copy>(fft: F, backend: Backend, b: usize) {
 fn partitioned_matches_oracle_for_every_backend_and_block() {
     for &b in &[32usize, 64, 128] {
         for backend in backends() {
-            run_partitioned(MicroFft::new(), backend, b);
-            run_partitioned(RtFft::new(backend), backend, b);
+            run_partitioned(MonolithicFft::new(), backend, b);
+            run_partitioned(RtFft::with_backend(backend.into()), backend, b);
         }
     }
 }
@@ -205,8 +208,8 @@ fn hybrid_burst_and_spread_match_oracle_with_fragmented_host_blocks() {
     for &b in &[32usize, 64, 128] {
         for backend in backends() {
             for spread in [false, true] {
-                run_hybrid(MicroFft::new(), backend, b, spread);
-                run_hybrid(RtFft::new(backend), backend, b, spread);
+                run_hybrid(MonolithicFft::new(), backend, b, spread);
+                run_hybrid(RtFft::with_backend(backend.into()), backend, b, spread);
             }
         }
     }
@@ -298,8 +301,8 @@ fn large_ir_sweep_up_to_131k_taps_matches_f64_oracle_over_100db() {
     }
 
     let backend = Backend::detect_or_baseline();
-    let simd_fft = RtFft::new(backend);
-    let micro_fft = MicroFft::new();
+    let simd_fft = RtFft::with_backend(backend.into());
+    let micro_fft = MonolithicFft::new();
 
     // 1. UniformConvolver across all new large block sizes B = 256..=8192 up to 131_072 taps.
     for &(ir_len, b) in &[
@@ -467,7 +470,7 @@ mod nupc {
         max_host: usize,
     ) -> Vec<f32> {
         let backend = Backend::detect_or_baseline();
-        let fft = RtFft::new(backend);
+        let fft = RtFft::with_backend(backend.into());
         let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
         let mut conv = NonUniformConvolver::prepare(ir, plan, &mut ws, backend, fft).unwrap();

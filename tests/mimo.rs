@@ -5,7 +5,7 @@
 //! independent instances, the transform count is `P` forward plus `Q` inverse per block, errors
 //! are typed, and the crossover helper loads one way per artifact channel.
 
-use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft, size_for_block};
 use rtconv_simd::{ConvError, MimoConfig, MimoConvolver, UniformConfig, UniformConvolver};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -41,7 +41,7 @@ struct Counting {
 impl Counting {
     fn new(backend: Backend) -> Self {
         Self {
-            inner: RtFft::new(backend),
+            inner: RtFft::with_backend(backend.into()),
             fwd: Rc::new(Cell::new(0)),
             inv: Rc::new(Cell::new(0)),
         }
@@ -52,16 +52,16 @@ impl FftEngine for Counting {
     fn name(&self) -> &'static str {
         "counting"
     }
-    fn is_simd_accelerated(&self) -> bool {
-        self.inner.is_simd_accelerated()
+    fn is_simd(&self) -> bool {
+        self.inner.is_simd()
     }
     fn supports_size(&self, size: FftSize) -> bool {
         self.inner.supports_size(size)
     }
-    fn scratch_len_f32(&self, size: FftSize) -> usize {
-        self.inner.scratch_len_f32(size)
+    fn scratch_len(&self, size: FftSize) -> usize {
+        self.inner.scratch_len(size)
     }
-    fn rfft_forward(
+    fn forward(
         &self,
         size: FftSize,
         time_in: &[f32],
@@ -70,10 +70,9 @@ impl FftEngine for Counting {
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
         self.fwd.set(self.fwd.get() + 1);
-        self.inner
-            .rfft_forward(size, time_in, spec_re, spec_im, scratch)
+        FftEngine::forward(&self.inner, size, time_in, spec_re, spec_im, scratch)
     }
-    fn rfft_inverse(
+    fn inverse(
         &self,
         size: FftSize,
         spec_re: &[f32],
@@ -82,8 +81,7 @@ impl FftEngine for Counting {
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
         self.inv.set(self.inv.get() + 1);
-        self.inner
-            .rfft_inverse(size, spec_re, spec_im, time_out, scratch)
+        FftEngine::inverse(&self.inner, size, spec_re, spec_im, time_out, scratch)
     }
 }
 
@@ -119,7 +117,7 @@ fn simo_matches_independent_instances_bit_exactly() {
             ir(&mut rng, block / 2 + 1),
         ];
         let max_ir_len = ways.iter().map(Vec::len).max().unwrap();
-        let fft = RtFft::new(backend);
+        let fft = RtFft::with_backend(backend.into());
         let cfg = MimoConfig {
             block_size: block,
             inputs: 1,
@@ -177,7 +175,7 @@ fn true_stereo_matches_the_exact_sum_of_its_paths() {
         [ir(&mut rng, 700), ir(&mut rng, 300)],
         [ir(&mut rng, 450), ir(&mut rng, 900)],
     ];
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = MimoConfig {
         block_size: block,
         inputs: 2,
@@ -262,7 +260,7 @@ fn transforms_are_shared_across_paths() {
 #[test]
 fn bad_paths_and_buffers_are_typed_errors() {
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = MimoConfig {
         block_size: 32,
         inputs: 2,
@@ -327,7 +325,7 @@ fn bad_paths_and_buffers_are_typed_errors() {
 #[test]
 fn reset_clears_the_history_but_keeps_the_filters() {
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = MimoConfig {
         block_size: 32,
         inputs: 1,
@@ -355,7 +353,7 @@ fn reset_clears_the_history_but_keeps_the_filters() {
 #[test]
 fn const_workspace_len_matches_the_checked_requirements() {
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     for (inputs, outputs, block, taps) in [(1usize, 3usize, 64usize, 1000usize), (2, 2, 128, 4096)]
     {
         let cfg = MimoConfig {
@@ -365,8 +363,8 @@ fn const_workspace_len_matches_the_checked_requirements() {
             max_ir_len: taps,
         };
         let req = MimoConvolver::memory_requirements(cfg, &fft).unwrap();
-        let size = FftSize::from_block_size(block).unwrap();
-        assert_eq!(cfg.workspace_len(fft.scratch_len_f32(size)), req.total_f32);
+        let size = size_for_block(block).unwrap();
+        assert_eq!(cfg.workspace_len(fft.scratch_len(size)), req.total_f32);
     }
     const LEN: usize = MimoConfig {
         block_size: 64,
@@ -411,7 +409,7 @@ fn crossover_loads_one_way_per_artifact_channel() {
     use rtconv_simd::Fir;
     use rtconv_simd::auto::crossover_from_fir;
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let (bytes, filters) = wav_multichannel(3, 500);
     let artifact = Fir::parse(&bytes).unwrap();
     let cfg = MimoConfig {

@@ -18,6 +18,12 @@ from the canonical layer paths, never through the crate-root facade (`crate::Con
 legacy module paths (`crate::fixed`, `crate::nonuniform`, ...), so that "who depends on whom"
 stays visible. Known debts are listed in DEBT and must be removed, not extended.
 
+SIMD and FFT are ports this crate does not own: vector code is written only against
+`rtcore_dsp::simd` (sealed `Isa` / `FloatVec` / `Kernel`), and transforms come through the
+`FftEngine` trait. No source file may name a SIMD library or a raw intrinsics module
+(VENDOR_SIMD), and `Cargo.toml` may not depend on one (VENDOR_CRATES), so a library change
+stays inside `rtcore-dsp` or `rtfft`.
+
 Usage (from the repository root):
     python3 scripts/check-layering.py              check src/
     python3 scripts/check-layering.py --self-test  check the checker itself
@@ -37,6 +43,10 @@ ALLOWED = {
 }
 # (from, to): reason. `ConvError::Artifact` makes the core error type know the file-format layer.
 DEBT = {("error", "formats"): "ConvError::Artifact(FirError); see docs/ARCHITECTURE.md, phase 2"}
+# Paths that would tie this crate to one SIMD implementation.
+VENDOR_SIMD = ("fearless_simd", "core::arch", "std::arch", "core::simd", "std::simd")
+# Dependencies that belong behind `rtcore-dsp` (SIMD) or `rtfft` (transforms).
+VENDOR_CRATES = ("fearless_simd", "fearless_simd_macros", "microfft")
 
 
 def layer_of(path):
@@ -76,6 +86,27 @@ def scan(sources):
     return problems, debts_seen
 
 
+def scan_vendor(sources):
+    """SIMD library or intrinsics paths named in real code of any file under `src/`."""
+    problems = []
+    for path in sorted(sources):
+        code = code_of(sources[path])
+        for name in VENDOR_SIMD:
+            if re.search(r"(?<![\w:])" + re.escape(name) + r"\b", code):
+                problems.append(f"{path}: names `{name}`; write vector code against `rtcore_dsp::simd`")
+    return problems
+
+
+def scan_manifest(text):
+    """Vendor SIMD / FFT crates declared as dependencies of the package."""
+    problems = []
+    for line in text.splitlines():
+        key = line.split("=", 1)[0].strip().strip('"')
+        if "=" in line and key in VENDOR_CRATES:
+            problems.append(f"Cargo.toml: depends on `{key}`; use `rtcore-dsp` / `rtfft`")
+    return problems
+
+
 def self_test():
     """The checker must accept a valid tree and reject each kind of violation."""
     ok = {"src/engine/direct/f32.rs": "use crate::dsp::fft::FftSize;\nuse crate::error::ConvError;"}
@@ -91,7 +122,15 @@ def self_test():
     debt = {"src/error.rs": "use crate::formats::artifact::FirError;"}
     problems, debts = scan(debt)
     assert problems == [] and debts == {("error", "formats")}, "known debt not tracked"
-    print("check-layering self-test: 6 PASS")
+    vendor = {"src/dsp/simd_kernels/dot.rs": "use fearless_simd::{Simd, SimdBase};"}
+    assert scan_vendor(vendor), "SIMD library import not rejected"
+    arch = {"src/dsp/simd_kernels/dot.rs": "let v = core::arch::x86_64::_mm_setzero_ps();"}
+    assert scan_vendor(arch), "raw intrinsics path not rejected"
+    port = {"src/dsp/simd_kernels/dot.rs": "use rtcore_dsp::simd::{Backend, FloatVec, Isa, Kernel};\n// fearless_simd"}
+    assert scan_vendor(port) == [], "the rtcore_dsp port (or a comment) rejected"
+    assert scan_manifest('microfft = { version = "0.6" }'), "vendor dependency not rejected"
+    assert scan_manifest('rtfft = { git = "x" }\nstd = ["rtfft/std"]') == [], "port dependency rejected"
+    print("check-layering self-test: 11 PASS")
 
 
 def main():
@@ -100,6 +139,8 @@ def main():
         return 0
     sources = {p: open(p, encoding="utf-8").read() for p in glob.glob("src/**/*.rs", recursive=True)}
     problems, debts_seen = scan(sources)
+    problems += scan_vendor(sources)
+    problems += scan_manifest(open("Cargo.toml", encoding="utf-8").read())
     for edge in sorted(debts_seen):
         print(f"debt (allowed for now): {edge[0]} -> {edge[1]}: {DEBT[edge]}")
     for edge in sorted(set(DEBT) - debts_seen):

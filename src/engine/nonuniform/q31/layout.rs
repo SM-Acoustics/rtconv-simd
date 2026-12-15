@@ -39,7 +39,7 @@ impl<'a> Q31NonUniformConvolver<'a> {
                             fft_size: st.fft_size,
                         });
                     }
-                    let bins = fft.spectrum_bins();
+                    let bins = fft.bins();
                     let part_bins = st.num_partitions.checked_mul(bins).ok_or(ovf)?;
                     let stage_spec = part_bins
                         .checked_mul(4)

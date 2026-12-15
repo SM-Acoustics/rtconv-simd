@@ -27,7 +27,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
             self.fdl_head + 1
         };
         let head_off = self.fdl_head * self.bins;
-        self.fft.rfft_forward(
+        self.fft.forward(
             self.fft_size,
             self.time_buf,
             &mut self.fdl_re[head_off..head_off + self.bins],
@@ -58,7 +58,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
             );
         } else {
             cmac_fdl_simd(
-                self.backend.level(),
+                self.backend,
                 self.acc_re,
                 self.acc_im,
                 self.fdl_re,
@@ -73,7 +73,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
 
         flush_tiny_in_place(self.acc_re);
         flush_tiny_in_place(self.acc_im);
-        self.fft.rfft_inverse(
+        self.fft.inverse(
             self.fft_size,
             self.acc_re,
             self.acc_im,
@@ -152,7 +152,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
             );
         } else {
             cmac_fdl_range_simd(
-                self.backend.level(),
+                self.backend,
                 self.acc_re,
                 self.acc_im,
                 self.fdl_re,
@@ -208,7 +208,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
             );
         } else {
             cmac_fdl_range_simd(
-                self.backend.level(),
+                self.backend,
                 self.acc_re,
                 self.acc_im,
                 self.fdl_re,
@@ -225,7 +225,7 @@ impl<'a, F: FftEngine> UniformConvolver<'a, F> {
 
         flush_tiny_in_place(self.acc_re);
         flush_tiny_in_place(self.acc_im);
-        self.fft.rfft_inverse(
+        self.fft.inverse(
             self.fft_size,
             self.acc_re,
             self.acc_im,

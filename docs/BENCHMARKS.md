@@ -150,7 +150,7 @@ Linux x86-64 container (`fearless_simd::Sse2`), 1024 taps, 32-sample blocks, µs
 | 16384 | 512 | 245,519.0 (`257200 ± 1600`) | 561,526.0 (`595900 ± 9400`) | 319,409.0 (`351100 ± 5000`) | 248,884.0 (`282200 ± 7000`) | **77,178.5** (`92000 ± 2800`) | 65,536 B |
 
 *Notes*:
-- `MicroFft` gained ~2× on `rfft_inverse` after switching from a stack-allocated `N`-point complex IFFT to the zero-stack Hermitian real-FFT identity, while preserving `< 256 B` stack across all sizes.
+- `MicroFft` gained ~2× on `inverse` after switching from a stack-allocated `N`-point complex IFFT to the zero-stack Hermitian real-FFT identity, while preserving `< 256 B` stack across all sizes.
 - `SimdFixedFft(AVX2)` (in this pre-PR #55 snapshot) outperformed `MicroFft` across `N = 128..=8192` (up to `1.28×` at `N = 8192`) with `0 B` heap and a single `16,388 B` quarter-wave ROM. The historical `PhastFftBackend` column reached `3.18×–3.25×` at `N = 4096..16384` before PR #55's Stockham Radix-4/8 `SimdFft` surpassed it; `PhastFftBackend` and the `phastft` feature have since been removed.
 - Isolated CMAC calibration (`fft_backends_bench`): `CMAC AVX2` runs at `0.296–0.393 ns/bin` for `bins <= 1025` (L1 cache resident) and steps up to `0.479–0.488 ns/bin` for `bins = 2049..8193` (L1 cache boundary, matching Wefers Table 7.2); `DOT AVX2 (64 taps) = 0.234 ns/tap`, `DOT SSE2 = 0.240 ns/tap`, `DOT Scalar = 0.907 ns/tap`.
 

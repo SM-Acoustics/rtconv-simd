@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-use rtconv_simd::fft::{Backend, MicroFft, RtFft};
+mod common;
+
+use common::monolithic::MonolithicFft;
+use rtconv_simd::fft::{Backend, RtFft};
 use rtconv_simd::nonuniform::{
     BudgetVerdict, NonUniformBudget, NonUniformConfig, NonUniformPlan, NonUniformStageConfig,
 };
@@ -60,7 +63,7 @@ fn test_nupc_impulses_on_every_stage_boundary() {
     let max_ir = 2048;
     let plan = NonUniformPlan::default_profile(max_ir, 32).unwrap();
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
 
@@ -107,8 +110,8 @@ fn test_nupc_random_phase_and_non_multiple_irs_against_f64() {
         let expected = ref_convolve_f64(&ir, &input);
         let plan = NonUniformPlan::default_profile(ir_len, 32).unwrap();
 
-        // MicroFft
-        let mfft = MicroFft::new();
+        // MonolithicFft
+        let mfft = MonolithicFft::new();
         let req_m = NonUniformConvolver::memory_requirements(&plan, &mfft).unwrap();
         let mut ws_m = vec![0.0f32; req_m.total_f32];
         let mut cm = NonUniformConvolver::prepare(&ir, plan, &mut ws_m, backend, mfft).unwrap();
@@ -124,12 +127,12 @@ fn test_nupc_random_phase_and_non_multiple_irs_against_f64() {
         let (err_m, snr_m) = metrics(&expected, &out_m);
         assert!(
             err_m < 1e-4 && snr_m > 95.0,
-            "MicroFft NUPC ir_len={ir_len}: err={err_m:.3e}, snr={snr_m:.2} dB"
+            "MonolithicFft NUPC ir_len={ir_len}: err={err_m:.3e}, snr={snr_m:.2} dB"
         );
         assert_eq!(cm.deadline_misses(), 0);
 
         // RtFft
-        let sfft = RtFft::new(backend);
+        let sfft = RtFft::with_backend(backend.into());
         let req_s = NonUniformConvolver::memory_requirements(&plan, &sfft).unwrap();
         let mut ws_s = vec![0.0f32; req_s.total_f32];
         let mut cs = NonUniformConvolver::prepare(&ir, plan, &mut ws_s, backend, sfft).unwrap();
@@ -164,7 +167,7 @@ fn test_nupc_multitone_silence_drain_and_reset_reproducibility() {
 
     let plan = NonUniformPlan::default_profile(ir.len(), 32).unwrap();
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
 
@@ -207,7 +210,7 @@ fn test_nupc_rejects_non_causal_and_budget_exceeded_configs() {
     // Budget rejection (memory limit too tight)
     let plan = NonUniformPlan::default_profile(2048, 32).unwrap();
     let backend = Backend::detect_or_baseline();
-    let fft = MicroFft::new();
+    let fft = MonolithicFft::new();
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let ir = vec![0.1f32; 2048];

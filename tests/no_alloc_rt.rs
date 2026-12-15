@@ -18,7 +18,10 @@
 //! syscalls bypassing `GlobalAlloc` (none exist in `#![no_std]` `#![forbid(unsafe_code)]`
 //! core code).
 
-use rtconv_simd::fft::{Backend, MicroFft, RtFft};
+mod common;
+
+use common::monolithic::MonolithicFft;
+use rtconv_simd::fft::{Backend, RtFft};
 use rtconv_simd::{
     DirectConfig, DirectConvolver, FilterBank, HybridConfig, HybridConvolver, TailMode,
     UniformConfig, UniformConvolver,
@@ -89,11 +92,11 @@ fn verify_positive_control() {
     );
 }
 
-fn verify_microfft_engines(backend: Backend) {
+fn verify_monolithic_engines(backend: Backend) {
     let ir = [0.25f32; 512];
     let input = [0.5f32; 128];
     let mut output = [0.0f32; 128];
-    let fft = MicroFft::new();
+    let fft = MonolithicFft::new();
 
     let d_cfg = DirectConfig { max_ir_len: 512 };
     let mut d_ws = vec![
@@ -154,26 +157,26 @@ fn verify_microfft_engines(backend: Backend) {
         black_box(d_conv.capabilities());
     });
 
-    // UniformConvolver (MicroFft): prepare, process_block, reset, metadata
+    // UniformConvolver (MonolithicFft): prepare, process_block, reset, metadata
     let mut p_conv = None;
-    assert_zero_alloc("partitioned_microfft::prepare", || {
+    assert_zero_alloc("partitioned_monolithic::prepare", || {
         p_conv = Some(UniformConvolver::prepare(&ir, p_cfg, &mut p_ws, backend, fft).unwrap());
     });
     let p_conv = p_conv.as_mut().unwrap();
-    assert_zero_alloc("partitioned_microfft::process_block", || {
+    assert_zero_alloc("partitioned_monolithic::process_block", || {
         for _ in 0..16 {
             p_conv
                 .process_block(&input[..64], &mut output[..64])
                 .unwrap();
         }
     });
-    assert_zero_alloc("partitioned_microfft::process_block_in_place", || {
+    assert_zero_alloc("partitioned_monolithic::process_block_in_place", || {
         for _ in 0..16 {
             p_conv.process_block_in_place(&mut output[..64]).unwrap();
         }
     });
-    assert_zero_alloc("partitioned_microfft::reset", || p_conv.reset());
-    assert_zero_alloc("partitioned_microfft::metadata", || {
+    assert_zero_alloc("partitioned_monolithic::reset", || p_conv.reset());
+    assert_zero_alloc("partitioned_monolithic::metadata", || {
         black_box(p_conv.latency_samples());
         black_box(p_conv.capabilities());
     });
@@ -236,26 +239,26 @@ fn verify_microfft_engines(backend: Backend) {
             .unwrap();
     });
 
-    // HybridConvolver (MicroFft): prepare, process_block, reset, metadata
+    // HybridConvolver (MonolithicFft): prepare, process_block, reset, metadata
     let mut h_conv = None;
-    assert_zero_alloc("hybrid_microfft::prepare", || {
+    assert_zero_alloc("hybrid_monolithic::prepare", || {
         h_conv = Some(HybridConvolver::prepare(&ir, h_cfg, &mut h_ws, backend, fft).unwrap());
     });
     let h_conv = h_conv.as_mut().unwrap();
-    assert_zero_alloc("hybrid_microfft::process_block", || {
+    assert_zero_alloc("hybrid_monolithic::process_block", || {
         for _ in 0..32 {
             h_conv
                 .process_block(&input[..32], &mut output[..32])
                 .unwrap();
         }
     });
-    assert_zero_alloc("hybrid_microfft::process_block_in_place", || {
+    assert_zero_alloc("hybrid_monolithic::process_block_in_place", || {
         for _ in 0..32 {
             h_conv.process_block_in_place(&mut output[..37]).unwrap();
         }
     });
-    assert_zero_alloc("hybrid_microfft::reset", || h_conv.reset());
-    assert_zero_alloc("hybrid_microfft::metadata", || {
+    assert_zero_alloc("hybrid_monolithic::reset", || h_conv.reset());
+    assert_zero_alloc("hybrid_monolithic::metadata", || {
         black_box(h_conv.latency_samples());
         black_box(h_conv.capabilities());
     });
@@ -265,7 +268,7 @@ fn verify_simd_fixed_and_tail_spreading(backend: Backend) {
     let ir = [0.25f32; 1024];
     let input = [0.5f32; 128];
     let mut output = [0.0f32; 128];
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
 
     let p_cfg = UniformConfig {
         block_size: 128,
@@ -342,7 +345,7 @@ fn verify_nonuniform(backend: Backend) {
     let ir = [0.25f32; 2048];
     let input = [0.5f32; 32];
     let mut output = [0.0f32; 32];
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let plan = NonUniformPlan::default_profile(2048, 32).unwrap();
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
@@ -559,7 +562,7 @@ fn verify_fixed_fft_q31() {
         FftSize::N2048,
     ] {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let x = vec![1i32 << 28; n];
         let mut re = vec![0i32; bins];
         let mut im = vec![0i32; bins];
@@ -745,8 +748,8 @@ fn verify_fixed_q31() {
 fn verify_large_ffts_f32(backend: Backend) {
     use rtconv_simd::fft::{FftEngine, FftSize};
 
-    let micro = MicroFft::new();
-    let simd = RtFft::new(backend);
+    let micro = MonolithicFft::new();
+    let simd = RtFft::with_backend(backend.into());
 
     for &size in &[
         FftSize::N512,
@@ -757,45 +760,45 @@ fn verify_large_ffts_f32(backend: Backend) {
         FftSize::N16384,
     ] {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let x = vec![0.25f32; n];
         let mut re = vec![0.0f32; bins];
         let mut im = vec![0.0f32; bins];
         let mut out = vec![0.0f32; n];
-        let mut sc_micro = vec![0.0f32; micro.scratch_len_f32(size)];
-        let mut sc_simd = vec![0.0f32; simd.scratch_len_f32(size)];
+        let mut sc_micro = vec![0.0f32; micro.scratch_len(size)];
+        let mut sc_simd = vec![0.0f32; simd.scratch_len(size)];
 
-        assert_zero_alloc("microfft_large::rfft_irfft", || {
+        assert_zero_alloc("monolithic_large::rfft_irfft", || {
             micro
-                .rfft_forward(size, &x, &mut re, &mut im, &mut sc_micro)
+                .forward(size, &x, &mut re, &mut im, &mut sc_micro)
                 .unwrap();
             micro
-                .rfft_inverse(size, &re, &im, &mut out, &mut sc_micro)
+                .inverse(size, &re, &im, &mut out, &mut sc_micro)
                 .unwrap();
             black_box(&out);
         });
         assert_zero_alloc("simdfixed_large::rfft_irfft", || {
-            simd.rfft_forward(size, &x, &mut re, &mut im, &mut sc_simd)
+            simd.forward(size, &x, &mut re, &mut im, &mut sc_simd)
                 .unwrap();
-            simd.rfft_inverse(size, &re, &im, &mut out, &mut sc_simd)
+            simd.inverse(size, &re, &im, &mut out, &mut sc_simd)
                 .unwrap();
             black_box(&out);
         });
         assert_zero_alloc("simdfixed_large::staged_steps", || {
-            let fwd_steps = simd.staged_forward_steps(size);
+            let fwd_steps = simd.forward_steps(size);
             for step in 0..fwd_steps {
                 let t_in: &[f32] = if step == 0 { &x } else { &[] };
-                simd.rfft_forward_step(size, step, t_in, &mut re, &mut im, &mut [])
+                simd.forward_step(size, step, t_in, &mut re, &mut im, &mut [])
                     .unwrap();
             }
-            let inv_steps = simd.staged_inverse_steps(size);
+            let inv_steps = simd.inverse_steps(size);
             for step in 0..inv_steps {
                 let t_out: &mut [f32] = if step + 1 == inv_steps {
                     &mut out
                 } else {
                     &mut []
                 };
-                simd.rfft_inverse_step(size, step, &mut re, &mut im, t_out, &mut [])
+                simd.inverse_step(size, step, &mut re, &mut im, t_out, &mut [])
                     .unwrap();
             }
             black_box(&out);
@@ -901,7 +904,7 @@ fn verify_large_ffts_q15() {
 
     for &size in &[FftSize::N512, FftSize::N1024, FftSize::N2048] {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let x = vec![4096i16; n];
         let mut re = vec![0i16; bins];
         let mut im = vec![0i16; bins];
@@ -1075,7 +1078,7 @@ fn verify_nupc_optimizer(backend: Backend) {
     });
 
     // Prepare + process optimized NUPC plan with zero heap allocation
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let req = NonUniformConvolver::memory_requirements(&opt_plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let ir = vec![0.01f32; ir_len];
@@ -1128,7 +1131,7 @@ fn main() {
     );
 
     verify_positive_control();
-    verify_microfft_engines(backend);
+    verify_monolithic_engines(backend);
     verify_simd_fixed_and_tail_spreading(backend);
     verify_large_ffts_f32(backend);
     #[cfg(feature = "nonuniform")]

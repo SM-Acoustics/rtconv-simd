@@ -23,7 +23,7 @@ pub fn rfft_q15_bfp_with_scratch(
     if !fixed_fft_supports_size(size) {
         return Err(ConvError::UnsupportedFftSize { fft_size: n });
     }
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     if time_in.len() != n || spec_re.len() != bins || spec_im.len() != bins {
         return Err(ConvError::MismatchedBufferLength {
             expected: n,
@@ -84,7 +84,7 @@ pub fn irfft_q15_bfp_with_scratch(
         return Err(ConvError::UnsupportedFftSize { fft_size: n });
     }
     let half = size.half_len();
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     if spec_re.len() != bins || spec_im.len() != bins || time_out.len() != n {
         return Err(ConvError::MismatchedBufferLength {
             expected: n,

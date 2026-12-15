@@ -148,7 +148,7 @@ pub fn compute_f32_memory_requirements<F: FftEngine>(
                 if st.fft_size > max_fft_size {
                     max_fft_size = st.fft_size;
                 }
-                let sc = fft.scratch_len_f32(fft_enum);
+                let sc = fft.scratch_len(fft_enum);
                 if sc > max_fft_scratch {
                     max_fft_scratch = sc;
                 }

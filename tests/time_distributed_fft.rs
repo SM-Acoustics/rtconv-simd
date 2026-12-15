@@ -16,6 +16,7 @@
 
 mod common;
 
+use common::monolithic::MonolithicFft;
 use rtconv_simd::ConvError;
 use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft};
 
@@ -80,28 +81,28 @@ fn real_snr_and_max_diff(a: &[f32], b: &[f32]) -> (f64, f64) {
 fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
     let mut rng = Rng::new(0x0016_F320);
     for backend in [Backend::scalar(), Backend::detect_or_baseline()] {
-        let fft = RtFft::new(backend);
-        assert!(fft.supports_staged_fft());
+        let fft = RtFft::with_backend(backend.into());
+        assert!(fft.supports_staged());
 
         for size in FftSize::ALL {
             let n = size.len();
-            let bins = size.spectrum_bins();
-            let fwd_steps = fft.staged_forward_steps(size);
-            let inv_steps = fft.staged_inverse_steps(size);
+            let bins = size.bins();
+            let fwd_steps = fft.forward_steps(size);
+            let inv_steps = fft.inverse_steps(size);
             assert_eq!(fwd_steps, (size.log2() as usize) - 1);
             assert_eq!(inv_steps, (size.log2() as usize) - 1);
 
             let time_in = rng.vec_f32(n, 0.85);
             let mut mono_re = vec![0.0f32; bins];
             let mut mono_im = vec![0.0f32; bins];
-            let mut scratch = vec![0.0f32; fft.scratch_len_f32(size)];
-            fft.rfft_forward(size, &time_in, &mut mono_re, &mut mono_im, &mut scratch)
+            let mut scratch = vec![0.0f32; fft.scratch_len(size)];
+            fft.forward(size, &time_in, &mut mono_re, &mut mono_im, &mut scratch)
                 .unwrap();
 
             // Bit-exact determinism within the monolithic forward path.
             let mut mono_re2 = vec![0.0f32; bins];
             let mut mono_im2 = vec![0.0f32; bins];
-            fft.rfft_forward(size, &time_in, &mut mono_re2, &mut mono_im2, &mut scratch)
+            fft.forward(size, &time_in, &mut mono_re2, &mut mono_im2, &mut scratch)
                 .unwrap();
             for k in 0..bins {
                 assert_eq!(mono_re[k].to_bits(), mono_re2[k].to_bits());
@@ -113,7 +114,7 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
             let mut staged_im = vec![0.0f32; bins];
             for step in 0..fwd_steps {
                 let t_slice: &[f32] = if step == 0 { &time_in } else { &[] };
-                fft.rfft_forward_step(size, step, t_slice, &mut staged_re, &mut staged_im, &mut [])
+                fft.forward_step(size, step, t_slice, &mut staged_re, &mut staged_im, &mut [])
                     .unwrap();
             }
 
@@ -122,7 +123,7 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
             let mut staged_im2 = vec![0.0f32; bins];
             for step in 0..fwd_steps {
                 let t_slice: &[f32] = if step == 0 { &time_in } else { &[] };
-                fft.rfft_forward_step(
+                fft.forward_step(
                     size,
                     step,
                     t_slice,
@@ -149,7 +150,8 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
 
             // Out-of-range forward step must fail cleanly.
             assert_eq!(
-                fft.rfft_forward_step(
+                FftEngine::forward_step(
+                    &fft,
                     size,
                     fwd_steps,
                     &time_in,
@@ -163,11 +165,11 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
 
             // Monolithic vs staged inverse (in-place on staged_re/staged_im, empty scratch).
             let mut mono_out = vec![0.0f32; n];
-            fft.rfft_inverse(size, &mono_re, &mono_im, &mut mono_out, &mut scratch)
+            fft.inverse(size, &mono_re, &mono_im, &mut mono_out, &mut scratch)
                 .unwrap();
 
             let mut mono_out2 = vec![0.0f32; n];
-            fft.rfft_inverse(size, &mono_re, &mono_im, &mut mono_out2, &mut scratch)
+            fft.inverse(size, &mono_re, &mono_im, &mut mono_out2, &mut scratch)
                 .unwrap();
             for i in 0..n {
                 assert_eq!(mono_out[i].to_bits(), mono_out2[i].to_bits());
@@ -180,7 +182,7 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
                 } else {
                     &mut []
                 };
-                fft.rfft_inverse_step(size, step, &mut staged_re, &mut staged_im, o_slice, &mut [])
+                fft.inverse_step(size, step, &mut staged_re, &mut staged_im, o_slice, &mut [])
                     .unwrap();
             }
             let mut staged_out2 = vec![0.0f32; n];
@@ -190,7 +192,7 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
                 } else {
                     &mut []
                 };
-                fft.rfft_inverse_step(
+                fft.inverse_step(
                     size,
                     step,
                     &mut staged_re2,
@@ -213,7 +215,8 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
 
             // Out-of-range inverse step must fail cleanly.
             assert_eq!(
-                fft.rfft_inverse_step(
+                FftEngine::inverse_step(
+                    &fft,
                     size,
                     inv_steps,
                     &mut staged_re,
@@ -253,7 +256,7 @@ fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
 
     for size in q15_sizes {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let steps = fixed_fft_staged_steps(size);
         assert_eq!(steps, size.log2() as usize);
 
@@ -362,8 +365,8 @@ fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
     // Negative cases: unsupported size and out-of-range step.
     let mut state = Q15StagedFftState::new();
     let mut sc = vec![0i32; fixed_fft_scratch_len_i32(FftSize::N64)];
-    let mut re = vec![0i16; FftSize::N64.spectrum_bins()];
-    let mut im = vec![0i16; FftSize::N64.spectrum_bins()];
+    let mut re = vec![0i16; FftSize::N64.bins()];
+    let mut im = vec![0i16; FftSize::N64.bins()];
     assert_eq!(
         rfft_q15_bfp_step_with_scratch(
             FftSize::N4096,
@@ -400,14 +403,13 @@ fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
 mod nonuniform_pr_c {
     use super::*;
     use rtconv_simd::NonUniformConvolver;
-    use rtconv_simd::fft::MicroFft;
     use rtconv_simd::nonuniform::{
         ClearancePolicy, CostModel, NonUniformBudget, NonUniformConfig, NonUniformPlan,
         NonUniformStageConfig, NonUniformStageKind, OptimizerScratchCell, optimizer_scratch_len,
     };
     use rtconv_simd::plan::{NonUniformScheduler, stage_work_item_ops};
 
-    /// Wraps `RtFft` with `supports_staged_fft() == false` (`1` monolithic step)
+    /// Wraps `RtFft` with `supports_staged() == false` (`1` monolithic step)
     /// so we can prove bit-exact equality between time-distributed staged execution and
     /// monolithic-transform execution using the exact same FFT arithmetic.
     #[derive(Clone, Copy)]
@@ -417,16 +419,16 @@ mod nonuniform_pr_c {
         fn name(&self) -> &'static str {
             self.0.name()
         }
-        fn is_simd_accelerated(&self) -> bool {
-            self.0.is_simd_accelerated()
+        fn is_simd(&self) -> bool {
+            self.0.is_simd()
         }
         fn supports_size(&self, size: FftSize) -> bool {
             self.0.supports_size(size)
         }
-        fn scratch_len_f32(&self, size: FftSize) -> usize {
-            self.0.scratch_len_f32(size)
+        fn scratch_len(&self, size: FftSize) -> usize {
+            self.0.scratch_len(size)
         }
-        fn rfft_forward(
+        fn forward(
             &self,
             size: FftSize,
             time_in: &[f32],
@@ -434,10 +436,9 @@ mod nonuniform_pr_c {
             spec_im: &mut [f32],
             scratch: &mut [f32],
         ) -> Result<(), ConvError> {
-            self.0
-                .rfft_forward(size, time_in, spec_re, spec_im, scratch)
+            FftEngine::forward(&self.0, size, time_in, spec_re, spec_im, scratch)
         }
-        fn rfft_inverse(
+        fn inverse(
             &self,
             size: FftSize,
             spec_re: &[f32],
@@ -445,8 +446,7 @@ mod nonuniform_pr_c {
             time_out: &mut [f32],
             scratch: &mut [f32],
         ) -> Result<(), ConvError> {
-            self.0
-                .rfft_inverse(size, spec_re, spec_im, time_out, scratch)
+            FftEngine::inverse(&self.0, size, spec_re, spec_im, time_out, scratch)
         }
     }
 
@@ -478,7 +478,7 @@ mod nonuniform_pr_c {
     fn nonuniform_f32_time_distributed_matches_monolithic_and_f64_oracle() {
         let mut rng = Rng::new(0x0016_B17E);
         let backend = Backend::detect_or_baseline();
-        let staged_fft = RtFft::new(backend);
+        let staged_fft = RtFft::with_backend(backend.into());
         let mono_fft = MonolithicSimdFft(staged_fft);
         let model = CostModel::for_backend_f32(backend);
 
@@ -600,8 +600,8 @@ mod nonuniform_pr_c {
     #[test]
     fn deterministic_op_trace_proves_worst_ops_bound_and_peak_to_mean_flattening() {
         let model = CostModel::x86_avx2_calibrated();
-        let micro = MicroFft::new();
-        let simd_fft = RtFft::new(Backend::scalar());
+        let micro = MonolithicFft::new();
+        let simd_fft = RtFft::with_backend(Backend::scalar().into());
         let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(65_536, 8192)];
 
         // Trace Strategy-1 (full B_s execution span -> duty cycle 1.0x -> peak/mean <= 2.5x)
@@ -714,7 +714,7 @@ mod nonuniform_pr_c {
                 "{label} q15: actual max callback ops ({q_max}) exceeded plan bound ({bound_plan})"
             );
 
-            // 3. Monolithic backend (`MicroFft`, r = i = 1) bounded by `estimated_worst_ops_for_backend`
+            // 3. Monolithic backend (`MonolithicFft`, r = i = 1) bounded by `estimated_worst_ops_for_backend`
             let bound_micro = plan.estimated_worst_ops_for_backend(&micro).unwrap();
             let has_multi_cb_stage = plan.stages().iter().any(|s| {
                 s.kind == NonUniformStageKind::Fdl
@@ -750,7 +750,7 @@ mod nonuniform_pr_c {
             }
             assert!(
                 m_max <= bound_micro,
-                "{label} mono: actual max ({m_max}) exceeded microfft bound ({bound_micro})"
+                "{label} mono: actual max ({m_max}) exceeded monolithic bound ({bound_micro})"
             );
             // When the largest stage's transform itself spans multiple callbacks
             // (`h * total_units < span * r_steps`), subdividing the RFFT/IFFT strictly lowers
@@ -784,7 +784,7 @@ mod nonuniform_pr_c {
             );
 
             // Budget admission accepts staged RtFft at `bound_simd` while rejecting
-            // monolithic MicroFft under the exact same tight ops ceiling!
+            // monolithic MonolithicFft under the exact same tight ops ceiling!
             let tight_budget = NonUniformBudget {
                 sample_rate_hz: 48_000,
                 max_frames_per_callback: h,
@@ -808,7 +808,7 @@ mod nonuniform_pr_c {
 
     #[test]
     fn delay_ring_and_shared_input_ram_reduction_verified() {
-        let fft = RtFft::new(Backend::scalar());
+        let fft = RtFft::with_backend(Backend::scalar().into());
         // High-offset stage matching prompt_eng.md §3 PR-C (B=8192 at offset ~30k).
         let stages = [
             NonUniformStageConfig {
@@ -876,7 +876,7 @@ mod nonuniform_pr_c {
     fn fragmented_host_blocks_zero_deadline_misses_f32() {
         let mut rng = Rng::new(0x0016_F4A6);
         let backend = Backend::detect_or_baseline();
-        let fft = RtFft::new(backend);
+        let fft = RtFft::with_backend(backend.into());
         let model = CostModel::for_backend_f32(backend);
         let mut sc = vec![OptimizerScratchCell::ZERO; optimizer_scratch_len(16_384, 8192)];
 

@@ -13,7 +13,7 @@
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 use rtconv_simd::dsp::simd_kernels::dot_product_simd;
 use rtconv_simd::dsp::simd_kernels::{cmac_fdl_scalar, cmac_fdl_simd, dot_product_scalar};
-use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft};
+use rtconv_simd::fft::{Backend, FftSize, RtFft};
 use rtconv_simd::{
     DirectConfig, DirectConvolver, HybridConfig, HybridConvolver, TailMode, UniformConfig,
     UniformConvolver,
@@ -114,7 +114,7 @@ fn main() {
                 || {
                     let mut acc = 0.0f32;
                     for _ in 0..reps {
-                        acc += dot_product_simd(sse2.level(), black_box(&a), black_box(&b));
+                        acc += dot_product_simd(sse2, black_box(&a), black_box(&b));
                     }
                     black_box(acc);
                 },
@@ -134,7 +134,7 @@ fn main() {
                 || {
                     let mut acc = 0.0f32;
                     for _ in 0..reps {
-                        acc += dot_product_simd(avx2.level(), black_box(&a), black_box(&b));
+                        acc += dot_product_simd(avx2, black_box(&a), black_box(&b));
                     }
                     black_box(acc);
                 },
@@ -166,7 +166,7 @@ fn main() {
         "FFT(bins)", "Scalar(us)", "SSE2(us)", "AVX2(us)", "AVX2/Scalar"
     );
     for &size in &[FftSize::N64, FftSize::N128, FftSize::N256] {
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let parts = 64usize;
         let fdl_re = make_signal(parts * bins, 10);
         let fdl_im = make_signal(parts * bins, 11);
@@ -202,7 +202,7 @@ fn main() {
                     acc_re.fill(0.0);
                     acc_im.fill(0.0);
                     cmac_fdl_simd(
-                        sse2.level(),
+                        sse2,
                         black_box(&mut acc_re),
                         black_box(&mut acc_im),
                         &fdl_re,
@@ -231,7 +231,7 @@ fn main() {
                     acc_re.fill(0.0);
                     acc_im.fill(0.0);
                     cmac_fdl_simd(
-                        avx2.level(),
+                        avx2,
                         black_box(&mut acc_re),
                         black_box(&mut acc_im),
                         &fdl_re,
@@ -266,16 +266,16 @@ fn main() {
 
     // 3. FFT 64 vs 128 vs 256 full path (RFFT -> CMAC -> IFFT)
     println!(
-        "--- 3. FFT Comparison: RFFT -> CMAC(1 part) -> IFFT (microfft 0.6.0, scalar FFT + AVX2 CMAC) ---"
+        "--- 3. FFT Comparison: RFFT -> CMAC(1 part) -> IFFT (rtfft scalar reference FFT + best-backend CMAC) ---"
     );
     println!(
         "{:<8} {:<10} {:<10} {:<10} {:<10} {:<14} {:<12}",
         "FFT N", "Med(us)", "p95(us)", "p99(us)", "Max(us)", "MaxAbsErr", "SNR(dB)"
     );
-    let fft = MicroFft::new();
+    let fft = RtFft::scalar();
     for &size in &[FftSize::N64, FftSize::N128, FftSize::N256] {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let x = make_signal(n, 100 + n as u64);
         let mut h = vec![0.0f32; n];
         h[0] = 1.0;
@@ -286,18 +286,18 @@ fn main() {
         let mut acc_re = vec![0.0f32; bins];
         let mut acc_im = vec![0.0f32; bins];
         let mut out = vec![0.0f32; n];
-        let mut scratch = vec![0.0f32; fft.scratch_len_f32(size)];
-        fft.rfft_forward(size, &h, &mut h_re, &mut h_im, &mut scratch)
+        let mut scratch = vec![0.0f32; fft.scratch_len(size)];
+        fft.forward(size, &h, &mut h_re, &mut h_im, &mut scratch)
             .unwrap();
 
         let st = measure_us(
             || {
-                fft.rfft_forward(size, black_box(&x), &mut x_re, &mut x_im, &mut scratch)
+                fft.forward(size, black_box(&x), &mut x_re, &mut x_im, &mut scratch)
                     .unwrap();
                 acc_re.fill(0.0);
                 acc_im.fill(0.0);
                 cmac_fdl_simd(
-                    best.level(),
+                    best,
                     &mut acc_re,
                     &mut acc_im,
                     &x_re,
@@ -308,7 +308,7 @@ fn main() {
                     bins,
                     0,
                 );
-                fft.rfft_inverse(size, &acc_re, &acc_im, black_box(&mut out), &mut scratch)
+                fft.inverse(size, &acc_re, &acc_im, black_box(&mut out), &mut scratch)
                     .unwrap();
             },
             WARMUP,

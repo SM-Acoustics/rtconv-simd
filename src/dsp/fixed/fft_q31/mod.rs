@@ -12,7 +12,7 @@
 //! - **Time domain:** signed Q1.31 samples (`i32`) representing `x[n] = sample[n] / 2^31` in
 //!   `[-1.0, 1.0)`.
 //! - **Frequency domain (`rfft_q31_bfp_*`):** non-redundant split-complex bins `k = 0..=N/2`
-//!   (`spec_re`, `spec_im` of length `size.spectrum_bins()`, with `spec_im[0] == 0` and
+//!   (`spec_re`, `spec_im` of length `size.bins()`, with `spec_im[0] == 0` and
 //!   `spec_im[N / 2] == 0`) paired with a shared block exponent `exp: i32`:
 //!
 //!   `X[k] = ((spec_re[k] + j * spec_im[k]) / 2^31) * 2^exp`

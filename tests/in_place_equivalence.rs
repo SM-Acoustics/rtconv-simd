@@ -5,7 +5,10 @@
 //! manual `f32` engines (`DirectConvolver`, `UniformConvolver`, `HybridConvolver`,
 //! `NonUniformConvolver`) and the automatic layer (`Convolver`, `StereoConvolver`).
 
-use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft, RtFft};
+mod common;
+
+use common::monolithic::MonolithicFft;
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft};
 #[cfg(feature = "nonuniform")]
 use rtconv_simd::nonuniform::{NonUniformConvolver, NonUniformPlan};
 use rtconv_simd::{
@@ -54,7 +57,7 @@ fn stream_blocks(
 #[test]
 fn manual_f32_engines_in_place_matches_out_of_place_bit_for_bit() {
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let ir = signal(11, 777, 0.05);
     let x = signal(22, 1024, 0.7);
     let pattern = [1usize, 7, 19, 37, 64, 100, 13, 3];
@@ -71,7 +74,7 @@ fn manual_f32_engines_in_place_matches_out_of_place_bit_for_bit() {
         |b| d_ip.process_block_in_place(b).unwrap(),
     );
 
-    // UniformConvolver (fixed block size = 64, tested with both RtFft and MicroFft)
+    // UniformConvolver (fixed block size = 64, tested with both RtFft and MonolithicFft)
     let ucfg = UniformConfig {
         block_size: 64,
         max_ir_len: ir.len(),
@@ -86,8 +89,8 @@ fn manual_f32_engines_in_place_matches_out_of_place_bit_for_bit() {
         |i, o| u_oop.process_block(i, o).unwrap(),
         |b| u_ip.process_block_in_place(b).unwrap(),
     );
-    let micro = MicroFft::new();
-    assert_eq!(micro.scratch_len_f32(FftSize::N64), 64);
+    let micro = MonolithicFft::new();
+    assert_eq!(micro.scratch_len(FftSize::N64), 64);
 
     // HybridConvolver (both Burst and Spread)
     for tail_mode in [TailMode::Burst, TailMode::Spread] {
