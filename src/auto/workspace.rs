@@ -31,7 +31,7 @@ pub type NativeElem = i32;
 /// Numeric domain a [`Convolver`](super::Convolver) runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
-    /// IEEE `f32` engines (direct / hybrid / non-uniform, `fearless_simd` where available).
+    /// IEEE `f32` engines (direct / hybrid / non-uniform, SIMD where available).
     Float32,
     /// Q1.31 fixed-point engines for 24/32-bit audio: native on FPU-less targets and with
     /// `auto-q31`, available elsewhere with `q31`.
@@ -209,7 +209,7 @@ const fn hybrid_len_f32(taps: usize, b: usize) -> usize {
 }
 
 /// Engine workspace (`f32` elements) required by [`select_f32`]`(taps)` with
-/// [`RtFft`](crate::dsp::simd_fft::RtFft).
+/// [`RtFft`](crate::dsp::fft::RtFft).
 pub const fn engine_len_f32(taps: usize) -> usize {
     engine_len_f32_with(taps, &Hints::DEFAULT)
 }

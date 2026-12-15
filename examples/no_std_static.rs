@@ -46,7 +46,7 @@ fn main() {
     let mut output = [0.0f32; BLOCK];
 
     let backend = Backend::baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = HybridConfig {
         head_len: 64,
         tail_block_size: 64,

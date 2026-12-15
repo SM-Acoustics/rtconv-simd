@@ -11,7 +11,7 @@ use rtconv_simd::fft::{FftEngine, FftSize};
 
 /// `#![no_std]`, zero-allocation `FftEngine` powered by `espressif/esp-dsp` v1.8.2.
 ///
-/// Supports all `FftSize` values (`N64..=N16384`) with `scratch_len_f32(size) == size.len() + 3`
+/// Supports all `FftSize` values (`N64..=N16384`) with `scratch_len(size) == size.len() + 3`
 /// (3 words of internal padding so the caller slice is aligned to 16 bytes for `fc32_t`) and
 /// zero per-instance RAM (`Send + Sync + Copy`). Twiddle tables live in `.rodata`; neither setup
 /// nor processing allocates.
@@ -170,7 +170,7 @@ impl FftEngine for EspDspFft {
         }
     }
 
-    fn is_simd_accelerated(&self) -> bool {
+    fn is_simd(&self) -> bool {
         // Honest reporting: ESP32-P4 PIE 128-bit `xespv` is integer-only; the `f32` `*_arp4.S`
         // kernels use scalar RV32F + `xesploop` hardware loops, not vector SIMD.
         false
@@ -180,11 +180,11 @@ impl FftEngine for EspDspFft {
         true
     }
 
-    fn scratch_len_f32(&self, size: FftSize) -> usize {
+    fn scratch_len(&self, size: FftSize) -> usize {
         size.len() + SCRATCH_ALIGN_PAD
     }
 
-    fn rfft_forward(
+    fn forward(
         &self,
         size: FftSize,
         input: &[f32],
@@ -194,7 +194,7 @@ impl FftEngine for EspDspFft {
     ) -> Result<(), ConvError> {
         let n = size.len();
         let m = n / 2;
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         if input.len() != n {
             return Err(ConvError::MismatchedBufferLength {
                 expected: n,
@@ -264,7 +264,7 @@ impl FftEngine for EspDspFft {
         Ok(())
     }
 
-    fn rfft_inverse(
+    fn inverse(
         &self,
         size: FftSize,
         in_re: &[f32],
@@ -274,7 +274,7 @@ impl FftEngine for EspDspFft {
     ) -> Result<(), ConvError> {
         let n = size.len();
         let m = n / 2;
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let min_bins = in_re.len().min(in_im.len());
         if min_bins < bins {
             return Err(ConvError::MismatchedBufferLength {

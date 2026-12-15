@@ -87,7 +87,7 @@ fn summarize_ns_per_sample(label: &str, pred_ns: f64, block_ns: &[f64], block_le
 }
 
 fn bench_upols(ir: &[f32], block_size: usize, model: &CostModel, backend: Backend) {
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = UniformConfig {
         block_size,
         max_ir_len: ir.len(),
@@ -120,7 +120,7 @@ fn bench_upols(ir: &[f32], block_size: usize, model: &CostModel, backend: Backen
 }
 
 fn bench_hybrid(ir: &[f32], block_size: usize, model: &CostModel, backend: Backend) {
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = HybridConfig {
         head_len: block_size,
         tail_block_size: block_size,
@@ -156,7 +156,7 @@ fn bench_nupc_plan(
     model: &CostModel,
     backend: Backend,
 ) {
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let pred_ns = model.plan_cost_per_sample(&plan).unwrap();
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
@@ -256,8 +256,7 @@ fn main() {
     let detected = Backend::auto();
     let model_det = CostModel::for_backend_f32(detected);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    let is_avx = !detected.is_scalar()
-        && (detected.level().as_avx2().is_some() || detected.level().as_avx512().is_some());
+    let is_avx = rtconv_simd::dsp::simd_kernels::native_f32_lanes(detected) >= 8;
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
     let is_avx = false;
 

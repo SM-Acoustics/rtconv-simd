@@ -40,7 +40,7 @@ fn snr_db(reference: &[f64], actual: &[f64]) -> f64 {
 fn test_fixed_fft_roundtrip_and_spectrum_accuracy_64_128_256() {
     for &size in &[FftSize::N64, FftSize::N128, FftSize::N256] {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let mut spec_re = vec![0i16; bins];
         let mut spec_im = vec![0i16; bins];
         let mut roundtrip = vec![0i16; n];
@@ -135,7 +135,7 @@ fn test_fixed_fft_with_scratch_n64_to_n2048_and_size_cap() {
     ] {
         assert!(fixed_fft_supports_size(size));
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let mut spec_re = vec![0i16; bins];
         let mut spec_im = vec![0i16; bins];
         let mut roundtrip = vec![0i16; n];
@@ -226,7 +226,7 @@ fn test_fixed_fft_with_scratch_n64_to_n2048_and_size_cap() {
     for &bad in &[FftSize::N4096, FftSize::N8192, FftSize::N16384] {
         assert!(!fixed_fft_supports_size(bad));
         let n = bad.len();
-        let bins = bad.spectrum_bins();
+        let bins = bad.bins();
         let sig = vec![0i16; n];
         let mut re = vec![0i16; bins];
         let mut im = vec![0i16; bins];

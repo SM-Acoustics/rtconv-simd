@@ -1,11 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Explicit SIMD and FFT backend inspection (`Backend`, `RtFft`, and `MicroFft`).
+//! Explicit SIMD backend and FFT engine inspection (`Backend` and `RtFft`).
 //!
 //! Run with: `cargo run --all-features --example backend_selection`
 
-use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft};
+
+fn describe<F: FftEngine>(fft: &F) {
+    println!(
+        "  - {} (simd={}, staged={}, scratch_256={} B, scratch_4096={} B, steps_4096={}+{})",
+        fft.name(),
+        fft.is_simd(),
+        fft.supports_staged(),
+        fft.scratch_len(FftSize::N256) * 4,
+        fft.scratch_len(FftSize::N4096) * 4,
+        fft.forward_steps(FftSize::N4096),
+        fft.inverse_steps(FftSize::N4096),
+    );
+}
 
 fn main() {
     let scalar = Backend::scalar();
@@ -22,17 +35,8 @@ fn main() {
         detected.is_simd()
     );
 
-    let micro = MicroFft::new();
-    let simd_fft = RtFft::new(detected);
-    println!(
-        "FFT backends:\n  - {} (simd={}, scratch_256={} B, scratch_4096={} B)\n  - {} (simd={}, scratch_256={} B, scratch_4096={} B)",
-        micro.name(),
-        micro.is_simd_accelerated(),
-        micro.scratch_len_f32(FftSize::N256) * 4,
-        micro.scratch_len_f32(FftSize::N4096) * 4,
-        simd_fft.name(),
-        simd_fft.is_simd_accelerated(),
-        simd_fft.scratch_len_f32(FftSize::N256) * 4,
-        simd_fft.scratch_len_f32(FftSize::N4096) * 4,
-    );
+    println!("FFT engines:");
+    for backend in [scalar, baseline, detected] {
+        describe(&RtFft::with_backend(backend.into()));
+    }
 }

@@ -4,7 +4,7 @@
 //! Frequency-Domain Delay Line (FDL) staged RFFT, CMAC, and IFFT execution helpers.
 
 use super::StageLayout;
-use crate::dsp::backend::Backend;
+use crate::dsp::Backend;
 use crate::dsp::fft::{FftEngine, FftSize};
 use crate::dsp::simd_kernels;
 use crate::error::ConvError;
@@ -100,10 +100,10 @@ pub(crate) fn fdl_stage_run_rfft_steps<F: FftEngine>(
     let sc = &mut fft_sc_slice[..max_fft_scratch];
 
     if step_start == 0 && finish_rfft {
-        fft.rfft_forward(fft_enum, time_in, out_re, out_im, sc)?;
+        fft.forward(fft_enum, time_in, out_re, out_im, sc)?;
     } else {
         for step in step_start..step_end {
-            fft.rfft_forward_step(fft_enum, step, time_in, out_re, out_im, sc)?;
+            fft.forward_step(fft_enum, step, time_in, out_re, out_im, sc)?;
         }
     }
 
@@ -159,18 +159,8 @@ pub(crate) fn fdl_stage_run_cmac(
         );
     } else {
         simd_kernels::cmac_fdl_range_simd(
-            backend.level(),
-            acc_re,
-            acc_im,
-            fdl_re,
-            fdl_im,
-            ir_re,
-            ir_im,
-            p_total,
-            bins,
-            ring_start,
-            part_start,
-            p_end,
+            backend, acc_re, acc_im, fdl_re, fdl_im, ir_re, ir_im, p_total, bins, ring_start,
+            part_start, p_end,
         );
     }
 }
@@ -227,10 +217,10 @@ pub(crate) fn fdl_stage_run_ifft_steps<F: FftEngine>(
     let sc = &mut fft_sc_slice[..max_fft_scratch];
 
     if step_start == 0 && commit_output {
-        fft.rfft_inverse(fft_enum, acc_re, acc_im, time_out, sc)?;
+        fft.inverse(fft_enum, acc_re, acc_im, time_out, sc)?;
     } else {
         for step in step_start..step_end {
-            fft.rfft_inverse_step(fft_enum, step, acc_re, acc_im, time_out, sc)?;
+            fft.inverse_step(fft_enum, step, acc_re, acc_im, time_out, sc)?;
         }
     }
 

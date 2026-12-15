@@ -137,9 +137,9 @@ pub(super) fn fdl_stage_worst_ops(
 
 impl NonUniformPlan {
     /// Exact alignment-independent worst-case per-callback operation bound for a specific
-    /// [`FftEngine`] (reflecting its actual [`FftEngine::staged_forward_steps`] and
-    /// [`FftEngine::staged_inverse_steps`], including `1` for monolithic backends such as
-    /// [`crate::dsp::fft::MicroFft`]).
+    /// [`FftEngine`] (reflecting its actual [`FftEngine::forward_steps`] and
+    /// [`FftEngine::inverse_steps`], including `1` for monolithic engines that keep the
+    /// trait's default steps).
     pub fn estimated_worst_ops_for_backend<F: FftEngine>(
         &self,
         fft: &F,
@@ -158,8 +158,8 @@ impl NonUniformPlan {
                 }
                 NonUniformStageKind::Fdl => {
                     let fft_enum = FftSize::from_len(st.fft_size)?;
-                    let r_steps = fft.staged_forward_steps(fft_enum);
-                    let i_steps = fft.staged_inverse_steps(fft_enum);
+                    let r_steps = fft.forward_steps(fft_enum);
+                    let i_steps = fft.inverse_steps(fft_enum);
                     let stage_ops = fdl_stage_worst_ops_for_steps(
                         st.block_size,
                         st.num_partitions,

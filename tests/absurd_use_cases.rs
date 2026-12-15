@@ -109,7 +109,7 @@ fn sizing_and_selection_never_overflow_on_absurd_lengths() {
 /// Configurations no one should send are typed errors, never a panic or a huge allocation.
 #[test]
 fn absurd_configurations_are_typed_errors() {
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     for block_size in [
         0usize,
         1,
@@ -182,7 +182,7 @@ fn one_element_short_workspace_is_a_typed_error() {
         }
     }
     let _ = need;
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     let cfg = UniformConfig {
         block_size: 64,
         max_ir_len: ir.len(),
@@ -201,7 +201,7 @@ fn one_element_short_workspace_is_a_typed_error() {
 
 #[test]
 fn empty_and_non_finite_filters_are_refused_by_every_engine() {
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     let mut ws = vec![0.0f32; 1 << 16];
     let ucfg = UniformConfig {
         block_size: 64,
@@ -254,7 +254,7 @@ fn empty_and_non_finite_filters_are_refused_by_every_engine() {
 /// An all-zero filter and a one-tap filter, through every engine: exact zeros, and a gain.
 #[test]
 fn all_zero_and_one_tap_filters_behave_exactly() {
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     let mut rng = Rng(0x1234_5678_9ABC_DEF1);
     let x: Vec<f32> = (0..256).map(|_| rng.next_f32() * 2.0).collect();
     for (label, ir, gain) in [
@@ -326,7 +326,7 @@ fn largest_finite_coefficients_overflow_to_infinity_without_panicking() {
         &y[..4]
     );
 
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     let cfg = UniformConfig {
         block_size: 64,
         max_ir_len: 64,
@@ -349,7 +349,7 @@ fn largest_finite_coefficients_overflow_to_infinity_without_panicking() {
 /// once. A caller that cannot trust its input must sanitize it before the engine.
 #[test]
 fn a_non_finite_sample_poisons_a_bounded_window_and_then_heals() {
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     let b = 64usize;
     let ir: Vec<f32> = (0..4 * b).map(|k| 0.9f32.powi(k as i32 / 8)).collect(); // P = 4
     for poison in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -404,7 +404,7 @@ fn a_non_finite_sample_poisons_a_bounded_window_and_then_heals() {
 /// to exact zeros; no engine ever outputs a subnormal.
 #[test]
 fn subnormal_storms_are_flushed_and_never_reach_the_output() {
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     let tiny = [1e-40f32, 5e-45, 1e-30, 1e-19];
     for &t in &tiny {
         assert!(t.abs() < rtconv_simd::dsp::simd_kernels::DENORMAL_GUARD);
@@ -468,7 +468,7 @@ fn subnormal_storms_are_flushed_and_never_reach_the_output() {
 /// stream exactly where it was. Zero-length slices are refused, not silently accepted.
 #[test]
 fn a_refused_call_leaves_the_stream_intact() {
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     let mut rng = Rng(0xFEED_FACE_CAFE_BEEF);
     let ir: Vec<f32> = (0..300).map(|_| rng.next_f32() * 0.2).collect();
     let cfg = UniformConfig {
@@ -497,7 +497,7 @@ fn a_refused_call_leaves_the_stream_intact() {
 /// hybrid engines) gets the same output as one big call.
 #[test]
 fn one_sample_callbacks_equal_one_big_call() {
-    let fft = RtFft::new(backend());
+    let fft = RtFft::with_backend(backend().into());
     let mut rng = Rng(0x0DDB_A11C_0FFE_E123);
     let ir: Vec<f32> = (0..500).map(|_| rng.next_f32() * 0.1).collect();
     let x: Vec<f32> = (0..1024).map(|_| rng.next_f32()).collect();

@@ -4,7 +4,10 @@
 //! Comprehensive correctness, phase-independence, FFT round-trip, cross-backend,
 //! and randomized property test suite for `rtconv_simd`.
 
-use rtconv_simd::dsp::fft::{FftEngine, FftSize, MicroFft};
+mod common;
+
+use common::monolithic::MonolithicFft;
+use rtconv_simd::dsp::fft::{FftEngine, FftSize};
 use rtconv_simd::dsp::simd_kernels::{
     cmac_scalar, cmac_simd, dot_product_scalar, dot_product_simd,
 };
@@ -160,7 +163,7 @@ fn run_partitioned(ir: &[f32], input: &[f32], block_size: usize, backend: Backen
         block_size,
         max_ir_len: ir.len(),
     };
-    let fft = MicroFft::new();
+    let fft = MonolithicFft::new();
     let req = UniformConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let mut conv = UniformConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
@@ -188,7 +191,7 @@ fn run_hybrid(
         max_ir_len: ir.len(),
         tail_mode: rtconv_simd::TailMode::Burst,
     };
-    let fft = MicroFft::new();
+    let fft = MonolithicFft::new();
     let req = HybridConvolver::memory_requirements(cfg, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let mut conv = HybridConvolver::prepare(ir, cfg, &mut ws, backend, fft).unwrap();
@@ -272,13 +275,13 @@ fn assert_all_engines_match(
 
 #[test]
 fn test_fft_roundtrip_and_spectral_multiply_64_128_256() {
-    let fft = MicroFft::new();
+    let fft = MonolithicFft::new();
     let backend = Backend::detect_or_baseline();
     let mut rng = Rng::new(0x1234_5678_9ABC_DEF0);
 
     for &size in &[FftSize::N64, FftSize::N128, FftSize::N256] {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let x = rng.vec_f32(n, 1.0);
         let mut h_time = vec![0.0f32; n];
         // Impulse at delay 5 with gain 0.75 + tap at 13 with gain -0.25 (circularly valid on padded x)
@@ -292,12 +295,12 @@ fn test_fft_roundtrip_and_spectral_multiply_64_128_256() {
         let mut acc_re = vec![0.0f32; bins];
         let mut acc_im = vec![0.0f32; bins];
         let mut out = vec![0.0f32; n];
-        let mut scratch = vec![0.0f32; fft.scratch_len_f32(size)];
+        let mut scratch = vec![0.0f32; fft.scratch_len(size)];
 
         // 1. Pure RFFT -> IFFT round-trip
-        fft.rfft_forward(size, &x, &mut x_re, &mut x_im, &mut scratch)
+        fft.forward(size, &x, &mut x_re, &mut x_im, &mut scratch)
             .unwrap();
-        fft.rfft_inverse(size, &x_re, &x_im, &mut out, &mut scratch)
+        fft.inverse(size, &x_re, &x_im, &mut out, &mut scratch)
             .unwrap();
         let m_rt = compute_metrics(&x, &out);
         assert!(
@@ -306,10 +309,10 @@ fn test_fft_roundtrip_and_spectral_multiply_64_128_256() {
         );
 
         // 2. Full RFFT -> CMAC -> IFFT circular convolution check
-        fft.rfft_forward(size, &h_time, &mut h_re, &mut h_im, &mut scratch)
+        fft.forward(size, &h_time, &mut h_re, &mut h_im, &mut scratch)
             .unwrap();
         cmac_simd(
-            backend.level(),
+            backend,
             &mut acc_re,
             &mut acc_im,
             &x_re,
@@ -317,7 +320,7 @@ fn test_fft_roundtrip_and_spectral_multiply_64_128_256() {
             &h_re,
             &h_im,
         );
-        fft.rfft_inverse(size, &acc_re, &acc_im, &mut out, &mut scratch)
+        fft.inverse(size, &acc_re, &acc_im, &mut out, &mut scratch)
             .unwrap();
 
         let mut expected = vec![0.0f32; n];
@@ -408,7 +411,7 @@ fn test_case_10_reset_and_stream_reproducibility() {
     let ir = rng.vec_f32(290, 0.3);
     let input = rng.vec_f32(512, 0.9);
     let backend = Backend::detect_or_baseline();
-    let fft = MicroFft::new();
+    let fft = MonolithicFft::new();
 
     // Direct reset
     let dcfg = DirectConfig {
@@ -538,7 +541,7 @@ fn test_case_14_cross_backend_agreement() {
     for backend in backends {
         // Kernels
         let d_sc = dot_product_scalar(&ir, &input[..ir.len()]);
-        let d_sm = dot_product_simd(backend.level(), &ir, &input[..ir.len()]);
+        let d_sm = dot_product_simd(backend, &ir, &input[..ir.len()]);
         assert!(
             (d_sc - d_sm).abs() < 1e-4,
             "dot mismatch for {}: scalar={d_sc}, simd={d_sm}",
@@ -554,15 +557,7 @@ fn test_case_14_cross_backend_agreement() {
         let hr = rng.vec_f32(65, 1.0);
         let hi = rng.vec_f32(65, 1.0);
         cmac_scalar(&mut acc_re_s, &mut acc_im_s, &xr, &xi, &hr, &hi);
-        cmac_simd(
-            backend.level(),
-            &mut acc_re_v,
-            &mut acc_im_v,
-            &xr,
-            &xi,
-            &hr,
-            &hi,
-        );
+        cmac_simd(backend, &mut acc_re_v, &mut acc_im_v, &xr, &xi, &hr, &hi);
         assert!(compute_metrics(&acc_re_s, &acc_re_v).max_abs < 1e-5);
         assert!(compute_metrics(&acc_im_s, &acc_im_v).max_abs < 1e-5);
 
@@ -598,7 +593,7 @@ fn test_randomized_property_sweep() {
 fn test_validation_errors() {
     let mut ws = vec![0.0f32; 4096];
     let backend = Backend::detect_or_baseline();
-    let fft = MicroFft::new();
+    let fft = MonolithicFft::new();
 
     assert_eq!(
         DirectConvolver::prepare(&[], DirectConfig { max_ir_len: 16 }, &mut ws, backend).err(),

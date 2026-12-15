@@ -490,7 +490,7 @@ fn sample_time_clearance_c_equals_1_boundary_check() {
         ir[0] = 0.5;
         ir[d_valid] = 0.25;
         ir[d_valid + b] = -0.125;
-        let fft = RtFft::new(Backend::scalar());
+        let fft = RtFft::with_backend(Backend::scalar().into());
         let req = NonUniformConvolver::memory_requirements(&plan_valid, &fft).unwrap();
         let mut ws = vec![0.0f32; req.total_f32];
         let mut conv =
@@ -830,7 +830,7 @@ fn aes17_residual_db(reference: &[f64], actual: &[f64]) -> f64 {
 #[test]
 fn f32_optimized_plans_match_f64_oracle_and_aes17() {
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let model = CostModel::for_backend_f32(backend);
 
     // 1. Broadband oracle verification for 4k, 16k, and 64k optimized plans.

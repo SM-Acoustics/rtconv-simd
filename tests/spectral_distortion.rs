@@ -183,7 +183,7 @@ const SKIP: usize = 4096; // past the engine start-up and the filter support
 fn f32_uniform_engine_spectrum() {
     use rtconv_simd::fft::{Backend, FftSize, RtFft};
     use rtconv_simd::{UniformConfig, UniformConvolver};
-    let fft = RtFft::new(Backend::detect_or_baseline());
+    let fft = RtFft::with_backend(Backend::detect_or_baseline().into());
     let b = FftSize::N1024.half_len();
     // Sparse multi-partition filter, DC gain 0.85, delay of 100 samples for the main tap.
     let mut ir = vec![0.0f32; 2 * b + 77];

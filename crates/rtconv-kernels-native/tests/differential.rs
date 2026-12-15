@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Differential tests: the native (pffft) transforms and spectral product against an `f64`
-//! reference, side by side with the two Rust backends of `rtconv-simd` (`MicroFft`, the
-//! scalar one, and `RtFft`, the `fearless_simd` one). Bit equality is not expected
+//! reference, side by side with the two Rust backends of `rtconv-simd` (`RtFft` on the
+//! scalar reference, and `RtFft` on the detected SIMD backend). Bit equality is not expected
 //! and not asserted; the error of each backend is printed (`-- --nocapture`) and the native one is
 //! bounded in absolute terms and relative to the scalar Rust backend.
 
@@ -14,7 +14,7 @@ mod common;
 use common::*;
 use rtconv_kernels_native::{AlignedBuf, Direction, Layout, RealFft, Setup, simd_arch, simd_lanes};
 use rtconv_simd::dsp::simd_kernels::cmac_scalar;
-use rtconv_simd::fft::{Backend as SimdBackend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::fft::{Backend as SimdBackend, FftEngine, FftSize, RtFft};
 use rtconv_simd::{UniformConfig, UniformConvolver};
 
 const POW2: [usize; 9] = [64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384];
@@ -32,7 +32,7 @@ const MIN_SNR_DB: f64 = 120.0;
 const MAX_LOSS_VS_SCALAR_DB: f64 = 6.0;
 
 fn rust_simd() -> RtFft {
-    RtFft::new(SimdBackend::detect_or_baseline())
+    RtFft::with_backend(SimdBackend::detect_or_baseline().into())
 }
 
 fn native_forward_ordered(x: &[f32]) -> (Vec<f32>, Vec<f32>) {
@@ -52,10 +52,10 @@ fn native_forward_ordered(x: &[f32]) -> (Vec<f32>, Vec<f32>) {
 
 fn rust_forward(fft: &impl FftEngine, x: &[f32]) -> (Vec<f32>, Vec<f32>) {
     let size = FftSize::from_len(x.len()).unwrap();
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     let (mut re, mut im) = (vec![0.0; bins], vec![0.0; bins]);
-    let mut scratch = vec![0.0; fft.scratch_len_f32(size)];
-    fft.rfft_forward(size, x, &mut re, &mut im, &mut scratch)
+    let mut scratch = vec![0.0; fft.scratch_len(size)];
+    fft.forward(size, x, &mut re, &mut im, &mut scratch)
         .unwrap();
     (re, im)
 }
@@ -63,9 +63,8 @@ fn rust_forward(fft: &impl FftEngine, x: &[f32]) -> (Vec<f32>, Vec<f32>) {
 fn rust_inverse(fft: &impl FftEngine, re: &[f32], im: &[f32]) -> Vec<f32> {
     let size = FftSize::from_len(2 * (re.len() - 1)).unwrap();
     let mut time = vec![0.0; size.len()];
-    let mut scratch = vec![0.0; fft.scratch_len_f32(size)];
-    fft.rfft_inverse(size, re, im, &mut time, &mut scratch)
-        .unwrap();
+    let mut scratch = vec![0.0; fft.scratch_len(size)];
+    fft.inverse(size, re, im, &mut time, &mut scratch).unwrap();
     time
 }
 
@@ -95,7 +94,7 @@ fn native_roundtrip(layout: Layout, x: &[f32]) -> Vec<f32> {
 
 #[test]
 fn forward_ordered_matches_the_f64_reference_next_to_both_rust_backends() {
-    let (micro, simd) = (MicroFft::new(), rust_simd());
+    let (micro, simd) = (RtFft::scalar(), rust_simd());
     println!(
         "native: pffft {} ({} lanes, C compiler family {}) | rust-simd: {} | scalar: {}",
         simd_arch(),
@@ -134,7 +133,7 @@ fn forward_ordered_matches_the_f64_reference_next_to_both_rust_backends() {
 
 #[test]
 fn backward_ordered_matches_the_f64_reference_next_to_both_rust_backends() {
-    let (micro, simd) = (MicroFft::new(), rust_simd());
+    let (micro, simd) = (RtFft::scalar(), rust_simd());
     for &n in &POW2 {
         let x = random_signal(100 + n as u64, n);
         let (rr, ri) = rfft_ref(&x);
@@ -260,8 +259,8 @@ fn zconvolve_accumulate_matches_the_f64_reference_and_the_scalar_cmac() {
                 .collect();
             let reference = concat(&ref_re, &ref_im);
 
-            // Scalar Rust: the repository's `cmac_scalar` on `MicroFft` spectra.
-            let micro = MicroFft::new();
+            // Scalar Rust: the repository's `cmac_scalar` on scalar `RtFft` spectra.
+            let micro = RtFft::scalar();
             let ((sar, sai), (sbr, sbi), (scr, sci)) = (
                 rust_forward(&micro, &a),
                 rust_forward(&micro, &b),
@@ -451,9 +450,15 @@ fn partitioned_convolution_matches_direct_convolution_next_to_both_rust_engines(
         let reference = direct_conv_f64(&ir, &x, x.len());
 
         let native = native_partitioned(&ir, &x, block);
-        let scalar = rust_partitioned(&ir, &x, block, SimdBackend::scalar(), MicroFft::new());
+        let scalar = rust_partitioned(&ir, &x, block, SimdBackend::scalar(), RtFft::scalar());
         let simd_backend = SimdBackend::detect_or_baseline();
-        let simd = rust_partitioned(&ir, &x, block, simd_backend, RtFft::new(simd_backend));
+        let simd = rust_partitioned(
+            &ir,
+            &x,
+            block,
+            simd_backend,
+            RtFft::with_backend(simd_backend.into()),
+        );
 
         let m_native = metrics(&to_f64(&native), &reference);
         let m_scalar = metrics(&to_f64(&scalar), &reference);

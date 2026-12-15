@@ -56,7 +56,7 @@
 //! assert!((output[0] - i32::MAX / 4).abs() <= 2); // 0.5 * 0.5
 //! ```
 
-use crate::dsp::fft::FftSize;
+use crate::dsp::fft::size_for_block;
 use crate::dsp::fixed::fft_q31::fft_q31_supports_size;
 use crate::engine::direct::q31::{Q31DirectConfig, Q31DirectConvolver, sat_q31_sym};
 use crate::engine::uniform::q31::{Q31UniformConfig, Q31UniformConvolver};
@@ -130,7 +130,7 @@ impl<'a> Q31HybridConvolver<'a> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
-        let fft = FftSize::from_block_size(config.tail_block_size)?;
+        let fft = size_for_block(config.tail_block_size)?;
         if !fft_q31_supports_size(fft) {
             return Err(ConvError::UnsupportedFftSize {
                 fft_size: fft.len(),

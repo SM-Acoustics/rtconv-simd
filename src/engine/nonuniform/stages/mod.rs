@@ -5,7 +5,7 @@
 
 mod fdl;
 
-use crate::dsp::backend::Backend;
+use crate::dsp::Backend;
 use crate::dsp::fft::{FftEngine, FftSize};
 use crate::dsp::simd_kernels;
 use crate::error::ConvError;
@@ -110,8 +110,8 @@ impl WorkspaceLayout {
                     let defer_samples = st
                         .slack_samples
                         .saturating_sub(st.block_size.saturating_sub(1));
-                    let rfft_steps = fft.staged_forward_steps(fft_enum).max(1);
-                    let ifft_steps = fft.staged_inverse_steps(fft_enum).max(1);
+                    let rfft_steps = fft.forward_steps(fft_enum).max(1);
+                    let ifft_steps = fft.inverse_steps(fft_enum).max(1);
 
                     let ir_re_off = cursor;
                     cursor = cursor
@@ -152,7 +152,7 @@ impl WorkspaceLayout {
                     if st.fft_size > max_fft_size {
                         max_fft_size = st.fft_size;
                     }
-                    let sc = fft.scratch_len_f32(fft_enum);
+                    let sc = fft.scratch_len(fft_enum);
                     if sc > max_fft_scratch {
                         max_fft_scratch = sc;
                     }
@@ -210,7 +210,7 @@ impl WorkspaceLayout {
 ///
 /// Uses the same reverse-indexed circular history as [`crate::DirectConvolver`]: the newest
 /// sample is written at a decrementing cursor so that both coefficient and history segments are
-/// traversed forward with unit stride, which lets the dot product use the `fearless_simd`
+/// traversed forward with unit stride, which lets the dot product use the `rtcore_dsp::simd`
 /// kernels (`dot_two_segments_simd`) instead of a scalar reversed loop.
 #[inline]
 pub(crate) fn direct_stage_process_sample(
@@ -239,7 +239,7 @@ pub(crate) fn direct_stage_process_sample(
             + simd_kernels::dot_product_scalar(&coeffs[first_len..], &hist[..pos])
     } else {
         simd_kernels::dot_two_segments_simd(
-            backend.level(),
+            backend,
             &coeffs[..first_len],
             &hist[pos..],
             &coeffs[first_len..],

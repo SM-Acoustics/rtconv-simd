@@ -18,9 +18,9 @@ use crate::setup::{Direction, Layout, Setup, simd_arch};
 /// ## Contract, as for the Rust backends
 /// - Spectra are split-complex, `N / 2 + 1` bins, with zero imaginary part at DC and Nyquist.
 ///   pffft's ordered layout is converted to and from it (one extra pass over the data).
-/// - `rfft_inverse` **is** normalized by `1 / N` (exact in `f32`, `N` being a power of two), unlike
+/// - `inverse` **is** normalized by `1 / N` (exact in `f32`, `N` being a power of two), unlike
 ///   the raw [`Setup::transform`].
-/// - Errors are the same `ConvError` values `MicroFft` returns for the same bad lengths.
+/// - Errors are the same `ConvError` values the `RtFft` adapter returns for the same bad lengths.
 /// - After [`NativeFft::new`], a transform neither allocates (C included, see `tests/no_c_alloc.rs`)
 ///   nor panics.
 ///
@@ -60,7 +60,7 @@ impl NativeFft {
         let setup = self.setup(size).ok_or(ConvError::UnsupportedFftSize {
             fft_size: size.len(),
         })?;
-        let required = self.scratch_len_f32(size);
+        let required = self.scratch_len(size);
         let provided = scratch.len();
         // Checked against the worst case, so that acceptance never depends on where the caller's
         // slice happens to start.
@@ -99,7 +99,7 @@ impl FftEngine for NativeFft {
         "pffft-1.3.2 (native)"
     }
 
-    fn is_simd_accelerated(&self) -> bool {
+    fn is_simd(&self) -> bool {
         // pffft's scalar builds report "Scalar" or "4xScalar".
         !simd_arch().contains("Scalar")
     }
@@ -108,12 +108,12 @@ impl FftEngine for NativeFft {
         self.setup(size).is_some()
     }
 
-    fn scratch_len_f32(&self, size: FftSize) -> usize {
+    fn scratch_len(&self, size: FftSize) -> usize {
         // Two `N`-word windows, plus up to 3 words skipped to reach a 16-byte boundary.
         2 * size.len() + 3
     }
 
-    fn rfft_forward(
+    fn forward(
         &self,
         size: FftSize,
         time_in: &[f32],
@@ -123,7 +123,7 @@ impl FftEngine for NativeFft {
     ) -> Result<(), ConvError> {
         let half = size.half_len();
         check_len(size.len(), time_in.len())?;
-        check_bins(size.spectrum_bins(), spec_re, spec_im)?;
+        check_bins(size.bins(), spec_re, spec_im)?;
         let (setup, buf, work) = self.buffers(size, scratch)?;
         buf.copy_from_slice(time_in);
         setup
@@ -146,7 +146,7 @@ impl FftEngine for NativeFft {
         Ok(())
     }
 
-    fn rfft_inverse(
+    fn inverse(
         &self,
         size: FftSize,
         spec_re: &[f32],
@@ -156,7 +156,7 @@ impl FftEngine for NativeFft {
     ) -> Result<(), ConvError> {
         let half = size.half_len();
         check_len(size.len(), time_out.len())?;
-        check_bins(size.spectrum_bins(), spec_re, spec_im)?;
+        check_bins(size.bins(), spec_re, spec_im)?;
         let (setup, buf, work) = self.buffers(size, scratch)?;
 
         // Split-complex to packed; the imaginary parts of DC and Nyquist have no slot (ignored, as

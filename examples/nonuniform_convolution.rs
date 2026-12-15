@@ -42,7 +42,7 @@ fn main() {
     .expect("optimize");
 
     // 2. Size workspace and verify real-time operation/RAM budget.
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).expect("requirements");
     let budget = NonUniformBudget {
         sample_rate_hz: 48_000,

@@ -10,7 +10,7 @@
 
 use core::f64::consts::PI;
 use rtconv_kernels_esp_dsp::{ESP_DSP_COMPILED, EspDspFft, dotprod_f32};
-use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft};
 use rtconv_simd::nonuniform::{NonUniformConvolver, NonUniformPlan};
 use rtconv_simd::{
     ConvError, FilterBank, HybridConfig, HybridConvolver, MimoConfig, MimoConvolver, TailMode,
@@ -108,28 +108,28 @@ fn backend_metadata_and_thread_safety() {
     const { assert!(ESP_DSP_COMPILED) };
 
     let fft = EspDspFft::new();
-    assert!(!fft.is_simd_accelerated());
+    assert!(!fft.is_simd());
     assert!(fft.name().contains("esp-dsp"));
     for size in FftSize::ALL {
         assert!(fft.supports_size(size));
-        assert_eq!(fft.scratch_len_f32(size), size.len() + 3);
+        assert_eq!(fft.scratch_len(size), size.len() + 3);
     }
 }
 
 #[test]
 fn differential_forward_and_roundtrip_all_sizes_against_f64_oracle() {
     let fft = EspDspFft::new();
-    let micro = MicroFft::new();
+    let micro = RtFft::scalar();
     let mut min_fwd_snr = f64::INFINITY;
     let mut min_rt_snr = f64::INFINITY;
 
     for size in FftSize::ALL {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let mut re = vec![0.0f32; bins];
         let mut im = vec![0.0f32; bins];
         let mut out = vec![0.0f32; n];
-        let mut scratch = vec![0.0f32; fft.scratch_len_f32(size)];
+        let mut scratch = vec![0.0f32; fft.scratch_len(size)];
 
         let mut impulse = vec![0.0f32; n];
         impulse[0] = 1.0;
@@ -153,7 +153,7 @@ fn differential_forward_and_roundtrip_all_sizes_against_f64_oracle() {
             ("random", &noise),
         ] {
             let (ref_re, ref_im) = dft_f64_reference(sig);
-            fft.rfft_forward(size, sig, &mut re, &mut im, &mut scratch)
+            fft.forward(size, sig, &mut re, &mut im, &mut scratch)
                 .unwrap();
 
             assert_eq!(im[0], 0.0, "DC im non-zero n={n} {label}");
@@ -174,8 +174,7 @@ fn differential_forward_and_roundtrip_all_sizes_against_f64_oracle() {
             );
 
             // Round-trip checks exact 1/N normalization.
-            fft.rfft_inverse(size, &re, &im, &mut out, &mut scratch)
-                .unwrap();
+            fft.inverse(size, &re, &im, &mut out, &mut scratch).unwrap();
             let sig_f64: Vec<f64> = sig.iter().map(|&v| f64::from(v)).collect();
             let rt_snr = snr_db(&sig_f64, &out);
             min_rt_snr = min_rt_snr.min(rt_snr);
@@ -184,13 +183,13 @@ fn differential_forward_and_roundtrip_all_sizes_against_f64_oracle() {
                 "round-trip SNR too low: n={n} {label} snr={rt_snr:.2} dB"
             );
 
-            // Cross-check against MicroFft on random signal.
+            // Cross-check against the scalar `RtFft` on random signal.
             if label == "random" {
                 let mut mre = vec![0.0f32; bins];
                 let mut mim = vec![0.0f32; bins];
-                let mut msc = vec![0.0f32; micro.scratch_len_f32(size)];
+                let mut msc = vec![0.0f32; micro.scratch_len(size)];
                 micro
-                    .rfft_forward(size, sig, &mut mre, &mut mim, &mut msc)
+                    .forward(size, sig, &mut mre, &mut mim, &mut msc)
                     .unwrap();
                 let mut m_all = Vec::with_capacity(2 * bins);
                 m_all.extend_from_slice(&mre);
@@ -213,8 +212,8 @@ fn negative_bad_lengths_and_short_scratch_leave_outputs_untouched() {
 
     for size in [FftSize::N64, FftSize::N128, FftSize::N2048, FftSize::N16384] {
         let n = size.len();
-        let bins = size.spectrum_bins();
-        let sc_req = fft.scratch_len_f32(size);
+        let bins = size.bins();
+        let sc_req = fft.scratch_len(size);
         let x = vec![0.5f32; n];
         let mut re = vec![SENTINEL; bins];
         let mut im = vec![SENTINEL; bins];
@@ -222,35 +221,35 @@ fn negative_bad_lengths_and_short_scratch_leave_outputs_untouched() {
         let mut sc = vec![0.0f32; sc_req];
 
         assert_eq!(
-            fft.rfft_forward(size, &x[..n - 1], &mut re, &mut im, &mut sc),
+            fft.forward(size, &x[..n - 1], &mut re, &mut im, &mut sc),
             Err(ConvError::MismatchedBufferLength {
                 expected: n,
                 actual: n - 1,
             })
         );
         assert_eq!(
-            fft.rfft_forward(size, &x, &mut re[..bins - 1], &mut im, &mut sc),
+            fft.forward(size, &x, &mut re[..bins - 1], &mut im, &mut sc),
             Err(ConvError::MismatchedBufferLength {
                 expected: bins,
                 actual: bins - 1,
             })
         );
         assert_eq!(
-            fft.rfft_forward(size, &x, &mut re, &mut im[..bins - 1], &mut sc),
+            fft.forward(size, &x, &mut re, &mut im[..bins - 1], &mut sc),
             Err(ConvError::MismatchedBufferLength {
                 expected: bins,
                 actual: bins - 1,
             })
         );
         assert_eq!(
-            fft.rfft_forward(size, &x, &mut re, &mut im, &mut sc[..sc_req - 1]),
+            fft.forward(size, &x, &mut re, &mut im, &mut sc[..sc_req - 1]),
             Err(ConvError::WorkspaceTooSmall {
                 required: sc_req,
                 provided: sc_req - 1,
             })
         );
         assert_eq!(
-            fft.rfft_forward(size, &x, &mut re, &mut im, &mut []),
+            fft.forward(size, &x, &mut re, &mut im, &mut []),
             Err(ConvError::WorkspaceTooSmall {
                 required: sc_req,
                 provided: 0,
@@ -260,28 +259,28 @@ fn negative_bad_lengths_and_short_scratch_leave_outputs_untouched() {
         assert!(im.iter().all(|&v| v == SENTINEL));
 
         assert_eq!(
-            fft.rfft_inverse(size, &re[..bins - 1], &im, &mut out, &mut sc),
+            fft.inverse(size, &re[..bins - 1], &im, &mut out, &mut sc),
             Err(ConvError::MismatchedBufferLength {
                 expected: bins,
                 actual: bins - 1,
             })
         );
         assert_eq!(
-            fft.rfft_inverse(size, &re, &im[..bins - 1], &mut out, &mut sc),
+            fft.inverse(size, &re, &im[..bins - 1], &mut out, &mut sc),
             Err(ConvError::MismatchedBufferLength {
                 expected: bins,
                 actual: bins - 1,
             })
         );
         assert_eq!(
-            fft.rfft_inverse(size, &re, &im, &mut out[..n - 1], &mut sc),
+            fft.inverse(size, &re, &im, &mut out[..n - 1], &mut sc),
             Err(ConvError::MismatchedBufferLength {
                 expected: n,
                 actual: n - 1,
             })
         );
         assert_eq!(
-            fft.rfft_inverse(size, &re, &im, &mut out, &mut sc[..sc_req - 1]),
+            fft.inverse(size, &re, &im, &mut out, &mut sc[..sc_req - 1]),
             Err(ConvError::WorkspaceTooSmall {
                 required: sc_req,
                 provided: sc_req - 1,
@@ -292,7 +291,7 @@ fn negative_bad_lengths_and_short_scratch_leave_outputs_untouched() {
         // Verify unaligned-by-4/8/12-bytes caller scratch slices succeed cleanly (internal 16 B alignment).
         let mut backing = vec![0.0f32; sc_req + 4];
         for shift in 0..4 {
-            fft.rfft_forward(
+            fft.forward(
                 size,
                 &x,
                 &mut re,
@@ -300,7 +299,7 @@ fn negative_bad_lengths_and_short_scratch_leave_outputs_untouched() {
                 &mut backing[shift..shift + sc_req],
             )
             .unwrap();
-            fft.rfft_inverse(
+            fft.inverse(
                 size,
                 &re,
                 &im,

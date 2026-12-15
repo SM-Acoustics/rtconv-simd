@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Comprehensive FFT-backend validation suite comparing:
-//! - `MicroFft` (baseline)
+//! - `MonolithicFft` (scalar `rtfft` behind the trait's default single step)
 //! - `RtFft` (no_std SIMD: Scalar, SSE2, AVX2)
 //! - Independent `f64` DFT & convolution mathematical reference
 //!
@@ -10,7 +10,10 @@
 //! asymmetric filters, random signals, block boundaries, and `HybridConvolver`
 //! time-distributed tail spreading (`tail_spreading = true`).
 
-use rtconv_simd::dsp::fft::{FftEngine, FftSize, MicroFft};
+mod common;
+
+use common::monolithic::MonolithicFft;
+use rtconv_simd::dsp::fft::{FftEngine, FftSize};
 use rtconv_simd::fft::{Backend, RtFft};
 use rtconv_simd::{HybridConfig, HybridConvolver, UniformConfig, UniformConvolver};
 use std::f64::consts::PI;
@@ -174,17 +177,17 @@ fn validate_fft_backend<F: FftEngine>(label: &str, fft: &F) {
             "{label} missing support for {size:?}"
         );
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let x = rng.vec_f32(n, 1.0);
         let (ref_re, ref_im) = reference_rfft_f64(&x);
 
         let mut spec_re = vec![0.0f32; bins];
         let mut spec_im = vec![0.0f32; bins];
-        let mut scratch = vec![0.0f32; fft.scratch_len_f32(size)];
+        let mut scratch = vec![0.0f32; fft.scratch_len(size)];
         let mut time_out = vec![0.0f32; n];
 
         // 1. Forward RFFT vs f64 DFT oracle (SNR > 120 dB)
-        fft.rfft_forward(size, &x, &mut spec_re, &mut spec_im, &mut scratch)
+        fft.forward(size, &x, &mut spec_re, &mut spec_im, &mut scratch)
             .unwrap();
         let spec_snr = spectrum_snr_db(&ref_re, &ref_im, &spec_re, &spec_im);
         assert!(
@@ -212,7 +215,7 @@ fn validate_fft_backend<F: FftEngine>(label: &str, fft: &F) {
         );
 
         // 3. Round-trip RFFT -> IFFT (SNR > 120 dB)
-        fft.rfft_inverse(size, &spec_re, &spec_im, &mut time_out, &mut scratch)
+        fft.inverse(size, &spec_re, &spec_im, &mut time_out, &mut scratch)
             .unwrap();
         let rt_err = max_abs_diff(&x, &time_out);
         let rt_snr = snr_db(&x, &time_out);
@@ -316,31 +319,31 @@ fn validate_convolver_with_backend<F: FftEngine + Clone>(label: &str, fft: F) {
 }
 
 #[test]
-fn test_microfft_backend_full_validation() {
-    let fft = MicroFft::new();
-    assert!(!fft.is_simd_accelerated());
-    validate_fft_backend("MicroFft", &fft);
-    validate_convolver_with_backend("MicroFft", fft);
+fn test_monolithic_backend_full_validation() {
+    let fft = MonolithicFft::new();
+    assert!(!fft.is_simd());
+    validate_fft_backend("MonolithicFft", &fft);
+    validate_convolver_with_backend("MonolithicFft", fft);
 }
 
 #[test]
 fn test_simd_fixed_fft_scalar_sse2_avx2_validation() {
-    let scalar_fft = RtFft::new(Backend::scalar());
-    assert!(!scalar_fft.is_simd_accelerated());
+    let scalar_fft = RtFft::with_backend(Backend::scalar().into());
+    assert!(!scalar_fft.is_simd());
     validate_fft_backend("SimdFixedFft(Scalar)", &scalar_fft);
     validate_convolver_with_backend("SimdFixedFft(Scalar)", scalar_fft);
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
         if let Ok(sse2) = Backend::try_sse2() {
-            let fft = RtFft::new(sse2);
-            assert!(fft.is_simd_accelerated());
+            let fft = RtFft::with_backend(sse2.into());
+            assert!(fft.is_simd());
             validate_fft_backend("SimdFixedFft(SSE2)", &fft);
             validate_convolver_with_backend("SimdFixedFft(SSE2)", fft);
         }
         if let Ok(avx2) = Backend::try_avx2() {
-            let fft = RtFft::new(avx2);
-            assert!(fft.is_simd_accelerated());
+            let fft = RtFft::with_backend(avx2.into());
+            assert!(fft.is_simd());
             validate_fft_backend("SimdFixedFft(AVX2)", &fft);
             validate_convolver_with_backend("SimdFixedFft(AVX2)", fft);
         }
@@ -351,7 +354,7 @@ fn test_simd_fixed_fft_scalar_sse2_avx2_validation() {
 fn test_hybrid_tail_spreading_impulse_and_long_ir_boundaries() {
     let mut rng = Rng::new(2026_0002);
     let ir = rng.vec_f32(2051, 0.15); // 128 head + 1923 tail -> 16 tail partitions
-    let fft = RtFft::new(Backend::detect_or_baseline());
+    let fft = RtFft::with_backend(Backend::detect_or_baseline().into());
     let backend = Backend::detect_or_baseline();
 
     // Test delayed impulses hitting every callback phase (0, 1, 2, 3) and boundary

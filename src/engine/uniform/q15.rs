@@ -22,7 +22,7 @@ use crate::dsp::fixed::spectral::{
     cmac_guard_bits, cmac_partition, exp_to_word, irfft_buf_i16, prepare_partition, rfft_buf_i16,
 };
 const _: () = assert!(irfft_buf_i16(2048) <= 8 * (2048 / 2 + 1));
-use crate::dsp::fft::FftSize;
+use crate::dsp::fft::{FftSize, size_for_block};
 use crate::error::ConvError;
 
 /// Configuration for [`Q15UniformConvolver`].
@@ -96,14 +96,14 @@ impl<'a> Q15UniformConvolver<'a> {
         if config.max_ir_len == 0 {
             return Err(ConvError::EmptyIr);
         }
-        let fft = FftSize::from_block_size(config.block_size)?;
+        let fft = size_for_block(config.block_size)?;
         if !fixed_fft_supports_size(fft) {
             return Err(ConvError::UnsupportedFftSize {
                 fft_size: fft.len(),
             });
         }
         let n = fft.len();
-        let bins = fft.spectrum_bins();
+        let bins = fft.bins();
         let num_partitions = config.max_ir_len.div_ceil(config.block_size);
         let part_bins = num_partitions
             .checked_mul(bins)
@@ -189,10 +189,10 @@ impl<'a> Q15UniformConvolver<'a> {
             });
         }
 
-        let fft_size = FftSize::from_block_size(config.block_size)?;
+        let fft_size = size_for_block(config.block_size)?;
         let n = fft_size.len();
         let b = config.block_size;
-        let bins = fft_size.spectrum_bins();
+        let bins = fft_size.bins();
         let p_total = req.num_partitions;
         let part_bins = p_total * bins;
 

@@ -3,8 +3,8 @@
 
 //! Split-complex (SoA) single-partition and 2-partition CMAC kernels plus tiled FDL building blocks.
 
-use fearless_simd::{Level, Simd, dispatch, prelude::*};
-use fearless_simd_macros::simd;
+use super::lane::{lanes, ld, st};
+use rtcore_dsp::simd::{Backend, FloatVec, Isa, Kernel};
 
 /// Scalar reference split-complex (SoA) complex multiply-accumulate.
 #[inline]
@@ -37,8 +37,8 @@ pub fn cmac_scalar(
 
 /// SIMD-generic split-complex (SoA) CMAC inner loop (2x unrolled, negative FMA).
 #[inline(always)]
-pub(super) fn cmac_vec<S: Simd>(
-    simd: S,
+pub(super) fn cmac_vec<I: Isa>(
+    isa: I,
     acc_re: &mut [f32],
     acc_im: &mut [f32],
     x_re: &[f32],
@@ -53,7 +53,7 @@ pub(super) fn cmac_vec<S: Simd>(
         .min(x_im.len())
         .min(h_re.len())
         .min(h_im.len());
-    let lanes = S::f32s::LEN;
+    let lanes = lanes::<I>();
     let two_lanes = lanes * 2;
     let main_len = (n / two_lanes) * two_lanes;
 
@@ -72,45 +72,45 @@ pub(super) fn cmac_vec<S: Simd>(
         let (hr0_s, hr1_s) = hr.split_at(lanes);
         let (hi0_s, hi1_s) = hi.split_at(lanes);
 
-        let xr0 = S::f32s::from_slice(simd, xr0_s);
-        let xi0 = S::f32s::from_slice(simd, xi0_s);
-        let hr0 = S::f32s::from_slice(simd, hr0_s);
-        let hi0 = S::f32s::from_slice(simd, hi0_s);
-        let ar0 = S::f32s::from_slice(simd, ar0_s);
-        let ai0 = S::f32s::from_slice(simd, ai0_s);
+        let xr0 = ld(isa, xr0_s);
+        let xi0 = ld(isa, xi0_s);
+        let hr0 = ld(isa, hr0_s);
+        let hi0 = ld(isa, hi0_s);
+        let ar0 = ld(isa, ar0_s);
+        let ai0 = ld(isa, ai0_s);
 
-        let xr1 = S::f32s::from_slice(simd, xr1_s);
-        let xi1 = S::f32s::from_slice(simd, xi1_s);
-        let hr1 = S::f32s::from_slice(simd, hr1_s);
-        let hi1 = S::f32s::from_slice(simd, hi1_s);
-        let ar1 = S::f32s::from_slice(simd, ar1_s);
-        let ai1 = S::f32s::from_slice(simd, ai1_s);
+        let xr1 = ld(isa, xr1_s);
+        let xi1 = ld(isa, xi1_s);
+        let hr1 = ld(isa, hr1_s);
+        let hi1 = ld(isa, hi1_s);
+        let ar1 = ld(isa, ar1_s);
+        let ai1 = ld(isa, ai1_s);
 
         let r0 = (-xi0).mul_add(hi0, xr0.mul_add(hr0, ar0));
         let i0 = xi0.mul_add(hr0, xr0.mul_add(hi0, ai0));
         let r1 = (-xi1).mul_add(hi1, xr1.mul_add(hr1, ar1));
         let i1 = xi1.mul_add(hr1, xr1.mul_add(hi1, ai1));
 
-        r0.store_slice(ar0_s);
-        i0.store_slice(ai0_s);
-        r1.store_slice(ar1_s);
-        i1.store_slice(ai1_s);
+        st::<I>(r0, ar0_s);
+        st::<I>(i0, ai0_s);
+        st::<I>(r1, ar1_s);
+        st::<I>(i1, ai1_s);
     }
 
     let mut k = main_len;
     if k + lanes <= n {
-        let xr = S::f32s::from_slice(simd, &x_re[k..k + lanes]);
-        let xi = S::f32s::from_slice(simd, &x_im[k..k + lanes]);
-        let hr = S::f32s::from_slice(simd, &h_re[k..k + lanes]);
-        let hi = S::f32s::from_slice(simd, &h_im[k..k + lanes]);
-        let ar = S::f32s::from_slice(simd, &acc_re[k..k + lanes]);
-        let ai = S::f32s::from_slice(simd, &acc_im[k..k + lanes]);
+        let xr = ld(isa, &x_re[k..k + lanes]);
+        let xi = ld(isa, &x_im[k..k + lanes]);
+        let hr = ld(isa, &h_re[k..k + lanes]);
+        let hi = ld(isa, &h_im[k..k + lanes]);
+        let ar = ld(isa, &acc_re[k..k + lanes]);
+        let ai = ld(isa, &acc_im[k..k + lanes]);
 
         let new_re = (-xi).mul_add(hi, xr.mul_add(hr, ar));
         let new_im = xi.mul_add(hr, xr.mul_add(hi, ai));
 
-        new_re.store_slice(&mut acc_re[k..k + lanes]);
-        new_im.store_slice(&mut acc_im[k..k + lanes]);
+        st::<I>(new_re, &mut acc_re[k..k + lanes]);
+        st::<I>(new_im, &mut acc_im[k..k + lanes]);
         k += lanes;
     }
 
@@ -127,23 +127,35 @@ pub(super) fn cmac_vec<S: Simd>(
     }
 }
 
-#[simd]
-fn cmac_simd_impl<S: Simd>(
-    simd: S,
-    acc_re: &mut [f32],
-    acc_im: &mut [f32],
-    x_re: &[f32],
-    x_im: &[f32],
-    h_re: &[f32],
-    h_im: &[f32],
-) {
-    cmac_vec(simd, acc_re, acc_im, x_re, x_im, h_re, h_im);
+struct Cmac<'a> {
+    acc_re: &'a mut [f32],
+    acc_im: &'a mut [f32],
+    x_re: &'a [f32],
+    x_im: &'a [f32],
+    h_re: &'a [f32],
+    h_im: &'a [f32],
+}
+
+impl Kernel for Cmac<'_> {
+    type Output = ();
+    #[inline(always)]
+    fn run<I: Isa>(self, isa: I) {
+        cmac_vec(
+            isa,
+            self.acc_re,
+            self.acc_im,
+            self.x_re,
+            self.x_im,
+            self.h_re,
+            self.h_im,
+        );
+    }
 }
 
 /// Dispatched SIMD split-complex CMAC.
 #[inline]
 pub fn cmac_simd(
-    level: Level,
+    backend: Backend,
     acc_re: &mut [f32],
     acc_im: &mut [f32],
     x_re: &[f32],
@@ -151,16 +163,20 @@ pub fn cmac_simd(
     h_re: &[f32],
     h_im: &[f32],
 ) {
-    dispatch!(
-        level,
-        simd => cmac_simd_impl(simd, acc_re, acc_im, x_re, x_im, h_re, h_im)
-    );
+    backend.dispatch(Cmac {
+        acc_re,
+        acc_im,
+        x_re,
+        x_im,
+        h_re,
+        h_im,
+    });
 }
 
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn cmac_vec_2p<S: Simd>(
-    simd: S,
+pub(super) fn cmac_vec_2p<I: Isa>(
+    isa: I,
     acc_re: &mut [f32],
     acc_im: &mut [f32],
     xr_blk: &[f32],
@@ -175,7 +191,7 @@ pub(super) fn cmac_vec_2p<S: Simd>(
     let (hr0, hr1) = hr_blk.split_at(bins);
     let (hi0, hi1) = hi_blk.split_at(bins);
 
-    let lanes = S::f32s::LEN;
+    let lanes = lanes::<I>();
     let two_lanes = lanes * 2;
     let main_len = (n / two_lanes) * two_lanes;
 
@@ -194,10 +210,10 @@ pub(super) fn cmac_vec_2p<S: Simd>(
         let (ar0_s, ar1_s) = ar.split_at_mut(lanes);
         let (ai0_s, ai1_s) = ai.split_at_mut(lanes);
 
-        let mut ar0 = S::f32s::from_slice(simd, ar0_s);
-        let mut ai0 = S::f32s::from_slice(simd, ai0_s);
-        let mut ar1 = S::f32s::from_slice(simd, ar1_s);
-        let mut ai1 = S::f32s::from_slice(simd, ai1_s);
+        let mut ar0 = ld(isa, ar0_s);
+        let mut ai0 = ld(isa, ai0_s);
+        let mut ar1 = ld(isa, ar1_s);
+        let mut ai1 = ld(isa, ai1_s);
 
         for (xr, xi, hr, hi) in [(x0r, x0i, h0r, h0i), (x1r, x1i, h1r, h1i)] {
             let (xr_a, xr_b) = xr.split_at(lanes);
@@ -205,15 +221,15 @@ pub(super) fn cmac_vec_2p<S: Simd>(
             let (hr_a, hr_b) = hr.split_at(lanes);
             let (hi_a, hi_b) = hi.split_at(lanes);
 
-            let vxr0 = S::f32s::from_slice(simd, xr_a);
-            let vxi0 = S::f32s::from_slice(simd, xi_a);
-            let vhr0 = S::f32s::from_slice(simd, hr_a);
-            let vhi0 = S::f32s::from_slice(simd, hi_a);
+            let vxr0 = ld(isa, xr_a);
+            let vxi0 = ld(isa, xi_a);
+            let vhr0 = ld(isa, hr_a);
+            let vhi0 = ld(isa, hi_a);
 
-            let vxr1 = S::f32s::from_slice(simd, xr_b);
-            let vxi1 = S::f32s::from_slice(simd, xi_b);
-            let vhr1 = S::f32s::from_slice(simd, hr_b);
-            let vhi1 = S::f32s::from_slice(simd, hi_b);
+            let vxr1 = ld(isa, xr_b);
+            let vxi1 = ld(isa, xi_b);
+            let vhr1 = ld(isa, hr_b);
+            let vhi1 = ld(isa, hi_b);
 
             ar0 = (-vxi0).mul_add(vhi0, vxr0.mul_add(vhr0, ar0));
             ai0 = vxi0.mul_add(vhr0, vxr0.mul_add(vhi0, ai0));
@@ -221,26 +237,26 @@ pub(super) fn cmac_vec_2p<S: Simd>(
             ai1 = vxi1.mul_add(vhr1, vxr1.mul_add(vhi1, ai1));
         }
 
-        ar0.store_slice(ar0_s);
-        ai0.store_slice(ai0_s);
-        ar1.store_slice(ar1_s);
-        ai1.store_slice(ai1_s);
+        st::<I>(ar0, ar0_s);
+        st::<I>(ai0, ai0_s);
+        st::<I>(ar1, ar1_s);
+        st::<I>(ai1, ai1_s);
     }
 
     let mut k = main_len;
     if k + lanes <= n {
-        let mut ar = S::f32s::from_slice(simd, &acc_re[k..k + lanes]);
-        let mut ai = S::f32s::from_slice(simd, &acc_im[k..k + lanes]);
+        let mut ar = ld(isa, &acc_re[k..k + lanes]);
+        let mut ai = ld(isa, &acc_im[k..k + lanes]);
         for (xr, xi, hr, hi) in [(xr0, xi0, hr0, hi0), (xr1, xi1, hr1, hi1)] {
-            let vxr = S::f32s::from_slice(simd, &xr[k..k + lanes]);
-            let vxi = S::f32s::from_slice(simd, &xi[k..k + lanes]);
-            let vhr = S::f32s::from_slice(simd, &hr[k..k + lanes]);
-            let vhi = S::f32s::from_slice(simd, &hi[k..k + lanes]);
+            let vxr = ld(isa, &xr[k..k + lanes]);
+            let vxi = ld(isa, &xi[k..k + lanes]);
+            let vhr = ld(isa, &hr[k..k + lanes]);
+            let vhi = ld(isa, &hi[k..k + lanes]);
             ar = (-vxi).mul_add(vhi, vxr.mul_add(vhr, ar));
             ai = vxi.mul_add(vhr, vxr.mul_add(vhi, ai));
         }
-        ar.store_slice(&mut acc_re[k..k + lanes]);
-        ai.store_slice(&mut acc_im[k..k + lanes]);
+        st::<I>(ar, &mut acc_re[k..k + lanes]);
+        st::<I>(ai, &mut acc_im[k..k + lanes]);
         k += lanes;
     }
 

@@ -9,7 +9,7 @@
 
 mod budget;
 
-use crate::dsp::fft::FftSize;
+use crate::dsp::fft::size_for_block;
 use crate::error::ConvError;
 
 pub(crate) use budget::fdl_stage_op_weights;
@@ -183,7 +183,7 @@ impl NonUniformPlan {
                     spread_steps: 1,
                 }
             } else {
-                let fft = FftSize::from_block_size(st.block_size)?;
+                let fft = size_for_block(st.block_size)?;
                 // Strict causal zero-latency condition: D_s >= B_s.
                 if st.ir_offset < st.block_size {
                     return Err(ConvError::InvalidNonUniformConfig);

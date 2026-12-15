@@ -29,7 +29,7 @@ fn test_nupc_arbitrary_and_dynamic_host_block_fragmentation() {
 
     let plan = NonUniformPlan::default_profile(ir.len(), 32).unwrap();
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut ws = vec![0.0f32; req.total_f32];
     let mut conv = NonUniformConvolver::prepare(&ir, plan, &mut ws, backend, fft).unwrap();
@@ -77,7 +77,7 @@ fn test_nupc_multiple_independent_stereo_instances() {
 
     let plan = NonUniformPlan::default_profile(600, 32).unwrap();
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let req = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
 
     let mut ws_l = vec![0.0f32; req.total_f32];

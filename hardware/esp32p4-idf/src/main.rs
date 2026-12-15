@@ -31,7 +31,7 @@ use std::time::Duration;
 use rtconv_kernels_esp_dsp::{EspDspFft, dotprod_f32 as esp_dsp_dotprod_f32};
 use rtconv_simd::auto::engine_len_f32_with;
 use rtconv_simd::dsp::simd_kernels::dot_product_scalar;
-use rtconv_simd::fft::{Backend, FftEngine, FftSize, MicroFft, RtFft};
+use rtconv_simd::fft::{Backend, FftEngine, FftSize, RtFft};
 use rtconv_simd::nonuniform::preset_esp32_p4_f32;
 use rtconv_simd::{
     ConvError, Convolver, DirectConfig, DirectConvolver, Hints, HybridConfig, HybridConvolver,
@@ -179,7 +179,7 @@ fn sweep_point(tag: &str, ir: &[f32], taps: usize, l: usize, ws: &mut [f32]) {
     std::thread::sleep(Duration::from_millis(20));
     let ir = &ir[..taps];
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
 
     if taps <= 2048 {
         let cfg = DirectConfig { max_ir_len: taps };
@@ -266,7 +266,7 @@ fn agreement(ir: &[f32], ws: &mut [f32], out_ref: &mut [f32], out_test: &mut [f3
     let (taps, l) = (2048usize, 64usize);
     let ir = &ir[..taps];
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let run = |f: &mut dyn FnMut(&[f32], &mut [f32]) -> Result<(), ConvError>,
                out: &mut [f32]|
      -> bool {
@@ -429,15 +429,15 @@ fn snr_db_x10(reference: impl Iterator<Item = f32>, actual: impl Iterator<Item =
     }
 }
 
-/// Side-by-side ESP32-P4 comparison: `MicroFft` (scalar) vs `RtFft`
+/// Side-by-side ESP32-P4 comparison: `RtFft` on the scalar reference vs `RtFft`
 /// (Stockham scalar on RV32) vs `EspDspFft` (`espressif/esp-dsp` `*_arp4.S`, RV32F +
 /// `xesploop` `esp.lp.setup`), plus `dotprod_f32` (`dsps_dotprod_f32_arp4` with `len - 1`
 /// over-read mitigation). Emits `RTCONV|P4_PIE|...` lines without altering existing `RTCONV|SWEEP|`.
 fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f32]) -> u32 {
     let mut failures = 0u32;
     let backend = Backend::auto();
-    let micro = MicroFft::new();
-    let stockham = RtFft::new(backend);
+    let micro = RtFft::scalar();
+    let stockham = RtFft::with_backend(backend.into());
     let esp_fft = EspDspFft::new();
 
     // 1. Isolated RFFT + IFFT pairs across N = 64..=8192 (median, P99, worst cycles + max diff).
@@ -454,26 +454,26 @@ fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f
     ] {
         std::thread::sleep(Duration::from_millis(10));
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let (x, rest) = ws.split_at_mut(n);
         let (re_ref, rest) = rest.split_at_mut(bins);
         let (im_ref, rest) = rest.split_at_mut(bins);
         let (re, rest) = rest.split_at_mut(bins);
         let (im, rest) = rest.split_at_mut(bins);
         let (out, rest) = rest.split_at_mut(n);
-        let (scratch, _) = rest.split_at_mut(esp_fft.scratch_len_f32(size));
+        let (scratch, _) = rest.split_at_mut(esp_fft.scratch_len(size));
         let mut noise = Noise(0x91E0_0000 ^ (n as u32));
         for v in x.iter_mut() {
             *v = noise.next();
         }
-        let _ = micro.rfft_forward(size, x, re_ref, im_ref, scratch);
+        let _ = micro.forward(size, x, re_ref, im_ref, scratch);
         let peak_spec = re_ref
             .iter()
             .chain(im_ref.iter())
             .fold(1.0e-9f32, |m, v| m.max(v.abs()));
 
         for (label, fft_dyn) in [
-            ("microfft", &micro as &dyn FftEngine),
+            ("rtfft-scalar", &micro as &dyn FftEngine),
             ("stockham", &stockham as &dyn FftEngine),
             ("esp_dsp_arp4", &esp_fft as &dyn FftEngine),
         ] {
@@ -481,8 +481,8 @@ fn pie_comparison(ir: &[f32], ws: &mut [f32], out_ref: &[f32], out_test: &mut [f
             for slot in &mut times {
                 let (res, dt) = irq::masked(|| {
                     let t0 = cycles::now();
-                    let r1 = fft_dyn.rfft_forward(size, black_box(x), re, im, scratch);
-                    let r2 = fft_dyn.rfft_inverse(size, re, im, out, scratch);
+                    let r1 = fft_dyn.forward(size, black_box(x), re, im, scratch);
+                    let r2 = fft_dyn.inverse(size, re, im, out, scratch);
                     (r1.and(r2), cycles::now().wrapping_sub(t0))
                 });
                 if res.is_err() {

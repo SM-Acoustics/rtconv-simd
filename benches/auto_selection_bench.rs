@@ -234,7 +234,7 @@ mod bench {
             if b >= taps || (b < 128 && taps >= 32_768) {
                 continue;
             }
-            let fft = RtFft::new(backend);
+            let fft = RtFft::with_backend(backend.into());
             let cfg = HybridConfig {
                 head_len: b,
                 tail_block_size: b,
@@ -263,7 +263,7 @@ mod bench {
 
         // NonUniform, cost-optimized for this backend and callback length
         if taps > 128 {
-            let fft = RtFft::new(backend);
+            let fft = RtFft::with_backend(backend.into());
             let model = CostModel::for_backend_f32(backend);
             let max_block = {
                 let cap = (taps / 4).clamp(32, 8192);

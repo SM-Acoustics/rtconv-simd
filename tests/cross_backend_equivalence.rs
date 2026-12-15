@@ -61,7 +61,7 @@ fn test_fixed_nupc_matches_f32_nupc_and_f64_reference_with_fragmentation() {
     );
 
     let backend = Backend::detect_or_baseline();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let freq = NonUniformConvolver::memory_requirements(&plan, &fft).unwrap();
     let mut fws = vec![0.0f32; freq.total_f32];
     let mut fconv = NonUniformConvolver::prepare(&ir_f32, plan, &mut fws, backend, fft).unwrap();

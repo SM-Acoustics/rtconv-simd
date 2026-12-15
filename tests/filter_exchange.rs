@@ -43,7 +43,7 @@ struct Counting {
 impl Counting {
     fn new(backend: Backend) -> Self {
         Self {
-            inner: RtFft::new(backend),
+            inner: RtFft::with_backend(backend.into()),
             fwd: Rc::new(Cell::new(0)),
             inv: Rc::new(Cell::new(0)),
         }
@@ -54,16 +54,16 @@ impl FftEngine for Counting {
     fn name(&self) -> &'static str {
         "counting"
     }
-    fn is_simd_accelerated(&self) -> bool {
-        self.inner.is_simd_accelerated()
+    fn is_simd(&self) -> bool {
+        self.inner.is_simd()
     }
     fn supports_size(&self, size: FftSize) -> bool {
         self.inner.supports_size(size)
     }
-    fn scratch_len_f32(&self, size: FftSize) -> usize {
-        self.inner.scratch_len_f32(size)
+    fn scratch_len(&self, size: FftSize) -> usize {
+        self.inner.scratch_len(size)
     }
-    fn rfft_forward(
+    fn forward(
         &self,
         size: FftSize,
         time_in: &[f32],
@@ -72,10 +72,9 @@ impl FftEngine for Counting {
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
         self.fwd.set(self.fwd.get() + 1);
-        self.inner
-            .rfft_forward(size, time_in, spec_re, spec_im, scratch)
+        FftEngine::forward(&self.inner, size, time_in, spec_re, spec_im, scratch)
     }
-    fn rfft_inverse(
+    fn inverse(
         &self,
         size: FftSize,
         spec_re: &[f32],
@@ -84,8 +83,7 @@ impl FftEngine for Counting {
         scratch: &mut [f32],
     ) -> Result<(), ConvError> {
         self.inv.set(self.inv.get() + 1);
-        self.inner
-            .rfft_inverse(size, spec_re, spec_im, time_out, scratch)
+        FftEngine::inverse(&self.inner, size, spec_re, spec_im, time_out, scratch)
     }
 }
 
@@ -133,7 +131,7 @@ fn setup(block: usize, max_ir_len: usize) -> Setup {
             max_ir_len,
         },
         backend,
-        fft: RtFft::new(backend),
+        fft: RtFft::with_backend(backend.into()),
     }
 }
 

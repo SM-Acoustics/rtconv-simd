@@ -13,9 +13,9 @@ use super::workspace::{AUTO_F32_MAX_BLOCK, AUTO_F32_MAX_FDL_STAGES, select_f32_w
 use super::workspace::{AUTO_Q31_MAX_BLOCK, AUTO_Q31_MAX_FDL_STAGES, select_q31_with};
 use super::workspace::{Domain, NativeElem, SelectedEngine};
 #[cfg(not(rtconv_no_fpu))]
-use crate::dsp::backend::Backend;
+use crate::dsp::Backend;
 #[cfg(not(rtconv_no_fpu))]
-use crate::dsp::simd_fft::RtFft;
+use crate::dsp::fft::RtFft;
 #[cfg(not(rtconv_no_fpu))]
 use crate::engine::direct::f32::{DirectConfig, DirectConvolver};
 #[cfg(not(rtconv_no_fpu))]
@@ -176,7 +176,7 @@ impl<'a> Convolver<'a> {
         let engine_kind = select_f32_with(taps, hints);
         let engine = match engine_kind {
             SelectedEngine::Hybrid { block_size } => {
-                let fft = RtFft::new(backend);
+                let fft = RtFft::with_backend(backend.into());
                 let cfg = HybridConfig {
                     head_len: block_size,
                     tail_block_size: block_size,
@@ -186,7 +186,7 @@ impl<'a> Convolver<'a> {
                 Engine::Hybrid(HybridConvolver::prepare(ir, cfg, workspace, backend, fft)?)
             }
             SelectedEngine::NonUniform => {
-                let fft = RtFft::new(backend);
+                let fft = RtFft::with_backend(backend.into());
                 let model = select::planner_model_f32();
                 let (plan, _) = optimize_in_f32_scratch(
                     taps,

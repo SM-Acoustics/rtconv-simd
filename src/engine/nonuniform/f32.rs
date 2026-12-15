@@ -7,9 +7,9 @@ use super::stages::{
     WorkspaceLayout, direct_stage_process_sample, fdl_stage_run_cmac, fdl_stage_run_ifft_steps,
     fdl_stage_run_rfft_steps,
 };
-use crate::dsp::backend::Backend;
+use crate::dsp::Backend;
+use crate::dsp::fft::RtFft;
 use crate::dsp::fft::{FftEngine, FftSize};
-use crate::dsp::simd_fft::RtFft;
 use crate::error::ConvError;
 use crate::plan::{
     BudgetVerdict, NonUniformBudget, NonUniformCapabilities, NonUniformMemoryReq, NonUniformPlan,
@@ -31,16 +31,16 @@ pub struct NonUniformConvolver<'a, F: FftEngine = RtFft> {
 impl<'a> NonUniformConvolver<'a, RtFft> {
     /// Required `&mut [f32]` workspace elements for `plan` using [`RtFft`].
     pub fn workspace_len(plan: &NonUniformPlan) -> Result<usize, ConvError> {
-        Ok(Self::memory_requirements(plan, &RtFft::auto())?.total_f32)
+        Ok(Self::memory_requirements(plan, &RtFft::new())?.total_f32)
     }
 
-    /// Initializes [`NonUniformConvolver`] with [`Backend::auto()`] and [`RtFft::auto()`].
+    /// Initializes [`NonUniformConvolver`] with [`Backend::auto()`] and [`RtFft::new()`].
     pub fn prepare_auto(
         ir: &[f32],
         plan: NonUniformPlan,
         workspace: &'a mut [f32],
     ) -> Result<Self, ConvError> {
-        Self::prepare(ir, plan, workspace, Backend::auto(), RtFft::auto())
+        Self::prepare(ir, plan, workspace, Backend::auto(), RtFft::new())
     }
 }
 
@@ -164,7 +164,7 @@ impl<'a, F: FftEngine> NonUniformConvolver<'a, F> {
                         let out_re = &mut before_im[re_off..re_off + bins];
                         let out_im = &mut im_region
                             [im_off - st_lay.ir_im_off..im_off - st_lay.ir_im_off + bins];
-                        fft.rfft_forward(
+                        fft.forward(
                             fft_enum,
                             &time_slice[..n],
                             out_re,
@@ -440,7 +440,7 @@ impl<'a, F: FftEngine> NonUniformConvolver<'a, F> {
             simd_backend: self.backend.name(),
             simd_active: self.backend.is_simd_active(),
             fft_backend: self.fft.name(),
-            fft_is_simd: self.fft.is_simd_accelerated(),
+            fft_is_simd: self.fft.is_simd(),
             max_ir_len: self.plan.max_ir_len(),
             active_ir_len: self.active_ir_len,
             latency_samples: 0,

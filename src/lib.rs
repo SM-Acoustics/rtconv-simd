@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! `rtconv_simd`: zero-latency, allocation-free, `#![no_std]` FIR convolution with
-//! `fearless_simd` acceleration, Q1.31 and Q1.15 block-floating-point stacks for FPU-less MCUs,
+//! `rtconv_simd`: zero-latency, allocation-free, `#![no_std]` FIR convolution with SIMD
+//! kernels written against the vendor-neutral `rtcore_dsp::simd` port and real FFTs from `rtfft`, Q1.31 and Q1.15 block-floating-point stacks for FPU-less MCUs,
 //! FIR artifact decoding, and a zero-configuration automatic layer.
 //!
 //! ## Core Guarantees
 //! - `#![no_std]` and `#![forbid(unsafe_code)]`; `alloc` is never used (the `std` feature only
-//!   enables runtime CPU detection via `fearless_simd::Level::new()`).
+//!   enables runtime CPU detection in `rtcore_dsp::Backend::auto()`).
 //! - All working buffers are caller-supplied slices sized with checked arithmetic (or `const fn`
 //!   for `auto`); `prepare`, `process_*`, and `reset` never allocate.
 //! - Phase-agnostic: any finite causal FIR is applied verbatim (order, gain, phase, delay).
@@ -56,13 +56,12 @@ pub mod formats;
 #[cfg(feature = "nonuniform")]
 pub mod plan;
 
-/// SIMD backends and real FFT engines ([`Backend`](fft::Backend), [`RtFft`](fft::RtFft),
-/// [`MicroFft`](fft::MicroFft)).
+/// The FFT port of the engines ([`FftEngine`](fft::FftEngine)), its default adapter
+/// ([`RtFft`](fft::RtFft), from `rtfft`), and the SIMD [`Backend`](fft::Backend) chosen once at
+/// setup (from `rtcore_dsp`).
 pub mod fft {
-    pub use crate::dsp::backend::Backend;
-    pub use crate::dsp::fft::{FftEngine, FftSize, MicroFft};
-    pub use crate::dsp::simd_fft::{RtFft, RtFftPlan};
-    pub use fearless_simd::Level;
+    pub use crate::dsp::Backend;
+    pub use crate::dsp::fft::{FftEngine, FftSize, RtFft, size_for_block};
 }
 
 /// Q1.31 / BFP-32 fixed-point engines and transforms (feature `q31`, `auto-q31`, or FPU-less

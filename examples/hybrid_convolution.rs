@@ -15,7 +15,7 @@ fn main() {
         .collect();
 
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     let cfg = HybridConfig {
         head_len: 128,
         tail_block_size: 128,

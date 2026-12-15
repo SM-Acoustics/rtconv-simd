@@ -107,7 +107,7 @@ fn oracle_snr_parseval_and_roundtrip_across_all_supported_sizes() {
 
     for &size in &SUPPORTED_SIZES {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let mut spec_re = vec![0i32; bins];
         let mut spec_im = vec![0i32; bins];
         let mut out = vec![0i32; n];
@@ -200,7 +200,7 @@ fn burst_and_staged_are_bit_identical_across_all_sizes() {
     let mut seed = 0xBEEF_CAFE_u64;
     for &size in &SUPPORTED_SIZES {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let steps = fft_q31_staged_steps(size);
 
         let noise = pseudo_noise(n, &mut seed, 0.75);
@@ -301,7 +301,7 @@ fn burst_and_staged_are_bit_identical_across_all_sizes() {
 fn extreme_values_silence_tiny_bfp_gain_and_saturation() {
     for &size in &[FftSize::N64, FftSize::N256, FftSize::N2048] {
         let n = size.len();
-        let bins = size.spectrum_bins();
+        let bins = size.bins();
         let mut re = vec![0i32; bins];
         let mut im = vec![0i32; bins];
         let mut out = vec![0i32; n];
@@ -395,8 +395,8 @@ fn typed_errors_for_invalid_sizes_lengths_scratch_and_steps() {
     // Unsupported FFT sizes (N4096..=N16384)
     for &bad in &[FftSize::N4096, FftSize::N8192, FftSize::N16384] {
         let mut sc = vec![0i32; irfft_q31_scratch_len_i32(bad)];
-        let mut re = vec![0i32; bad.spectrum_bins()];
-        let mut im = vec![0i32; bad.spectrum_bins()];
+        let mut re = vec![0i32; bad.bins()];
+        let mut im = vec![0i32; bad.bins()];
         let mut time = vec![0i32; bad.len()];
         let mut st = Q31StagedFftState::new();
         assert_eq!(
@@ -427,7 +427,7 @@ fn typed_errors_for_invalid_sizes_lengths_scratch_and_steps() {
 
     let size = FftSize::N64;
     let n = size.len();
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     let time = vec![0i32; n];
     let mut time_out = vec![0i32; n];
     let mut re = vec![0i32; bins];

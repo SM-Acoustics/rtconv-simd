@@ -25,7 +25,7 @@ fn main() {
         "block,partitions,static_median_ns,exchange_median_ns,overhead_pct,static_p99_ns,exchange_p99_ns"
     );
     let backend = Backend::auto();
-    let fft = RtFft::new(backend);
+    let fft = RtFft::with_backend(backend.into());
     for block in [64usize, 128] {
         for partitions in [1usize, 2, 4, 8, 16, 64] {
             let taps = partitions * block;

@@ -17,7 +17,7 @@ use crate::error::ConvError;
 /// (`scratch.len() >= rfft_q31_scratch_len_i32(size)`).
 ///
 /// - `time_in` (`len == size.len()`) is read only at `step == 0` (may be `&[]` on later steps).
-/// - `spec_re` and `spec_im` (`len == size.spectrum_bins()`) are written only on the final step
+/// - `spec_re` and `spec_im` (`len == size.bins()`) are written only on the final step
 ///   (`step + 1 == fft_q31_staged_steps(size)`).
 /// - Returns `Ok(Some(exp))` on the final step where
 ///   `X[k] = ((spec_re[k] + j * spec_im[k]) / 2^31) * 2^exp` (`0` for an all-zero input), and
@@ -60,7 +60,7 @@ pub fn rfft_q31_bfp_step_with_scratch(
             actual: time_in.len(),
         });
     }
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     if step + 1 == total_steps {
         if spec_re.len() != bins {
             return Err(ConvError::MismatchedBufferLength {
@@ -120,7 +120,7 @@ pub fn rfft_q31_bfp_with_scratch(
     if !fft_q31_supports_size(size) {
         return Err(ConvError::UnsupportedFftSize { fft_size: n });
     }
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     if time_in.len() != n {
         return Err(ConvError::MismatchedBufferLength {
             expected: n,
@@ -164,7 +164,7 @@ pub fn rfft_q31_bfp_with_scratch(
 /// (`step` in `0..fft_q31_staged_steps(size)`) inside caller-owned `scratch`
 /// (`scratch.len() >= irfft_q31_scratch_len_i32(size)`).
 ///
-/// - `spec_re`, `spec_im` (`len == size.spectrum_bins()`) and `exponent` are read only at
+/// - `spec_re`, `spec_im` (`len == size.bins()`) and `exponent` are read only at
 ///   `step == 0` (the slices may be `&[]` on later steps). DC and Nyquist imaginary components
 ///   are treated as `0` to enforce Hermitian symmetry.
 /// - `time_out` (`len == size.len()`) is written only on the final step
@@ -205,7 +205,7 @@ pub fn irfft_q31_bfp_step_with_scratch(
             provided: scratch.len(),
         });
     }
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     if step == 0 {
         if spec_re.len() != bins {
             return Err(ConvError::MismatchedBufferLength {
@@ -279,7 +279,7 @@ pub fn irfft_q31_bfp_with_scratch(
     if !fft_q31_supports_size(size) {
         return Err(ConvError::UnsupportedFftSize { fft_size: n });
     }
-    let bins = size.spectrum_bins();
+    let bins = size.bins();
     if spec_re.len() != bins {
         return Err(ConvError::MismatchedBufferLength {
             expected: bins,
