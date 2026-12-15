@@ -5,7 +5,7 @@
 name = "rtconv-kernels-esp-dsp"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.93"
 license = "MPL-2.0"
 repository = "https://github.com/SM-Acoustics/rtconv-simd"
 description = "Safe, no_std, zero-allocation wrapper around espressif/esp-dsp v1.8.2 f32 FFT and dot-product kernels for ESP32-P4 (RV32F + xesploop) and ANSI C host verification."

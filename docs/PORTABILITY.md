@@ -11,7 +11,7 @@ Compilation, MSRV, cross-compilation, host testing, and hardware execution are t
 | :--- | :--- | :--- | :--- | :--- |
 | Windows x86-64 GNU (`x86_64-pc-windows-gnu`) | `PROVEN` (`MSRV_VERIFIED` `1.89.0` + `1.100.0`) | `HOST_TESTED` | `HOST_TESTED` (Ryzen 3 PRO 2300U; sections 1-9 of `BENCHMARKS.md`) | SSE2, SSE4.2, AVX2+FMA + Q1.15/BFP |
 | Windows x86-64 MSVC (`x86_64-pc-windows-msvc`) | `CI_VERIFIED` (`ci.yml`, `windows-latest`) | `CI_VERIFIED` (incl. `no_alloc_rt`) | `CI_HOST_ONLY` | SSE2, SSE4.2, AVX2+FMA + Q1.15/BFP |
-| Linux x86-64 (`x86_64-unknown-linux-gnu`) | `CI_VERIFIED` (`stable` + MSRV `1.89.0`, `ubuntu-latest`) | `CI_VERIFIED` (incl. `no_alloc_rt`) | `CI_HOST_ONLY`; `HOST_ONLY` cost-model calibration and exchange cost on the Ryzen 3 PRO 2300U under WSL2 (`docs/measurements/`, `BENCHMARKS.md` sections 10-11) | SSE2, SSE4.2, AVX2+FMA + Q1.15/BFP |
+| Linux x86-64 (`x86_64-unknown-linux-gnu`) | `CI_VERIFIED` (`stable` + MSRV `1.93.0`, `ubuntu-latest`) | `CI_VERIFIED` (incl. `no_alloc_rt`) | `CI_HOST_ONLY`; `HOST_ONLY` cost-model calibration and exchange cost on the Ryzen 3 PRO 2300U under WSL2 (`docs/measurements/`, `BENCHMARKS.md` sections 10-11) | SSE2, SSE4.2, AVX2+FMA + Q1.15/BFP |
 | macOS Apple Silicon (`aarch64-apple-darwin`) | `CI_VERIFIED` (`ci.yml`, `macos-latest`) | `CI_VERIFIED` (incl. standalone `no_alloc_rt`) | `CI_HOST_ONLY` | NEON via `rtcore_dsp::simd` + Q1.15/BFP |
 | ARM64 bare-metal (`aarch64-unknown-none`) | `CROSS_COMPILE_VERIFIED` (`embedded.yml`) | `OPEN` | `OPEN` (`DEVICE_VERIFIED: NO`) | NEON via `rtcore_dsp::simd` |
 | WebAssembly (`wasm32-unknown-unknown`) | `CROSS_COMPILE_VERIFIED` (`embedded.yml`) | `OPEN` | `OPEN` (`DEVICE_VERIFIED: NO`) | SIMD128 (`-C target-feature=+simd128`) or fallback |

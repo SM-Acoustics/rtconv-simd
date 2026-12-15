@@ -84,11 +84,33 @@ fn staged_inverse(fft: &dyn FftEngine, size: FftSize, re: &[f32], im: &[f32]) ->
     bits(&time)
 }
 
-/// A default method left unforwarded would silently turn the staged transform off.
+/// A default method left unforwarded would silently turn the staged transform off. Both Rust
+/// backends are `RtFft` (scalar and SIMD) and stage; pffft does not.
 #[test]
-fn any_fft_forwards_the_staged_transform_of_the_rust_simd_backend() {
-    let direct = RtFft::with_backend(SimdBackend::detect_or_baseline().into());
-    let any = AnyFft::RustSimd(direct);
+fn any_fft_forwards_the_staged_transform_of_the_rust_backends() {
+    let simd = RtFft::with_backend(SimdBackend::detect_or_baseline().into());
+    let scalar = RtFft::scalar();
+    for (any, direct) in [
+        (AnyFft::RustSimd(simd), simd),
+        (AnyFft::Scalar(scalar), scalar),
+    ] {
+        assert_any_fft_forwards_staged(&any, &direct);
+    }
+    for choice in choices() {
+        let backend = select(choice).unwrap();
+        let staged = matches!(
+            backend.fft.kind(),
+            BackendKind::RustSimd | BackendKind::Scalar
+        );
+        assert_eq!(backend.fft.supports_staged(), staged, "{choice:?}");
+        if !staged {
+            assert_eq!(backend.fft.forward_steps(FftSize::N1024), 1);
+            assert_eq!(backend.fft.inverse_steps(FftSize::N1024), 1);
+        }
+    }
+}
+
+fn assert_any_fft_forwards_staged(any: &AnyFft, direct: &RtFft) {
     assert!(any.supports_staged());
     for size in FftSize::ALL {
         let (n, bins) = (size.len(), size.bins());
@@ -97,8 +119,8 @@ fn any_fft_forwards_the_staged_transform_of_the_rust_simd_backend() {
         assert_eq!(any.inverse_steps(size), direct.inverse_steps(size));
         let x = random_signal(size.len() as u64, n);
         assert_eq!(
-            staged_forward(&any, size, &x),
-            staged_forward(&direct, size, &x),
+            staged_forward(any, size, &x),
+            staged_forward(direct, size, &x),
             "forward n={n}"
         );
         let (mut re, mut im) = (vec![0.0; bins], vec![0.0; bins]);
@@ -107,19 +129,10 @@ fn any_fft_forwards_the_staged_transform_of_the_rust_simd_backend() {
             .forward(size, &x, &mut re, &mut im, &mut scratch)
             .unwrap();
         assert_eq!(
-            staged_inverse(&any, size, &re, &im),
-            staged_inverse(&direct, size, &re, &im),
+            staged_inverse(any, size, &re, &im),
+            staged_inverse(direct, size, &re, &im),
             "inverse n={n}"
         );
-    }
-    for choice in choices() {
-        let backend = select(choice).unwrap();
-        let staged = backend.fft.kind() == BackendKind::RustSimd;
-        assert_eq!(backend.fft.supports_staged(), staged, "{choice:?}");
-        if !staged {
-            assert_eq!(backend.fft.forward_steps(FftSize::N1024), 1);
-            assert_eq!(backend.fft.inverse_steps(FftSize::N1024), 1);
-        }
     }
 }
 

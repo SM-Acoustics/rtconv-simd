@@ -5,7 +5,7 @@
 name = "rtconv-kernels-native"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.93"
 license = "MPL-2.0"
 repository = "https://github.com/SM-Acoustics/rtconv-simd"
 description = "Safe Rust wrapper over the optional native (C) DSP kernels of rtconv-simd. Off by default: enable `native-kernels` to compile pffft."
