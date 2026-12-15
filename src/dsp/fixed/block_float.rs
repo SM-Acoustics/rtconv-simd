@@ -1,13 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Block-Floating-Point (BFP-16) helpers re-exported from [`rtcore_dsp`], plus
-//! convolution-specific FIR tap source adapters (`TapSource`, `Q31Taps`).
+//! FIR tap sources for the Q1.15 engines (`TapSource`, `Q31Taps`) and the packed-`i16`
+//! word helpers they use, from [`rtcore_dsp`].
 
-pub(crate) use crate::dsp::fixed::{round_shift_even_i32, round_shift_even_i64};
-pub use rtcore_dsp::fixed::bfp::{
-    bfp_downscale_i32_stage, bfp_normalize_acc_i64_to_q15, excess_shift_i32,
-};
+#[cfg(feature = "q15-nonuniform")]
+use crate::dsp::fixed::round_shift_even_i64;
 pub(crate) use rtcore_dsp::fixed::words::{load_i64_from_i16, store_i64_to_i16};
 
 /// Rounds a Q1.31 tap to Q1.15 (nearest-even) with saturation.

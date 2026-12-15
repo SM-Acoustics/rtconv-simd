@@ -176,6 +176,12 @@ impl SelectionProfile {
     };
 
     /// ESP32-C6 (`riscv32imac`, 160 MHz, no FPU), Q1.31.
+    ///
+    /// The transform costs (`FIXED`) were measured with the 0.1 in-crate radix-2 Q1.31 FFT. Since
+    /// 0.2 the engines run the radix-4 `rtfft::q31` (26–32 % fewer complex multiplications and
+    /// 16–36 % lower latency on the three hosts `rtfft` measured, not yet measured on the C6), so
+    /// these constants probably over-estimate the transform cost until the device sweep is
+    /// repeated.
     pub const ESP32_C6_Q31: Self = Self {
         name: "ESP32-C6 Q1.31",
         provenance: Provenance::DeviceVerified,

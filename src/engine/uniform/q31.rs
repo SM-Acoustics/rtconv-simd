@@ -18,13 +18,13 @@
 //! saturation to `±(2^31 − 1)`.
 
 use crate::dsp::fft::size_for_block;
-use crate::dsp::fixed::fft_q31::{
+use crate::dsp::fixed::spectral::{cmac_partition_q31, prepare_partition_q31, q31_storage_bits};
+use crate::error::ConvError;
+use rtfft::q31::raw::{
     Q31FftState, ZERO_SPECTRUM_EXP, acc_i64_to_q31_spectrum_in_place, fft_q31_supports_size,
     q31_fft_steps, q31_irfft_sample, q31_irfft_step, q31_rfft_step, q31_spectrum_to_i32,
     scale_rne_sat,
 };
-use crate::dsp::fixed::spectral::{cmac_partition_q31, prepare_partition_q31, q31_storage_bits};
-use crate::error::ConvError;
 
 /// Configuration for [`Q31UniformConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

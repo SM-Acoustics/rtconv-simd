@@ -3,7 +3,7 @@
 
 //! Verification suite for Issue #16 (PR-C):
 //! - Bit-exact staged vs. monolithic FFT/IFFT across `N64..=N16384` (`RtFft`,
-//!   Scalar & SIMD) and `N64..=N2048` (`fft_q15` BFP).
+//!   Scalar & SIMD); the Q1.31 / Q1.15 BFP transforms are covered by `rtfft`'s own suites.
 //! - Bit-exact output equivalence between time-distributed staged `NonUniformConvolver` and
 //!   monolithic-transform `NonUniformConvolver` (plus `f64` oracle `SNR > 100 dB`).
 //! - `Q15NonUniformConvolver` deferral + staged BFP FFT equivalence vs `f64` oracle and
@@ -232,170 +232,6 @@ fn simd_fixed_fft_staged_matches_monolithic_all_sizes_scalar_and_simd() {
 }
 
 // ------------------------------------------------------------------------------------------
-// 2. Bit-exact staged vs. monolithic Q1.15 BFP FFT/IFFT (`N64..=N2048`)
-// ------------------------------------------------------------------------------------------
-
-#[cfg(feature = "q15-fft")]
-#[test]
-fn q15_bfp_fft_staged_is_bit_exact_with_monolithic_n64_to_n2048() {
-    use rtconv_simd::dsp::fixed::{
-        Q15StagedFftState, f32_to_q15, fixed_fft_scratch_len_i32, fixed_fft_staged_steps,
-        irfft_q15_bfp_step_with_scratch, irfft_q15_bfp_with_scratch,
-        rfft_q15_bfp_step_with_scratch, rfft_q15_bfp_with_scratch,
-    };
-
-    let mut rng = Rng::new(0x0016_0015);
-    let q15_sizes = [
-        FftSize::N64,
-        FftSize::N128,
-        FftSize::N256,
-        FftSize::N512,
-        FftSize::N1024,
-        FftSize::N2048,
-    ];
-
-    for size in q15_sizes {
-        let n = size.len();
-        let bins = size.bins();
-        let steps = fixed_fft_staged_steps(size);
-        assert_eq!(steps, size.log2() as usize);
-
-        // Test zero, quiet (-60 dBFS), and full-scale signals.
-        let cases: [Vec<i16>; 3] = [
-            vec![0i16; n],
-            rng.vec_f32(n, 0.001).into_iter().map(f32_to_q15).collect(),
-            rng.vec_f32(n, 0.95).into_iter().map(f32_to_q15).collect(),
-        ];
-
-        for (case_idx, time_in) in cases.iter().enumerate() {
-            let mut mono_re = vec![0i16; bins];
-            let mut mono_im = vec![0i16; bins];
-            let mut sc_mono = vec![0i32; fixed_fft_scratch_len_i32(size)];
-            let mono_exp =
-                rfft_q15_bfp_with_scratch(size, time_in, &mut mono_re, &mut mono_im, &mut sc_mono)
-                    .unwrap();
-
-            let mut staged_re = vec![0i16; bins];
-            let mut staged_im = vec![0i16; bins];
-            let mut sc_staged = vec![0i32; fixed_fft_scratch_len_i32(size)];
-            let mut fstate = Q15StagedFftState::new();
-            let mut staged_exp = None;
-            for step in 0..steps {
-                let t_slice: &[i16] = if step == 0 { time_in } else { &[] };
-                let res = rfft_q15_bfp_step_with_scratch(
-                    size,
-                    step,
-                    t_slice,
-                    &mut staged_re,
-                    &mut staged_im,
-                    &mut sc_staged,
-                    &mut fstate,
-                )
-                .unwrap();
-                if step + 1 < steps {
-                    assert!(res.is_none());
-                } else {
-                    staged_exp = res;
-                }
-            }
-            assert_eq!(
-                staged_exp,
-                Some(mono_exp),
-                "Q15 forward exp mismatch size={size:?} case={case_idx}"
-            );
-            assert_eq!(
-                staged_re, mono_re,
-                "Q15 forward Re mismatch size={size:?} case={case_idx}"
-            );
-            assert_eq!(
-                staged_im, mono_im,
-                "Q15 forward Im mismatch size={size:?} case={case_idx}"
-            );
-
-            // Inverse comparison
-            let mut mono_out = vec![0i16; n];
-            let mono_sats = irfft_q15_bfp_with_scratch(
-                size,
-                &mono_re,
-                &mono_im,
-                mono_exp,
-                &mut mono_out,
-                &mut sc_mono,
-            )
-            .unwrap();
-
-            let mut staged_out = vec![0i16; n];
-            let mut istate = Q15StagedFftState::new();
-            let mut staged_sats = None;
-            for step in 0..steps {
-                let o_slice: &mut [i16] = if step + 1 == steps {
-                    &mut staged_out
-                } else {
-                    &mut []
-                };
-                let res = irfft_q15_bfp_step_with_scratch(
-                    size,
-                    step,
-                    &mono_re,
-                    &mono_im,
-                    mono_exp,
-                    o_slice,
-                    &mut sc_staged,
-                    &mut istate,
-                )
-                .unwrap();
-                if step + 1 < steps {
-                    assert!(res.is_none());
-                } else {
-                    staged_sats = res;
-                }
-            }
-            assert_eq!(
-                staged_sats,
-                Some(mono_sats),
-                "Q15 inverse sat mismatch size={size:?} case={case_idx}"
-            );
-            assert_eq!(
-                staged_out, mono_out,
-                "Q15 inverse output mismatch size={size:?} case={case_idx}"
-            );
-        }
-    }
-
-    // Negative cases: unsupported size and out-of-range step.
-    let mut state = Q15StagedFftState::new();
-    let mut sc = vec![0i32; fixed_fft_scratch_len_i32(FftSize::N64)];
-    let mut re = vec![0i16; FftSize::N64.bins()];
-    let mut im = vec![0i16; FftSize::N64.bins()];
-    assert_eq!(
-        rfft_q15_bfp_step_with_scratch(
-            FftSize::N4096,
-            0,
-            &[],
-            &mut re,
-            &mut im,
-            &mut sc,
-            &mut state
-        )
-        .unwrap_err(),
-        ConvError::UnsupportedFftSize { fft_size: 4096 }
-    );
-    assert_eq!(
-        rfft_q15_bfp_step_with_scratch(
-            FftSize::N64,
-            fixed_fft_staged_steps(FftSize::N64),
-            &[],
-            &mut re,
-            &mut im,
-            &mut sc,
-            &mut state
-        )
-        .unwrap_err(),
-        ConvError::InvalidStateTransition
-    );
-}
-
-// ------------------------------------------------------------------------------------------
 // 3..7. NUPC time-distributed end-to-end equivalence, op-trace bounds, RAM & fragmentation
 // ------------------------------------------------------------------------------------------
 
@@ -408,6 +244,25 @@ mod nonuniform_pr_c {
         NonUniformStageConfig, NonUniformStageKind, OptimizerScratchCell, optimizer_scratch_len,
     };
     use rtconv_simd::plan::{NonUniformScheduler, stage_work_item_ops};
+
+    /// Staged steps of one `N`-point Q1.31 / BFP-32 real FFT of `rtfft::q31` (radix-4).
+    const fn fixed_point_fft_steps(fft_size: usize) -> usize {
+        (fft_size.trailing_zeros() as usize / 2) + 1
+    }
+
+    #[cfg(any(rtconv_q31, feature = "q15-fft"))]
+    #[test]
+    fn fixed_point_step_count_matches_rtfft_q31() {
+        let mut n = rtfft::q31::MIN_FFT_Q31_SIZE;
+        while n <= rtfft::q31::MAX_FFT_Q31_SIZE {
+            assert_eq!(
+                fixed_point_fft_steps(n),
+                rtfft::q31::raw::q31_fft_steps(n),
+                "N={n}"
+            );
+            n *= 2;
+        }
+    }
 
     /// Wraps `RtFft` with `supports_staged() == false` (`1` monolithic step)
     /// so we can prove bit-exact equality between time-distributed staged execution and
@@ -685,14 +540,16 @@ mod nonuniform_pr_c {
                 "{label} f32: peak/mean = {ratio:.2} exceeds declared factor {max_peak_to_mean:.2} (max={max_win}, mean={mean_cb:.1})"
             );
 
-            // 2. Native Q1.15 staged trace (r = i = log2(2*B))
+            // 2. Native fixed-point staged trace: the Q1.31 / BFP-32 radix-4 real FFT of
+            //    `rtfft::q31` shared by the Q1.31 and Q1.15 engines
+            //    (r = i = floor(log2(2*B) / 2) + 1, pinned below against `rtfft`).
             let mut sched_q15 = NonUniformScheduler::new(&plan);
             let mut per_sample_q15 = vec![0usize; trace_samples];
             for slot in &mut per_sample_q15 {
                 let mut ops = direct_ops;
                 for (idx, st) in plan.stages().iter().enumerate() {
                     if st.kind == NonUniformStageKind::Fdl {
-                        let steps = st.fft_size.trailing_zeros() as usize;
+                        let steps = fixed_point_fft_steps(st.fft_size);
                         let item = sched_q15.on_fdl_sample_with_steps(idx, &plan, steps, steps);
                         ops += stage_work_item_ops(&plan, idx, item, steps, steps);
                     }
@@ -700,7 +557,11 @@ mod nonuniform_pr_c {
                 sched_q15.advance_sample();
                 *slot = ops;
             }
-            assert_eq!(sched_q15.total_deadline_misses(), 0, "{label} q15 misses");
+            assert_eq!(
+                sched_q15.total_deadline_misses(),
+                0,
+                "{label} fixed-point misses"
+            );
             let mut q_win: usize = per_sample_q15[..h].iter().sum();
             let mut q_max = q_win;
             for i in h..trace_samples {
@@ -711,7 +572,7 @@ mod nonuniform_pr_c {
             }
             assert!(
                 q_max <= bound_plan,
-                "{label} q15: actual max callback ops ({q_max}) exceeded plan bound ({bound_plan})"
+                "{label} fixed-point: actual max callback ops ({q_max}) exceeded plan bound ({bound_plan})"
             );
 
             // 3. Monolithic backend (`MonolithicFft`, r = i = 1) bounded by `estimated_worst_ops_for_backend`

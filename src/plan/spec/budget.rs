@@ -106,8 +106,28 @@ pub(crate) fn fdl_stage_worst_ops_for_steps(
         .ok_or(overflow)
 }
 
-/// Conservative time-distributed upper bound across both native staged engines:
-/// `f32` (`SimdFft`: `log2(B)` steps) and fixed-point (`log2(2*B)` steps).
+/// Staged steps of one `N`-point Q1.31 / BFP-32 real transform of `rtfft::q31` (radix-4:
+/// `floor(log2(N) / 2) + 1`), shared by the Q1.31 and Q1.15 engines.
+///
+/// Kept here so the plan bound does not depend on whether a fixed-point engine is compiled; a
+/// compile-time check below pins it to `rtfft::q31::raw::q31_fft_steps` whenever one is.
+#[inline]
+pub(crate) const fn fixed_point_fft_steps(fft_size: usize) -> usize {
+    (fft_size.trailing_zeros() as usize / 2) + 1
+}
+
+#[cfg(any(rtconv_q31, feature = "q15-fft"))]
+const _: () = {
+    let mut n = rtfft::q31::MIN_FFT_Q31_SIZE;
+    while n <= rtfft::q31::MAX_FFT_Q31_SIZE {
+        assert!(fixed_point_fft_steps(n) == rtfft::q31::raw::q31_fft_steps(n));
+        n *= 2;
+    }
+};
+
+/// Conservative time-distributed upper bound across both native staged engines: `f32`
+/// (`RtFft`: `log2(B)` steps) and fixed point (`rtfft::q31`: [`fixed_point_fft_steps`] of
+/// `2 * B`).
 pub(super) fn fdl_stage_worst_ops(
     block_size: usize,
     num_partitions: usize,
@@ -115,7 +135,7 @@ pub(super) fn fdl_stage_worst_ops(
     host_block: usize,
 ) -> Result<usize, ConvError> {
     let f32_steps = block_size.trailing_zeros() as usize;
-    let q15_steps = f32_steps + 1;
+    let fixed_steps = fixed_point_fft_steps(block_size.saturating_mul(2));
     let ops_f32 = fdl_stage_worst_ops_for_steps(
         block_size,
         num_partitions,
@@ -124,15 +144,15 @@ pub(super) fn fdl_stage_worst_ops(
         f32_steps,
         f32_steps,
     )?;
-    let ops_q15 = fdl_stage_worst_ops_for_steps(
+    let ops_fixed = fdl_stage_worst_ops_for_steps(
         block_size,
         num_partitions,
         slack_samples,
         host_block,
-        q15_steps,
-        q15_steps,
+        fixed_steps,
+        fixed_steps,
     )?;
-    Ok(ops_f32.max(ops_q15))
+    Ok(ops_f32.max(ops_fixed))
 }
 
 impl NonUniformPlan {

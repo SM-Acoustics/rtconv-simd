@@ -6,8 +6,6 @@
 use super::{FixedStageLayout, Q15NonUniformConvolver, Q15NonUniformMemoryReq};
 use crate::dsp::fft::FftSize;
 use crate::dsp::fixed::block_float::{Q31Taps, TapSource};
-use crate::dsp::fixed::fft_q15::fixed_fft_supports_size;
-use crate::dsp::fixed::fft_q31::{Q31FftState, ZERO_SPECTRUM_EXP, q31_fft_steps};
 use crate::dsp::fixed::spectral::{exp_to_word, prepare_partition};
 use crate::error::ConvError;
 use crate::plan::memory::{shared_input_ring_len, stage_delay_ring_len};
@@ -15,6 +13,8 @@ use crate::plan::{
     BudgetVerdict, MAX_NONUNIFORM_STAGES, NonUniformBudget, NonUniformPlan, NonUniformScheduler,
     NonUniformStageKind,
 };
+use rtfft::q31::raw::fft_q31_supports_size;
+use rtfft::q31::raw::{Q31FftState, ZERO_SPECTRUM_EXP, q31_fft_steps};
 
 impl<'a> Q15NonUniformConvolver<'a> {
     /// Computes the exact `&mut [i16]` workspace requirements for a validated [`NonUniformPlan`].
@@ -38,7 +38,7 @@ impl<'a> Q15NonUniformConvolver<'a> {
                 }
                 NonUniformStageKind::Fdl => {
                     let fft = FftSize::from_len(st.fft_size)?;
-                    if !fixed_fft_supports_size(fft) {
+                    if !fft_q31_supports_size(fft) {
                         return Err(ConvError::UnsupportedFftSize {
                             fft_size: st.fft_size,
                         });

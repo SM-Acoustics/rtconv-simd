@@ -5,23 +5,17 @@
 //! - `Q31DirectConvolver` (time-domain exact `i64` accumulator)
 //! - `Q31HybridConvolver` (zero-latency direct head + BFP-32 uniform tail)
 //! - `Q31NonUniformConvolver` (zero-latency NUPC with `preset_esp32_c6_q31`)
-//! - Public `dsp::fixed::fft_q31` BFP-32 real FFT in both burst and staged modes
+//!
+//! The engines run on the Q1.31 / BFP-32 real FFT of `rtfft::q31`.
 //!
 //! Run with: `cargo run --release --example q31_no_fpu_pipeline --features q31`
 
 #[cfg(feature = "q31")]
 fn main() {
-    use rtconv_simd::fft::FftSize;
     use rtconv_simd::nonuniform::preset_esp32_c6_q31;
-    use rtconv_simd::q31::fft::{
-        Q31StagedFftState, f32_to_q31, fft_q31_rom_bytes, fft_q31_staged_steps,
-        irfft_q31_bfp_step_with_scratch, irfft_q31_bfp_with_scratch, irfft_q31_scratch_len_i32,
-        q31_to_f32, rfft_q31_bfp_step_with_scratch, rfft_q31_bfp_with_scratch,
-        rfft_q31_scratch_len_i32,
-    };
     use rtconv_simd::q31::{
         Q31DirectConfig, Q31DirectConvolver, Q31HybridConfig, Q31HybridConvolver,
-        Q31NonUniformConvolver,
+        Q31NonUniformConvolver, f32_to_q31, q31_to_f32,
     };
 
     // 1. Q31DirectConvolver on a short FIR.
@@ -93,80 +87,6 @@ fn main() {
         nreq.total_bytes,
         q31_to_f32(y_hybrid[0]),
         max_diff
-    );
-
-    // 3. Public `dsp::fixed::fft_q31` BFP-32 real FFT: burst vs staged bit-exact equivalence.
-    let size = FftSize::N256;
-    let n = size.len();
-    let bins = n / 2 + 1;
-    let time_in: Vec<i32> = (0..n)
-        .map(|k| f32_to_q31(0.35 * (0.23 * k as f32).sin()))
-        .collect();
-
-    let mut re_burst = vec![0i32; bins];
-    let mut im_burst = vec![0i32; bins];
-    let mut r_scratch = vec![0i32; rfft_q31_scratch_len_i32(size)];
-    let mut i_scratch = vec![0i32; irfft_q31_scratch_len_i32(size)];
-    let mut out_burst = vec![0i32; n];
-
-    let exp_burst =
-        rfft_q31_bfp_with_scratch(size, &time_in, &mut re_burst, &mut im_burst, &mut r_scratch)
-            .expect("burst rfft");
-    let sat_burst = irfft_q31_bfp_with_scratch(
-        size,
-        &re_burst,
-        &im_burst,
-        exp_burst,
-        &mut out_burst,
-        &mut i_scratch,
-    )
-    .expect("burst irfft");
-
-    let steps = fft_q31_staged_steps(size);
-    let mut re_staged = vec![0i32; bins];
-    let mut im_staged = vec![0i32; bins];
-    let mut out_staged = vec![0i32; n];
-    let mut r_state = Q31StagedFftState::new();
-    let mut exp_staged = None;
-    for step in 0..steps {
-        exp_staged = rfft_q31_bfp_step_with_scratch(
-            size,
-            step,
-            &time_in,
-            &mut re_staged,
-            &mut im_staged,
-            &mut r_scratch,
-            &mut r_state,
-        )
-        .expect("staged rfft");
-    }
-    let exp_staged = exp_staged.expect("final step returns exponent");
-    let mut i_state = Q31StagedFftState::new();
-    for step in 0..steps {
-        irfft_q31_bfp_step_with_scratch(
-            size,
-            step,
-            &re_staged,
-            &im_staged,
-            exp_staged,
-            &mut out_staged,
-            &mut i_scratch,
-            &mut i_state,
-        )
-        .expect("staged irfft");
-    }
-
-    assert_eq!(exp_burst, exp_staged);
-    assert_eq!(out_burst, out_staged);
-    let max_rt_err = time_in
-        .iter()
-        .zip(&out_burst)
-        .map(|(&a, &b)| (a as i64 - b as i64).abs())
-        .max()
-        .unwrap_or(0);
-    println!(
-        "fft_q31 N={n} (ROM={} B, steps={steps}): burst==staged bit-exact, exp={exp_burst}, sat={sat_burst}, max_rt_err={max_rt_err} LSB",
-        fft_q31_rom_bytes()
     );
 }
 

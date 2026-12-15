@@ -57,10 +57,10 @@
 //! ```
 
 use crate::dsp::fft::size_for_block;
-use crate::dsp::fixed::fft_q31::fft_q31_supports_size;
 use crate::engine::direct::q31::{Q31DirectConfig, Q31DirectConvolver, sat_q31_sym};
 use crate::engine::uniform::q31::{Q31UniformConfig, Q31UniformConvolver};
 use crate::error::ConvError;
+use rtfft::q31::raw::fft_q31_supports_size;
 
 /// Configuration for [`Q31HybridConvolver`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

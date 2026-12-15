@@ -21,8 +21,13 @@ The FFT and the numeric primitives leave the convolution engine: SIMD comes from
 - `ConvError` is `#[non_exhaustive]` and implements `From<rtfft::FftError>`.
 - `rtconv-kernels-native::AnyFft::Scalar` holds the scalar `RtFft`.
 - MSRV 1.93 (that of `rtcore-dsp 0.2` and `rtfft`).
+- **The fixed-point engines run on `rtfft::q31`** (radix-4 BFP-32, the same `2,052 B` quarter-wave ROM): `Q31*`, `Q15UniformConvolver`, `Q15NonUniformConvolver` and the FPU-less `Convolver` call `rtfft::q31::raw` instead of the in-crate radix-2 core. Their outputs change at the last bits (a radix-4 pass rounds differently), so the pinned ESP32-C6 scenario hashes were regenerated (4 of 7 changed: `auto_q31_2048_i32`, `nupc_q31_1024`, `nupc_q31_2048`, `nupc_q15_2048`; the `Q31ApproxDirect` hash is unchanged). The new hashes have not been reproduced on the device yet, and the transform costs of `SelectionProfile::ESP32_C6_Q31` are still the radix-2 measurements (probably an over-estimate: `rtfft` measures 16–36 % lower radix-4 latency on three hosts, not on the C6) until the device sweep is repeated. Every SNR and dynamic-range threshold in `tests/` still passes.
+- **Time-distributed fixed-point transforms take `floor(log2(N) / 2) + 1` steps** (radix-4) instead of `log2(N)`. The scheduler reads the count from the transform, and the NUPC worst-case bound (`plan::spec::budget`) now uses the fixed-point step count, checked at compile time against `rtfft::q31::raw::q31_fft_steps`.
+- Features: `q31` and `q15-fft` enable `rtfft/q31`; `auto` enables it too, because Cargo cannot select a feature by FPU (FPU builds compile the Q1.31 FFT but never link it).
 
 ### Removed
+- The in-crate fixed-point FFTs and their ROM tables: `q31::fft`, `q15::fft`, `dsp::fixed::{fft_q31, fft_q15}`, the `generate_fft_tables` step of `build.rs`, `cfg(rtconv_fft_q31)` and the `q31-fft` feature. Use `rtfft::q31` (Q1.31 BFP-32) and `rtfft::q15` (Q1.15 BFP-16), which keep the same function signatures. The Q1.31 conversion helpers stay in `rtconv_simd::q31` (from `rtcore_dsp::fixed::q31`); `dsp::fixed::block_float` is now crate-private.
+- `tests/fixed_fft_q31_reference.rs` and `tests/fixed_fft_reference.rs` (the transforms are verified in `rtfft`), and the public-FFT section of `examples/q31_no_fpu_pipeline.rs`.
 - `MicroFft` and the `microfft` dependency (the scalar `RtFft` is the reference transform), `RtFftPlan` from `fft` (use `rtfft::RtFftPlan`), `fft::Level`, `dsp::backend`, `dsp::simd_fft`, and the `fearless_simd` / `fearless_simd_macros` dependencies.
 
 ### Added

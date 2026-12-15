@@ -82,7 +82,6 @@ dependencies = [
 [[package]]
 name = "rtfft"
 version = "0.1.0"
-source = "git+https://github.com/SM-Acoustics/rtfft-rs?rev=e745c6c3ba1e1d9862c251aa4d9cd567b68eb76a#e745c6c3ba1e1d9862c251aa4d9cd567b68eb76a"
 dependencies = [
  "rtcore-dsp",
 ]

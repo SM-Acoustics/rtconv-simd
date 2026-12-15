@@ -64,8 +64,8 @@ pub mod fft {
     pub use crate::dsp::fft::{FftEngine, FftSize, RtFft, size_for_block};
 }
 
-/// Q1.31 / BFP-32 fixed-point engines and transforms (feature `q31`, `auto-q31`, or FPU-less
-/// targets).
+/// Q1.31 / BFP-32 fixed-point engines and conversion helpers (feature `q31`, `auto-q31`, or
+/// FPU-less targets). The Q1.31 real FFT they run on is [`rtfft::q31`].
 #[cfg(rtconv_q31)]
 pub mod q31 {
     pub use crate::engine::direct::q31::{
@@ -84,14 +84,14 @@ pub mod q31 {
         Q31UniformCapabilities, Q31UniformConfig, Q31UniformConvolver, Q31UniformMemoryReq,
     };
 
-    /// Q1.31 / BFP-32 real FFT kernels and fixed-point conversion helpers.
-    #[cfg(rtconv_fft_q31)]
-    pub mod fft {
-        pub use crate::dsp::fixed::fft_q31::*;
-    }
+    pub use crate::dsp::fixed::q31::{
+        Q31_SCALE_F32, Q31_SCALE_F64, Q31_SHIFT, f32_to_q31, f64_to_q31, q31_to_f32, q31_to_f64,
+        round_even_sat_q31_from_i64, sat_q31_sym,
+    };
 }
 
-/// Opt-in legacy Q1.15 / BFP-16 fixed-point engines and transforms (never used by [`auto`]).
+/// Opt-in legacy Q1.15 fixed-point engines (never used by [`auto`]). The public Q1.15 / BFP-16
+/// real FFT is `rtfft::q15`.
 #[cfg(feature = "q15")]
 pub mod q15 {
     pub use crate::engine::direct::q15::{
@@ -105,12 +105,6 @@ pub mod q15 {
     pub use crate::engine::uniform::q15::{
         Q15UniformCapabilities, Q15UniformConfig, Q15UniformConvolver, Q15UniformMemoryReq,
     };
-
-    /// Q1.15 / BFP-16 real FFT kernels.
-    #[cfg(feature = "q15-fft")]
-    pub mod fft {
-        pub use crate::dsp::fixed::fft_q15::*;
-    }
 }
 
 /// Zero-latency Non-Uniform Partitioned Convolution (NUPC) engine, plans, budgets, and Viterbi
